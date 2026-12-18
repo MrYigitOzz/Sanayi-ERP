@@ -348,9 +348,29 @@ public sealed class CashEntry : TenantEntity
     public string Category { get; set; } = "";
     public string Description { get; set; } = "";
     public decimal Amount { get; set; }
-    public DateOnly EntryDate { get; set; } = DateOnly.FromDateTime(DateTime.UtcNow);
+    public DateOnly EntryDate { get; set; } = DateOnly.FromDateTime(DateTimeOffset.UtcNow.UtcDateTime);
     public Guid? WorkOrderId { get; set; }
     public string? SourceKey { get; set; }
+    /// <summary>Cash, Card, Transfer or Other. Null on rows created before methods were tracked.</summary>
+    public string? PaymentMethod { get; set; }
+}
+
+/// <summary>
+/// End-of-day cash count. Expected amounts are a snapshot so later corrections or backdated
+/// entries cannot silently change a closed day.
+/// </summary>
+public sealed class CashDayClosing : TenantEntity
+{
+    public DateOnly ClosingDate { get; set; }
+    public decimal ExpectedCash { get; set; }
+    public decimal ExpectedCard { get; set; }
+    public decimal ExpectedTransfer { get; set; }
+    public decimal ExpectedOther { get; set; }
+    public decimal ExpectedUnspecified { get; set; }
+    public decimal CountedCash { get; set; }
+    public decimal Difference { get; set; }
+    public string? Note { get; set; }
+    public DateTimeOffset ClosedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
 public enum SubscriptionStatus { Trial, Active, PastDue, ReadOnly, Cancelled }

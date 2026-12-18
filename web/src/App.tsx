@@ -3,6 +3,7 @@ import type { IScannerControls } from '@zxing/browser'
 import { Bell, CalendarDays, CarFront, Check, ClipboardCheck, ClipboardList, CreditCard, Gauge, LogOut, Menu, Moon, Package, Plus, ScanLine, Search, Settings, Sun, Upload, UserRound, Users, Wallet, Wrench, X } from 'lucide-react'
 import MaintenancePanel from './features/MaintenancePanel'
 import { printDeliveryReceipt } from './features/deliveryReceipt'
+import { printCashDayReport } from './features/cashDayReport'
 
 const API = import.meta.env.VITE_API_URL || '/api/v1'
 type Session = { userId: string; displayName: string; email: string; role: 'Shop' | 'Portal' | 'PlatformOwner'; tenantId?: string; membershipRole?: string; platformOwner?: boolean; supportSession?: boolean; planCode?: string; planName?: string; billingCycle?: string; planFeatures?: string[]; maxUsers?: number | null }
@@ -1014,6 +1015,11 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
   const [quickPlate, setQuickPlate] = useState('')
   const [quickBusy, setQuickBusy] = useState(false)
   const [cash, setCash] = useState<any[]>([])
+  const [dayClose, setDayClose] = useState<any>(null)
+  const [dayClosings, setDayClosings] = useState<any[]>([])
+  const [closingDate, setClosingDate] = useState(() => localDateInput())
+  const [countedCash, setCountedCash] = useState('')
+  const [closingNote, setClosingNote] = useState('')
   const [billing, setBilling] = useState<any>(null)
   const [team, setTeam] = useState<any[]>([])
   const [technicians, setTechnicians] = useState<any[]>([])
@@ -1090,12 +1096,17 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
         const results = await Promise.allSettled([api('/appointments'), api(`/customers?take=${listLimits.customers}`), api(`/vehicles?take=${listLimits.vehicles}`)])
         record(results[0], 'Randevular yüklenemedi.', setAppointments); record(results[1], 'Müşteriler yüklenemedi.', setCustomers); record(results[2], 'Araçlar yüklenemedi.', setVehicles)
       }
-      if (view === 'finance') record(await Promise.allSettled([api('/cash-entries')]).then(x => x[0]), 'Gelir ve gider kayıtları yüklenemedi.', setCash)
+      if (view === 'finance') {
+        const results = await Promise.allSettled([api('/cash-entries'), api(`/cash-entries/day-close?date=${closingDate}`), api('/cash-entries/day-closings?take=8')])
+        record(results[0], 'Gelir ve gider kayıtları yüklenemedi.', setCash)
+        record(results[1], 'Gün sonu özeti yüklenemedi.', setDayClose)
+        record(results[2], 'Kapanış geçmişi yüklenemedi.', setDayClosings)
+      }
       if (view === 'billing') record(await Promise.allSettled([api('/billing')]).then(x => x[0]), 'Abonelik bilgisi yüklenemedi.', setBilling)
       if (view === 'team') record(await Promise.allSettled([api('/team')]).then(x => x[0]), 'Ekip bilgileri yüklenemedi.', setTeam)
       setLoadError(failures.join(' '))
     } finally { setLoadingData(false) }
-  }, [view, search, statusFilter, listLimits, canFinance, canUseInventory, canUseTeam])
+  }, [view, search, statusFilter, listLimits, canFinance, canUseInventory, canUseTeam, closingDate])
   useEffect(() => { void load() }, [load, refreshKey])
   useEffect(() => {
     const tick = () => setGreeting(greetingForNow())
@@ -1169,10 +1180,10 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
       }
     } finally { setQuickBusy(false) }
   }
-  const changeStatus = async (status: string, note?: string) => {
+  const changeStatus = async (status: string, note?: string, paymentMethod?: string) => {
     if (!selectedOrder) return
     const success = status === 'Delivered' ? 'Araç teslim edildi; iş tutarı gelir kayıtlarına işlendi.' : status === 'AwaitingApproval' ? 'Teklif müşteri onayına gönderildi.' : 'İş emri durumu güncellendi.'
-    const changed = await act(() => api(`/work-orders/${selectedOrder.id}/status`, json({ status, note })), success)
+    const changed = await act(() => api(`/work-orders/${selectedOrder.id}/status`, json({ status, note, paymentMethod })), success)
     if (!changed) return
     const [detail, documents] = await Promise.all([api(`/work-orders/${selectedOrder.id}`), api(`/work-orders/${selectedOrder.id}/documents`)])
     setSelectedOrder({ ...detail, documents })
@@ -1185,6 +1196,27 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
       await load()
       if (created?.id) await openOrder(created.id)
     }, 'Randevu iş emrine dönüştürüldü.')
+  }
+  const closeDay = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const saved = await act(() => api('/cash-entries/day-close', json({ date: closingDate, countedCash: Number(countedCash), note: closingNote.trim() || null })), 'Gün sonu kapanışı kaydedildi.')
+    if (saved) { setCountedCash(''); setClosingNote(''); await load() }
+  }
+  const reopenDay = async (closing: any) => {
+    if (await act(() => api(`/cash-entries/day-close/${closing.id}`, { method: 'DELETE' }), 'Gün sonu kapanışı yeniden açıldı.')) await load()
+  }
+  const printDayReport = async () => {
+    if (!dayClose) return
+    await act(async () => {
+      const profile = await api<any>('/account/profile')
+      printCashDayReport({
+        report: dayClose,
+        business: {
+          name: profile.businessName, phone: profile.businessPhone, city: profile.businessCity,
+          district: profile.businessDistrict, address: profile.businessAddress, postalCode: profile.businessPostalCode
+        }
+      })
+    })
   }
   const visibleOrders = statusFilter ? orders.filter(order => order.status === statusFilter) : orders
   const now = Date.now()
@@ -1314,7 +1346,37 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
     <PageHeading eyebrow="GÜNLÜK KASA" title="Gelir ve gider" description="Operasyonel tahsilat ve harcamalarınızı basitçe takip edin." action={<button className="button button-primary" onClick={() => setModal('cash')}>＋ Kayıt ekle</button>} />
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="stats-grid stats-three"><StatCard label="Toplam tahsilat" value={money(cash.filter(c => c.type === 'Income').reduce((a, b) => a + b.amount, 0))} icon="↗" tone="green" /><StatCard label="Toplam gider" value={money(cash.filter(c => c.type === 'Expense').reduce((a, b) => a + b.amount, 0))} icon="↙" tone="amber" /><StatCard label="Net hareket" value={money(cash.reduce((a, b) => a + (b.type === 'Income' ? b.amount : -b.amount), 0))} icon="₺" tone="blue" /></div>
-    <div className="panel table-panel"><div className="panel-head"><div><h2>Kasa hareketleri</h2><p>Teslim edilen işlerin gelirleri otomatik olarak işlenir</p></div></div>{cash.length ? <div className="table-scroll"><table><thead><tr><th>TARİH</th><th>TÜR</th><th>KATEGORİ</th><th>İLGİLİ İŞ</th><th>AÇIKLAMA</th><th>TUTAR</th></tr></thead><tbody>{cash.map(c => <tr key={c.id}><td>{dateOnly(c.entryDate)}</td><td><span className={`cash-kind ${c.type === 'Income' ? 'cash-in' : 'cash-out'}`}>{c.type === 'Income' ? 'Gelir' : 'Gider'}</span></td><td>{c.category}{c.automatic && <span className="auto-income-tag">Otomatik</span>}</td><td>{c.workOrderNumber ? <div className="cash-work"><b>{c.workOrderNumber}</b><small>{c.customerName || '—'}{c.vehiclePlate ? ` · ${c.vehiclePlate}` : ''}</small></div> : <span className="muted">—</span>}</td><td><span className="cash-description" title={c.description}>{c.description || '—'}</span></td><td className="amount-cell">{c.type === 'Expense' ? '−' : '+'}{money(c.amount)}</td></tr>)}</tbody></table></div> : <Empty title="Henüz kasa kaydı yok" body="Tahsilat ve giderlerinizi kaydettiğinizde burada listelenir." />}</div>
+    {dayClose && <section className="panel day-close-panel">
+      <div className="panel-head">
+        <div><h2>Gün sonu · Z raporu</h2><p>Kasada beklenen tutarı sayılan nakit ile karşılaştırın.</p></div>
+        <div className="panel-head-actions">
+          <input className="day-close-date" type="date" value={closingDate} max={localDateInput()} onChange={event => { setClosingDate(event.target.value); setCountedCash(''); setClosingNote('') }} aria-label="Kapanış tarihi" />
+          <button type="button" className="button button-light button-small" onClick={() => void printDayReport()}>Yazdır</button>
+        </div>
+      </div>
+      <div className="day-close-methods">{(dayClose.byMethod || []).map((method: any) => <div className={`day-close-method method-${String(method.method).toLowerCase()}`} key={method.method}>
+        <small>{method.label}</small><b>{money(method.net)}</b><span>{method.income ? `+${money(method.income)}` : ''}{method.expense ? ` −${money(method.expense)}` : ''}{!method.income && !method.expense ? 'hareket yok' : ''}</span>
+      </div>)}</div>
+      <div className="day-close-body">
+        <div className="day-close-expected"><small>Kasada beklenen nakit</small><b>{money(dayClose.expectedCash)}</b><span>Kart {money(dayClose.expectedCard)} · Havale {money(dayClose.expectedTransfer)}{Number(dayClose.expectedUnspecified) ? ` · Belirtilmedi ${money(dayClose.expectedUnspecified)}` : ''}</span></div>
+        {dayClose.closing ? <div className="day-close-closed">
+          <span className="day-close-badge">Gün kapatıldı</span>
+          <div><small>Sayılan nakit</small><b>{money(dayClose.closing.countedCash)}</b></div>
+          <div><small>Fark</small><b className={Number(dayClose.closing.difference) === 0 ? '' : Number(dayClose.closing.difference) > 0 ? 'positive' : 'negative'}>{Number(dayClose.closing.difference) > 0 ? '+' : ''}{money(dayClose.closing.difference)}</b></div>
+          {dayClose.closing.note && <p>{dayClose.closing.note}</p>}
+          {session.membershipRole === 'Owner' && <button type="button" className="button button-light button-small" onClick={() => void reopenDay(dayClose.closing)}>Kapanışı aç</button>}
+        </div> : <form className="day-close-form" onSubmit={event => void closeDay(event)}>
+          <label>Sayılan nakit (₺)<input type="number" min="0" step="100" value={countedCash} onChange={event => setCountedCash(event.target.value)} required placeholder={String(dayClose.expectedCash)} /></label>
+          <label>Not<input value={closingNote} onChange={event => setClosingNote(event.target.value)} maxLength={500} placeholder="Farkın nedeni, banka yatırımı…" /></label>
+          <div className="day-close-difference"><small>Fark</small><b className={countedCash === '' ? '' : Number(countedCash) - Number(dayClose.expectedCash) === 0 ? '' : Number(countedCash) - Number(dayClose.expectedCash) > 0 ? 'positive' : 'negative'}>{countedCash === '' ? '—' : money(Number(countedCash) - Number(dayClose.expectedCash))}</b></div>
+          <button className="button button-primary" disabled={countedCash === ''}>Günü kapat</button>
+        </form>}
+      </div>
+      {dayClosings.length > 0 && <div className="day-close-history"><span className="subtle-label">SON KAPANIŞLAR</span>{dayClosings.map(closing => <div className="day-close-history-row" key={closing.id}>
+        <b>{dateOnly(closing.closingDate)}</b><span>Sayılan {money(closing.countedCash)}</span><span className={Number(closing.difference) === 0 ? '' : Number(closing.difference) > 0 ? 'positive' : 'negative'}>Fark {money(closing.difference)}</span>{closing.note && <small>{closing.note}</small>}
+      </div>)}</div>}
+    </section>}
+    <div className="panel table-panel"><div className="panel-head"><div><h2>Kasa hareketleri</h2><p>Teslim edilen işlerin gelirleri otomatik olarak işlenir</p></div></div>{cash.length ? <div className="table-scroll"><table><thead><tr><th>TARİH</th><th>TÜR</th><th>YÖNTEM</th><th>KATEGORİ</th><th>İLGİLİ İŞ</th><th>AÇIKLAMA</th><th>TUTAR</th></tr></thead><tbody>{cash.map(c => <tr key={c.id}><td>{dateOnly(c.entryDate)}</td><td><span className={`cash-kind ${c.type === 'Income' ? 'cash-in' : 'cash-out'}`}>{c.type === 'Income' ? 'Gelir' : 'Gider'}</span></td><td><span className="cash-method">{c.paymentMethodLabel || 'Belirtilmedi'}</span></td><td>{c.category}{c.automatic && <span className="auto-income-tag">Otomatik</span>}</td><td>{c.workOrderNumber ? <div className="cash-work"><b>{c.workOrderNumber}</b><small>{c.customerName || '—'}{c.vehiclePlate ? ` · ${c.vehiclePlate}` : ''}</small></div> : <span className="muted">—</span>}</td><td><span className="cash-description" title={c.description}>{c.description || '—'}</span></td><td className="amount-cell">{c.type === 'Expense' ? '−' : '+'}{money(c.amount)}</td></tr>)}</tbody></table></div> : <Empty title="Henüz kasa kaydı yok" body="Tahsilat ve giderlerinizi kaydettiğinizde burada listelenir." />}</div>
     {modal === 'cash' && <CashModal close={() => setModal('')} onSubmit={async payload => { if (await act(() => api('/cash-entries', json(payload)), 'Kasa kaydı eklendi.')) { setModal(''); await load() } }} />}
   </>
 
@@ -2466,7 +2528,7 @@ function AppointmentSettingsModal({ close, act }: { close: () => void; act: Act 
   </Modal>
 }
 
-function CashModal({ close, onSubmit }: { close: () => void; onSubmit: (payload: any) => void }) { return <Modal title="Kasa kaydı ekle" close={close}><form className="modal-form" onSubmit={e => { e.preventDefault(); const f = new FormData(e.currentTarget); onSubmit({ type: f.get('type'), category: f.get('category'), description: f.get('description'), amount: Number(f.get('amount')), entryDate: f.get('entryDate') || new Date().toISOString().slice(0, 10) }) }}><label>Kayıt türü<select name="type"><option value="Income">Gelir / tahsilat</option><option value="Expense">Gider</option></select></label><label>Kategori<input name="category" required placeholder="İşçilik tahsilatı / kira" /></label><label>Açıklama<input name="description" placeholder="İsteğe bağlı detay" /></label><label>Tutar (₺)<input name="amount" required type="number" min="0.01" step="0.01" /></label><label>Tarih<input name="entryDate" type="date" defaultValue={new Date().toISOString().slice(0, 10)} /></label><div className="modal-actions"><button type="button" className="button button-light" onClick={close}>Vazgeç</button><button className="button button-primary">Kaydı ekle</button></div></form></Modal> }
+function CashModal({ close, onSubmit }: { close: () => void; onSubmit: (payload: any) => void }) { return <Modal title="Kasa kaydı ekle" close={close}><form className="modal-form" onSubmit={e => { e.preventDefault(); const f = new FormData(e.currentTarget); onSubmit({ type: f.get('type'), category: f.get('category'), description: f.get('description'), amount: Number(f.get('amount')), entryDate: f.get('entryDate') || new Date().toISOString().slice(0, 10), paymentMethod: f.get('paymentMethod') }) }}><label>Kayıt türü<select name="type"><option value="Income">Gelir / tahsilat</option><option value="Expense">Gider</option></select></label><label>Kategori<input name="category" required placeholder="İşçilik tahsilatı / kira" /></label><label>Açıklama<input name="description" placeholder="İsteğe bağlı detay" /></label><label>Tutar (₺)<input name="amount" required type="number" min="0.01" step="0.01" /></label><label>Ödeme yöntemi<select name="paymentMethod" defaultValue="Cash"><option value="Cash">Nakit</option><option value="Card">Kart</option><option value="Transfer">Havale / EFT</option><option value="Other">Diğer</option></select></label><label>Tarih<input name="entryDate" type="date" defaultValue={new Date().toISOString().slice(0, 10)} /></label><div className="modal-actions"><button type="button" className="button button-light" onClick={close}>Vazgeç</button><button className="button button-primary">Kaydı ekle</button></div></form></Modal> }
 
 function WorkOrderServiceLog({ order, canDiagnose, canUseInventory, parts, onPartUsed, onOrderUpdated }: { order: any; canDiagnose: boolean; canUseInventory: boolean; parts: any[]; onPartUsed?: (partId: string, quantity: number) => void; onOrderUpdated?: (detail: any) => void }) {
   const [diagnoses, setDiagnoses] = useState<any[]>(order.diagnoses || [])
@@ -2616,7 +2678,7 @@ function WorkOrderServiceLog({ order, canDiagnose, canUseInventory, parts, onPar
   </section>
 }
 
-function OrderDetailModal({ order, close, changeStatus, act, session, parts, technicians, onPartUsed, onOrderUpdated, onStockRefresh }: { order: any; close: () => void; changeStatus: (status: string, note?: string) => Promise<void>; act: Act; session: Session; parts: any[]; technicians: any[]; onPartUsed?: (partId: string, quantity: number) => void; onOrderUpdated?: (detail: any) => void; onStockRefresh?: () => void }) {
+function OrderDetailModal({ order, close, changeStatus, act, session, parts, technicians, onPartUsed, onOrderUpdated, onStockRefresh }: { order: any; close: () => void; changeStatus: (status: string, note?: string, paymentMethod?: string) => Promise<void>; act: Act; session: Session; parts: any[]; technicians: any[]; onPartUsed?: (partId: string, quantity: number) => void; onOrderUpdated?: (detail: any) => void; onStockRefresh?: () => void }) {
   const total = order.lines.reduce((s: number, l: any) => s + l.quantity * l.unitPrice, 0)
   const currentIndex = workOrderFlow.indexOf(order.status)
   const canManuallyApprove = ['Owner', 'Manager'].includes(session.membershipRole || '')
@@ -2703,6 +2765,7 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, tec
         ? 'Araç teslim edildiğinde bu tutar; iş emri, müşteri ve araç bilgileriyle otomatik gelir kaydına eklenir.'
         : 'İş emri tutarı sıfır olduğu için gelir kaydı oluşturulmayacak.'
   const canUseInventory = planAllows(session, 'inventory')
+  const canManagePayments = ['Owner', 'Manager', 'Accountant'].includes(session.membershipRole || '') && planAllows(session, 'finance')
   const canAddLine = !['Completed', 'Delivered', 'Cancelled'].includes(order.status)
   const canEditHeader = !['Delivered', 'Cancelled'].includes(order.status)
   const canOverrideMileage = ['Owner', 'Manager'].includes(session.membershipRole || '')
@@ -2766,6 +2829,11 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, tec
   const [selectedTemplate, setSelectedTemplate] = useState('')
   const [templateBusy, setTemplateBusy] = useState(false)
   const [printing, setPrinting] = useState(false)
+  const [paymentAmount, setPaymentAmount] = useState('')
+  const [paymentMethod, setPaymentMethod] = useState('Cash')
+  const [paymentBusy, setPaymentBusy] = useState(false)
+  const [deliveryOpen, setDeliveryOpen] = useState(false)
+  const [deliveryMethod, setDeliveryMethod] = useState('Cash')
   useEffect(() => {
     let alive = true
     if (!canAddLine) { setTemplates([]); return () => { alive = false } }
@@ -2836,6 +2904,20 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, tec
         })
       })
     } finally { setPrinting(false) }
+  }
+  const savePayment = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (paymentBusy) return
+    const amount = Number(paymentAmount)
+    if (!Number.isFinite(amount) || amount <= 0) return
+    setPaymentBusy(true)
+    await act(async () => {
+      await api(`/work-orders/${order.id}/payments`, json({ amount, paymentMethod }))
+      const detail = await api(`/work-orders/${order.id}`)
+      onOrderUpdated?.(detail)
+      setPaymentAmount('')
+    }, 'Tahsilat kaydedildi.')
+    setPaymentBusy(false)
   }
   const [editingLineId, setEditingLineId] = useState('')
   const [editType, setEditType] = useState<'Part' | 'Labor'>('Part')
@@ -2986,6 +3068,18 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, tec
           </div>)}</div>
       {order.lines.length === 0 && <div className="line-empty">Henüz iş kalemi yok.{canAddLine ? ' Aşağıdan parça veya işçilik ekleyin.' : ''}</div>}
       <div className="detail-total"><span>Genel toplam</span><b>{money(total)}</b></div>
+      {canManagePayments && <div className="payment-panel">
+        <div className="payment-summary">
+          <div><small>Toplam</small><b>{money(total)}</b></div>
+          <div><small>Tahsil edilen</small><b>{money(order.collectedAmount)}</b></div>
+          <div><small>Kalan</small><b>{money(order.remainingAmount)}</b></div>
+        </div>
+        {Number(order.remainingAmount) > 0 ? <form className="payment-form" onSubmit={event => void savePayment(event)}>
+          <label>Tahsilat tutarı (₺)<input type="number" min="0.01" step="0.01" max={Number(order.remainingAmount)} value={paymentAmount} onChange={event => setPaymentAmount(event.target.value)} required placeholder={String(order.remainingAmount)} /></label>
+          <label>Ödeme yöntemi<select value={paymentMethod} onChange={event => setPaymentMethod(event.target.value)}><option value="Cash">Nakit</option><option value="Card">Kart</option><option value="Transfer">Havale / EFT</option><option value="Other">Diğer</option></select></label>
+          <button className="button button-primary button-small" disabled={paymentBusy}>{paymentBusy ? 'Kaydediliyor…' : 'Tahsilat kaydet'}</button>
+        </form> : <span className="payment-complete">Tahsilat tamamlandı ✓</span>}
+      </div>}
       {(order.status === 'Completed' || order.status === 'Delivered') && <div className={`delivery-income-panel ${order.deliveryIncomeRecorded ? 'recorded' : 'pending'}`}><span className="delivery-income-icon">₺</span><div><b>{order.deliveryIncomeRecorded ? 'Gelir kaydı oluşturuldu' : 'Teslimatta otomatik gelir'}</b><p>{incomeMessage}</p></div><strong>{money(total)}</strong></div>}
       {canAddLine && <div className="line-add-block">
         {templates.length > 0 && <div className="template-apply-row">
@@ -3073,8 +3167,20 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, tec
         </div>)}
       </div>
     </DetailSection>
-    <div className="modal-actions detail-actions"><button className="button button-light" onClick={close}>Kapat</button>{['Completed', 'Delivered'].includes(order.status) && <button className="button button-light" disabled={printing} onClick={() => void printReceipt()}>{printing ? 'Hazırlanıyor…' : 'Teslim tutanağı yazdır'}</button>}{['Completed', 'Delivered'].includes(order.status) && <button className="button button-light" disabled={published} onClick={() => void publishHistory()}>{published ? 'Araç geçmişine eklendi ✓' : 'Araç geçmişine ekle'}</button>}{workOrderNext[order.status]?.map(target => <button className={`button ${target === 'Cancelled' ? 'button-light' : 'button-primary'}`} key={target} disabled={(target === 'Completed' && !qualitySaved) || (target === 'InProgress' && Boolean(order.stockShortages?.length)) || (target === 'AwaitingApproval' && !order.diagnoses?.length)} title={target === 'InProgress' && order.stockShortages?.length ? 'Parçalar tamamlanmadan iş başlatılamaz.' : target === 'Completed' && !qualitySaved ? 'Önce kalite kontrol listesini kaydedin.' : target === 'AwaitingApproval' && !order.diagnoses?.length ? 'Onaya göndermeden önce arıza tespiti kaydedin.' : undefined} onClick={() => void changeStatus(target)}>{target === 'InProgress' && order.stockShortages?.length ? 'Stok bekliyor' : actionLabel(target)} →</button>)}</div>
+    <div className="modal-actions detail-actions"><button className="button button-light" onClick={close}>Kapat</button>{['Completed', 'Delivered'].includes(order.status) && <button className="button button-light" disabled={printing} onClick={() => void printReceipt()}>{printing ? 'Hazırlanıyor…' : 'Teslim tutanağı yazdır'}</button>}{['Completed', 'Delivered'].includes(order.status) && <button className="button button-light" disabled={published} onClick={() => void publishHistory()}>{published ? 'Araç geçmişine eklendi ✓' : 'Araç geçmişine ekle'}</button>}{workOrderNext[order.status]?.map(target => <button className={`button ${target === 'Cancelled' ? 'button-light' : 'button-primary'}`} key={target} disabled={(target === 'Completed' && !qualitySaved) || (target === 'InProgress' && Boolean(order.stockShortages?.length)) || (target === 'AwaitingApproval' && !order.diagnoses?.length)} title={target === 'InProgress' && order.stockShortages?.length ? 'Parçalar tamamlanmadan iş başlatılamaz.' : target === 'Completed' && !qualitySaved ? 'Önce kalite kontrol listesini kaydedin.' : target === 'AwaitingApproval' && !order.diagnoses?.length ? 'Onaya göndermeden önce arıza tespiti kaydedin.' : undefined} onClick={() => target === 'Delivered' ? setDeliveryOpen(true) : void changeStatus(target)}>{target === 'InProgress' && order.stockShortages?.length ? 'Stok bekliyor' : actionLabel(target)} →</button>)}</div>
   </div></Modal>
+  {deliveryOpen && <Modal title="Teslim ve tahsilat" close={() => setDeliveryOpen(false)}>
+    <div className="modal-form">
+      <div className="delivery-collect-summary">
+        <div><small>İş toplamı</small><b>{money(total)}</b></div>
+        <div><small>Tahsil edilen</small><b>{money(order.collectedAmount)}</b></div>
+        <div><small>Teslimatta işlenecek</small><b>{money(order.remainingAmount)}</b></div>
+      </div>
+      <label>Ödeme yöntemi<select value={deliveryMethod} onChange={e => setDeliveryMethod(e.target.value)}><option value="Cash">Nakit</option><option value="Card">Kart</option><option value="Transfer">Havale / EFT</option><option value="Other">Diğer</option></select></label>
+      <div className="inline-note"><span>i</span> Kalan tutar teslimatta kasa gelirine işlenir; daha önce kaydedilen kısmi tahsilatlar düşülür.</div>
+      <div className="modal-actions"><button type="button" className="button button-light" onClick={() => setDeliveryOpen(false)}>Vazgeç</button><button type="button" className="button button-primary" onClick={async () => { setDeliveryOpen(false); await changeStatus('Delivered', undefined, deliveryMethod) }}>Teslim et</button></div>
+    </div>
+  </Modal>}
   {confirmRequest && <ConfirmModal request={confirmRequest} close={() => setConfirmRequest(null)} />}
   </>
 }

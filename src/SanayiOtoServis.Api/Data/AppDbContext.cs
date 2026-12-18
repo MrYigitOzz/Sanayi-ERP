@@ -37,6 +37,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
     public DbSet<StockReceipt> StockReceipts => Set<StockReceipt>();
     public DbSet<StockReceiptLine> StockReceiptLines => Set<StockReceiptLine>();
     public DbSet<CashEntry> CashEntries => Set<CashEntry>();
+    public DbSet<CashDayClosing> CashDayClosings => Set<CashDayClosing>();
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
     public DbSet<BillingPeriod> BillingPeriods => Set<BillingPeriod>();
     public DbSet<Invoice> Invoices => Set<Invoice>();
@@ -117,6 +118,14 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
         b.Entity<StockReceiptLine>().Property(x => x.Quantity).HasPrecision(14, 3);
         b.Entity<CashEntry>().Property(x => x.Amount).HasPrecision(14, 2);
         b.Entity<CashEntry>().HasIndex(x => new { x.TenantId, x.SourceKey }).IsUnique().HasFilter("\"SourceKey\" IS NOT NULL");
+        b.Entity<CashDayClosing>().HasIndex(x => new { x.TenantId, x.ClosingDate }).IsUnique();
+        b.Entity<CashDayClosing>().Property(x => x.ExpectedCash).HasPrecision(14, 2);
+        b.Entity<CashDayClosing>().Property(x => x.ExpectedCard).HasPrecision(14, 2);
+        b.Entity<CashDayClosing>().Property(x => x.ExpectedTransfer).HasPrecision(14, 2);
+        b.Entity<CashDayClosing>().Property(x => x.ExpectedOther).HasPrecision(14, 2);
+        b.Entity<CashDayClosing>().Property(x => x.ExpectedUnspecified).HasPrecision(14, 2);
+        b.Entity<CashDayClosing>().Property(x => x.CountedCash).HasPrecision(14, 2);
+        b.Entity<CashDayClosing>().Property(x => x.Difference).HasPrecision(14, 2);
         b.Entity<WorkOrderActivity>().Property(x => x.Quantity).HasPrecision(14, 3);
         b.Entity<Subscription>().Property(x => x.BaseMonthlyPrice).HasPrecision(14, 2);
         b.Entity<Subscription>().Property(x => x.MonthlyPrice).HasPrecision(14, 2);

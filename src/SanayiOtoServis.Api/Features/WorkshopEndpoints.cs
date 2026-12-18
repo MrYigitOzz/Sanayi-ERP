@@ -685,6 +685,43 @@ public static class WorkshopEndpoints
 
         // Plate-first intake: the service can open a job immediately without a pre-existing customer
         // account, then hand the owner a one-time claim link for the digital service history.
+        // Partial collection against an open order. The remaining balance is posted
+        // automatically when the vehicle is delivered, so money is never double-counted.
+        shop.MapPost("/work-orders/{id:guid}/payments", async (Guid id, WorkOrderPaymentRequest request, AppDbContext db, TenantScope scope) =>
+        {
+            var order = await db.WorkOrders.Include(x => x.Lines).SingleOrDefaultAsync(x => x.Id == id);
+            if (order is null) return Results.NotFound();
+            if (order.Status == WorkOrderStatus.Cancelled) return Results.Conflict(new { message = "İptal edilen iş emrine tahsilat eklenemez." });
+            if (request.Amount <= 0) return Results.BadRequest(new { message = "Tahsilat tutarı sıfırdan büyük olmalıdır." });
+            if (!PaymentMethods.IsValid(request.PaymentMethod)) return Results.BadRequest(new { message = "Ödeme yöntemi seçin." });
+            if ((request.Note?.Trim().Length ?? 0) > 500) return Results.BadRequest(new { message = "Tahsilat notu en fazla 500 karakter olabilir." });
+            var total = order.Lines.Sum(x => x.Quantity * x.UnitPrice);
+            var collected = await db.CashEntries.Where(x => x.WorkOrderId == id && x.Type == "Income").SumAsync(x => (decimal?)x.Amount) ?? 0;
+            var remaining = Math.Max(0, total - collected);
+            if (remaining <= 0) return Results.Conflict(new { message = "Bu iş emrinin tutarı zaten tahsil edilmiş." });
+            if (request.Amount > remaining) return Results.BadRequest(new { message = $"Tahsilat kalan tutarı aşamaz. Kalan: {remaining:N2} TL." });
+            var entry = new CashEntry
+            {
+                Type = "Income",
+                Category = "Servis tahsilatı",
+                Description = $"{order.Number} · kısmi tahsilat{(string.IsNullOrWhiteSpace(request.Note) ? "" : $" · {request.Note.Trim()}")}",
+                Amount = request.Amount,
+                EntryDate = request.EntryDate ?? LocalDate(DateTimeOffset.UtcNow),
+                WorkOrderId = order.Id,
+                PaymentMethod = request.PaymentMethod,
+                SourceKey = $"work-order-payment:{Guid.NewGuid():N}"
+            };
+            db.CashEntries.Add(entry);
+            db.AuditEvents.Add(new AuditEvent
+            {
+                TenantId = scope.TenantId, UserId = scope.UserId, EntityType = "WorkOrder", EntityId = order.Id,
+                FieldName = "Payment", AfterValue = $"{request.Amount:N2} TL · {PaymentMethods.LabelOf(request.PaymentMethod)}",
+                Reason = string.IsNullOrWhiteSpace(request.Note) ? "Kısmi tahsilat kaydedildi." : request.Note.Trim()
+            });
+            await db.SaveChangesAsync();
+            return Results.Created($"/api/v1/cash-entries/{entry.Id}", new { entry.Id, entry.Amount, entry.PaymentMethod, collected = collected + request.Amount, remaining = remaining - request.Amount });
+        }).RequireAuthorization("Finance");
+
         shop.MapPost("/work-orders/quick-intake", async (QuickIntakeRequest request, AppDbContext db, TenantScope scope) =>
         {
             var plate = NormalizePlate(request.Plate ?? "");
@@ -963,7 +1000,10 @@ public static class WorkshopEndpoints
             var checks = await MapQualityChecks(db, qualityChecks);
             var historyPublished = await db.SharedServiceRecords.AsNoTracking().AnyAsync(x => x.WorkOrderId == id);
             var deliveryIncomeRecorded = await db.CashEntries.AsNoTracking().AnyAsync(x => x.WorkOrderId == id && x.SourceKey != null);
-            return Results.Ok(new WorkOrderDetailDto(order.Id, order.Number, order.Status.ToString(), new CustomerDto(customer.Id, customer.FirstName, customer.LastName, customer.CompanyName, customer.Name, customer.Phone, customer.Email, customer.Notes, customer.AnonymizedAt), new VehicleDto(vehicle.Id, vehicle.Plate, vehicle.Vin, vehicle.Make, vehicle.Model, vehicle.ModelYear), order.Mileage, order.CustomerComplaint, order.DamageNotes, order.InternalNotes, order.OpenedAt, order.CompletedAt, order.DeliveredAt, order.AssignedUserId, assignedUserName, order.Lines.Select(l => new WorkOrderLineDto(l.Id, l.Type.ToString(), l.Description, l.Quantity, l.UnitPrice, l.PartId, l.StockDeducted)).ToList(), history, diagnosisDtos, activityDtos, checks, stockShortages, historyPublished, deliveryIncomeRecorded, changeHistory));
+            var orderTotal = order.Lines.Sum(l => l.Quantity * l.UnitPrice);
+            var collectedAmount = await db.CashEntries.AsNoTracking().Where(x => x.WorkOrderId == id && x.Type == "Income").SumAsync(x => (decimal?)x.Amount) ?? 0;
+            var remainingAmount = Math.Max(0, orderTotal - collectedAmount);
+            return Results.Ok(new WorkOrderDetailDto(order.Id, order.Number, order.Status.ToString(), new CustomerDto(customer.Id, customer.FirstName, customer.LastName, customer.CompanyName, customer.Name, customer.Phone, customer.Email, customer.Notes, customer.AnonymizedAt), new VehicleDto(vehicle.Id, vehicle.Plate, vehicle.Vin, vehicle.Make, vehicle.Model, vehicle.ModelYear), order.Mileage, order.CustomerComplaint, order.DamageNotes, order.InternalNotes, order.OpenedAt, order.CompletedAt, order.DeliveredAt, order.AssignedUserId, assignedUserName, order.Lines.Select(l => new WorkOrderLineDto(l.Id, l.Type.ToString(), l.Description, l.Quantity, l.UnitPrice, l.PartId, l.StockDeducted)).ToList(), history, diagnosisDtos, activityDtos, checks, stockShortages, historyPublished, deliveryIncomeRecorded, changeHistory, collectedAmount, remainingAmount));
         });
 
         shop.MapGet("/work-orders/{id:guid}/quality-check", async (Guid id, AppDbContext db) =>
@@ -1068,6 +1108,7 @@ public static class WorkshopEndpoints
         shop.MapPost("/work-orders/{id:guid}/status", async (Guid id, StatusChangeRequest request, AppDbContext db, TenantScope scope) =>
         {
             if (!Enum.TryParse<WorkOrderStatus>(request.Status, true, out var target)) return Results.BadRequest(new { message = "İş emri durumu geçersiz." });
+            if (request.PaymentMethod is not null && !PaymentMethods.IsValid(request.PaymentMethod)) return Results.BadRequest(new { message = "Geçerli bir ödeme yöntemi seçin." });
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
             var order = await db.WorkOrders.Include(x => x.Lines).SingleOrDefaultAsync(x => x.Id == id);
             if (order is null) return Results.NotFound();
@@ -1122,8 +1163,13 @@ public static class WorkshopEndpoints
             if (target == WorkOrderStatus.Delivered)
             {
                 order.DeliveredAt = DateTimeOffset.UtcNow;
-                incomeAmount = order.Lines.Sum(x => x.Quantity * x.UnitPrice);
+                var orderTotal = order.Lines.Sum(x => x.Quantity * x.UnitPrice);
                 var sourceKey = $"work-order-delivery:{order.Id}";
+                // Partial collections recorded earlier reduce the amount posted at delivery so
+                // the same money is never counted twice.
+                var alreadyCollected = await db.CashEntries.Where(x => x.WorkOrderId == order.Id && x.Type == "Income" && (x.SourceKey == null || x.SourceKey != sourceKey))
+                    .SumAsync(x => (decimal?)x.Amount) ?? 0;
+                incomeAmount = Math.Max(0, orderTotal - alreadyCollected);
                 if (incomeAmount > 0 && !await db.CashEntries.AnyAsync(x => x.SourceKey == sourceKey))
                 {
                     var customer = await db.Customers.AsNoTracking().SingleAsync(x => x.Id == order.CustomerId);
@@ -1136,7 +1182,8 @@ public static class WorkshopEndpoints
                         Amount = incomeAmount,
                         EntryDate = LocalDate(DateTimeOffset.UtcNow),
                         WorkOrderId = order.Id,
-                        SourceKey = sourceKey
+                        SourceKey = sourceKey,
+                        PaymentMethod = request.PaymentMethod
                     });
                     incomeCreated = true;
                 }
@@ -1355,8 +1402,9 @@ public sealed record StockShortageDto(Guid? PartId, string PartName, decimal Req
 public sealed record WorkOrderDiagnosisDto(Guid Id, string VehicleArea, string IssueType, string Outcome, string? Note, bool ShareWithOwner, DateTimeOffset CreatedAt, string? ActorName, string? ActorJobTitle);
 public sealed record WorkOrderActivityDto(Guid Id, string Type, string Summary, string? Note, bool ShareWithOwner, int? DueAtMileage, DateTimeOffset? DueAt, DateTimeOffset CreatedAt, string? ActorName, string? ActorJobTitle, Guid? PartId = null, string? PartName = null, decimal Quantity = 1);
 public sealed record WorkOrderChangeHistoryDto(string Field, string? BeforeValue, string? AfterValue, string Reason, DateTimeOffset ChangedAt, string? ActorName = null, string? ActorJobTitle = null);
-public sealed record WorkOrderDetailDto(Guid Id, string Number, string Status, CustomerDto Customer, VehicleDto Vehicle, int? Mileage, string? CustomerComplaint, string? DamageNotes, string? InternalNotes, DateTimeOffset OpenedAt, DateTimeOffset? CompletedAt, DateTimeOffset? DeliveredAt, Guid? AssignedUserId, string? AssignedUserName, List<WorkOrderLineDto> Lines, List<StatusHistoryDto> History, List<WorkOrderDiagnosisDto> Diagnoses, List<WorkOrderActivityDto> Activities, List<QualityCheckItemDto> QualityChecks, List<StockShortageDto> StockShortages, bool HistoryPublished = false, bool DeliveryIncomeRecorded = false, List<WorkOrderChangeHistoryDto>? ChangeHistory = null);
-public sealed record StatusChangeRequest(string Status, string? Note);
+public sealed record WorkOrderDetailDto(Guid Id, string Number, string Status, CustomerDto Customer, VehicleDto Vehicle, int? Mileage, string? CustomerComplaint, string? DamageNotes, string? InternalNotes, DateTimeOffset OpenedAt, DateTimeOffset? CompletedAt, DateTimeOffset? DeliveredAt, Guid? AssignedUserId, string? AssignedUserName, List<WorkOrderLineDto> Lines, List<StatusHistoryDto> History, List<WorkOrderDiagnosisDto> Diagnoses, List<WorkOrderActivityDto> Activities, List<QualityCheckItemDto> QualityChecks, List<StockShortageDto> StockShortages, bool HistoryPublished = false, bool DeliveryIncomeRecorded = false, List<WorkOrderChangeHistoryDto>? ChangeHistory = null, decimal CollectedAmount = 0, decimal RemainingAmount = 0);
+public sealed record StatusChangeRequest(string Status, string? Note, string? PaymentMethod = null);
+public sealed record WorkOrderPaymentRequest(decimal Amount, string PaymentMethod, DateOnly? EntryDate = null, string? Note = null);
 public sealed record QualityCheckItemUpdate(string Code, string Result, string? Note, bool ShareWithOwner = false);
 public sealed record QualityCheckUpdateRequest(List<QualityCheckItemUpdate> Items);
 public sealed record QualityCheckItemDto(string Code, string Label, string Result, string? Note, Guid? CheckedByUserId, DateTimeOffset? CheckedAt, bool ShareWithOwner = false, string? CheckedByName = null, string? CheckedByJobTitle = null);

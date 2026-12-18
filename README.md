@@ -15,6 +15,7 @@ Bağımsız sanayi oto servisleri için tenant izolasyonlu, çevrim içi SaaS. S
 - İş emri detayı süreç aşamasına göre düzenlenir: süreç takibi, servis özeti, işlem öncesi belgeler, arıza tespiti, iş kalemleri, araç sahibi bağlantısı, değişiklik ve durum geçmişi. Kalite kontrol ve sonrasında isteğe bağlı işlem sonrası fotoğraf/belge bölümü açılır.
 - Platform sahibi tarafından işletme/hesap açma; şifreli parola kasası, parola görüntüleme, sıfırlama ve denetim kayıtlı destek girişi.
 - Abonelik denemesi, fatura/ödeme denemeleri, imzalı webhook ve gecikme sonrası salt okunur erişim.
+- Ödeme yöntemli kasa hareketleri, iş emrinde kısmi tahsilat ve kalan tutarın teslimatta otomatik gelir kaydı; sayılan nakit ile karşılaştırmalı, yazdırılabilir gün sonu Z raporu.
 - PWA: telefona/tablete kurulabilir, çevrimdışı uygulama kabuğu; API yanıtları önbelleğe alınmaz.
 
 ## Yerel geliştirme
@@ -199,6 +200,14 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 - **Bildirim şablonları ve SMS kanalı:** E-posta/SMS metinleri tek yerde tutulur. SMS iletileri `SmsOutbox` kuyruğuna yazılır; `SMS_WEBHOOK_URL` tanımlıysa sağlayıcı webhook'una JSON olarak gönderilir, başarısız gönderim e-posta kuyruğundaki gibi geri çekilmeyle yeniden denenir. Onaylı randevular için 24 saat önce bir kez e-posta/SMS hatırlatması kuyruğa alınır.
 - **Randevudan iş emrine:** Randevu kartındaki **İş emri aç** düğmesi müşteri ve aracı yeniden girmeden iş emri oluşturur, randevuyu “Araç geldi” durumuna alır ve iş emrini açar. Aynı randevu için tekrar çağrılırsa mevcut iş emri döner.
 - **Teslim tutanağı:** Tamamlanan veya teslim edilen iş emrinde **Teslim tutanağı yazdır** işletme bilgileri, müşteri/araç bilgileri, iş kalemleri, toplamlar ve imza alanlarıyla yazdırılabilir bir tutanak oluşturur. Bu belge malî belge yerine geçmez; e-Fatura/e-Arşiv kapsamı dışındadır.
+
+## Kasa, tahsilat ve gün sonu
+
+- Kasa hareketleri **ödeme yöntemi** (nakit, kart, havale/EFT, diğer) taşır; yöntem kasa tablosunda ve Z raporunda ayrıştırılır. Yöntem girilmemiş eski kayıtlar “Belirtilmedi” olarak gösterilir.
+- İş emri detayında **toplam / tahsil edilen / kalan** tutar görünür. İşletme sahibi, yönetici ve muhasebe rolü **kısmi tahsilat** kaydedebilir; kalan tutardan fazlası reddedilir.
+- Araç teslim edilirken kalan tutar otomatik gelir kaydı olarak işlenir ve daha önce tahsil edilen tutarlar düşülür; böylece aynı para iki kez sayılmaz. Teslimatta kullanılan ödeme yöntemi teslim onayında seçilir.
+- **Gelir & gider** ekranındaki gün sonu paneli; günün yöntem bazlı netini, kasada beklenen nakdi, sayılan nakdi, farkı ve notu gösterir. Kapatılan gün tekrar kapatılamaz; yalnızca işletme sahibi kapanışı yeniden açabilir. Kapanış ve yeniden açma denetim kaydına yazılır.
+- Z raporu A4 olarak yazdırılabilir (işletme bilgileri, yöntem tablosu, sayım ve imza alanları). Bu belge kasa mutabakatı içindir; malî belge yerine geçmez.
 
 ## KVKK veri sahibi talepleri
 

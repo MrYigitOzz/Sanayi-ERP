@@ -336,7 +336,8 @@ public static class OperationsEndpoints
                 var related = orders.FirstOrDefault(o => o.Id == x.WorkOrderId);
                 return new
                 {
-                    x.Id, x.Type, x.Category, x.Description, x.Amount, x.EntryDate, x.WorkOrderId, x.SourceKey,
+                    x.Id, x.Type, x.Category, x.Description, x.Amount, x.EntryDate, x.WorkOrderId, x.SourceKey, x.PaymentMethod,
+                    paymentMethodLabel = PaymentMethods.LabelOf(x.PaymentMethod),
                     workOrderNumber = related?.Number, customerName = related?.customer, vehiclePlate = related?.Plate,
                     automatic = x.SourceKey is not null
                 };
@@ -347,12 +348,71 @@ public static class OperationsEndpoints
         {
             if (request.Type is not ("Income" or "Expense") || request.Amount <= 0 || string.IsNullOrWhiteSpace(request.Category))
                 return Results.BadRequest(new { message = "Tür, kategori ve sıfırdan büyük tutar girin." });
+            if (request.PaymentMethod is not null && !PaymentMethods.IsValid(request.PaymentMethod))
+                return Results.BadRequest(new { message = "Geçerli bir ödeme yöntemi seçin." });
             if (request.WorkOrderId.HasValue && !await db.WorkOrders.AnyAsync(x => x.Id == request.WorkOrderId.Value)) return Results.BadRequest(new { message = "İş emri bulunamadı." });
-            var entry = new CashEntry { Type = request.Type, Category = request.Category.Trim(), Description = request.Description.Trim(), Amount = request.Amount, EntryDate = request.EntryDate ?? LocalDate(DateTimeOffset.UtcNow), WorkOrderId = request.WorkOrderId };
+            var entry = new CashEntry { Type = request.Type, Category = request.Category.Trim(), Description = request.Description.Trim(), Amount = request.Amount, EntryDate = request.EntryDate ?? LocalDate(DateTimeOffset.UtcNow), WorkOrderId = request.WorkOrderId, PaymentMethod = request.PaymentMethod };
             db.CashEntries.Add(entry);
             await db.SaveChangesAsync();
             return Results.Created($"/api/v1/cash-entries/{entry.Id}", entry);
         }).RequireAuthorization("Finance");
+
+        // End-of-day report: expected drawer amounts per payment method for one day plus the
+        // snapshot of the closing, if the day has already been counted and closed.
+        shop.MapGet("/cash-entries/day-close", async (DateOnly? date, AppDbContext db) =>
+            Results.Ok(await BuildCashDayReportAsync(db, date ?? LocalDate(DateTimeOffset.UtcNow)))).RequireAuthorization("Finance");
+
+        shop.MapPost("/cash-entries/day-close", async (CashDayCloseRequest request, AppDbContext db, TenantScope scope) =>
+        {
+            if (request.CountedCash < 0) return Results.BadRequest(new { message = "Sayılan nakit negatif olamaz." });
+            var day = request.Date ?? LocalDate(DateTimeOffset.UtcNow);
+            if (await db.CashDayClosings.AnyAsync(x => x.ClosingDate == day))
+                return Results.Conflict(new { message = "Bu gün için kapanış zaten yapıldı. Önce mevcut kapanışı açın." });
+            var report = await BuildCashDayReportAsync(db, day);
+            var closing = new CashDayClosing
+            {
+                ClosingDate = day,
+                ExpectedCash = report.ExpectedCash,
+                ExpectedCard = report.ExpectedCard,
+                ExpectedTransfer = report.ExpectedTransfer,
+                ExpectedOther = report.ExpectedOther,
+                ExpectedUnspecified = report.ExpectedUnspecified,
+                CountedCash = request.CountedCash,
+                Difference = request.CountedCash - report.ExpectedCash,
+                Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim()
+            };
+            db.CashDayClosings.Add(closing);
+            db.AuditEvents.Add(new AuditEvent
+            {
+                TenantId = scope.TenantId, UserId = scope.UserId, EntityType = "CashDayClosing", EntityId = closing.Id,
+                FieldName = "DayClose", AfterValue = $"{day:yyyy-MM-dd}: sayılan {request.CountedCash:N2}, beklenen {report.ExpectedCash:N2}",
+                Reason = closing.Note ?? "Gün sonu kapanışı yapıldı."
+            });
+            await db.SaveChangesAsync();
+            return Results.Created($"/api/v1/cash-entries/day-close/{closing.Id}", await BuildCashDayReportAsync(db, day));
+        }).RequireAuthorization("Finance");
+
+        shop.MapGet("/cash-entries/day-closings", async (int? take, AppDbContext db) =>
+        {
+            var rows = await db.CashDayClosings.AsNoTracking().OrderByDescending(x => x.ClosingDate).Take(Math.Clamp(take ?? 12, 1, 60)).ToListAsync();
+            return Results.Ok(rows.Select(ToCashDayClosingDto));
+        }).RequireAuthorization("Finance");
+
+        // Reopening is owner-only and audited: a closed day is a financial record.
+        shop.MapDelete("/cash-entries/day-close/{id:guid}", async (Guid id, AppDbContext db, TenantScope scope) =>
+        {
+            var closing = await db.CashDayClosings.SingleOrDefaultAsync(x => x.Id == id);
+            if (closing is null) return Results.NotFound();
+            db.CashDayClosings.Remove(closing);
+            db.AuditEvents.Add(new AuditEvent
+            {
+                TenantId = scope.TenantId, UserId = scope.UserId, EntityType = "CashDayClosing", EntityId = closing.Id,
+                FieldName = "DayCloseReopened", BeforeValue = $"{closing.ClosingDate:yyyy-MM-dd}: sayılan {closing.CountedCash:N2}, fark {closing.Difference:N2}",
+                Reason = "Gün sonu kapanışı yeniden açıldı."
+            });
+            await db.SaveChangesAsync();
+            return Results.NoContent();
+        }).RequireAuthorization("Owner");
 
         shop.MapGet("/reports/operations", async (DateOnly? from, DateOnly? to, AppDbContext db) =>
         {
@@ -727,6 +787,28 @@ public static class OperationsEndpoints
         return true;
     }
 
+    private static async Task<CashDayReport> BuildCashDayReportAsync(AppDbContext db, DateOnly day)
+    {
+        var entries = await db.CashEntries.AsNoTracking().Where(x => x.EntryDate == day)
+            .Select(x => new { x.Type, x.Amount, x.PaymentMethod }).ToListAsync();
+        var byMethod = entries.GroupBy(x => PaymentMethods.Normalize(x.PaymentMethod))
+            .Select(g => new CashMethodTotalDto(
+                g.Key, PaymentMethods.LabelOf(g.Key),
+                g.Where(x => x.Type == "Income").Sum(x => x.Amount),
+                g.Where(x => x.Type == "Expense").Sum(x => x.Amount),
+                g.Sum(x => x.Type == "Income" ? x.Amount : -x.Amount)))
+            .OrderBy(x => x.Method == PaymentMethods.Cash ? 0 : x.Method == PaymentMethods.Card ? 1 : x.Method == PaymentMethods.Transfer ? 2 : x.Method == PaymentMethods.Other ? 3 : 4)
+            .ToList();
+        decimal Net(string method) => byMethod.FirstOrDefault(x => x.Method == method)?.Net ?? 0;
+        var closing = await db.CashDayClosings.AsNoTracking().SingleOrDefaultAsync(x => x.ClosingDate == day);
+        return new CashDayReport(day, byMethod, Net(PaymentMethods.Cash), Net(PaymentMethods.Card), Net(PaymentMethods.Transfer),
+            Net(PaymentMethods.Other), Net(PaymentMethods.Unspecified), byMethod.Sum(x => x.Net), entries.Count,
+            closing is null ? null : ToCashDayClosingDto(closing));
+    }
+
+    private static CashDayClosingDto ToCashDayClosingDto(CashDayClosing x) =>
+        new(x.Id, x.ClosingDate, x.ExpectedCash, x.ExpectedCard, x.ExpectedTransfer, x.ExpectedOther, x.ExpectedUnspecified, x.CountedCash, x.Difference, x.Note, x.ClosedAt);
+
     private static DateOnly LocalDate(DateTimeOffset value) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(value, TimeZoneInfo.FindSystemTimeZoneById("Europe/Istanbul")).DateTime);
     private static DateTimeOffset LocalStart(DateOnly date)
     {
@@ -756,4 +838,8 @@ public sealed record AppointmentRequest(Guid CustomerId, Guid VehicleId, DateTim
 public sealed record AppointmentStatusRequest(string Status);
 public sealed record AppointmentSettingsDto(string OpenTime, string CloseTime, int SlotMinutes, int CapacityPerSlot, string WorkingDays);
 public sealed record AppointmentSettingsRequest(string OpenTime, string CloseTime, int SlotMinutes, int CapacityPerSlot, List<int> WorkingDays);
-public sealed record CashEntryRequest(string Type, string Category, string Description, decimal Amount, DateOnly? EntryDate, Guid? WorkOrderId);
+public sealed record CashEntryRequest(string Type, string Category, string Description, decimal Amount, DateOnly? EntryDate, Guid? WorkOrderId, string? PaymentMethod = null);
+public sealed record CashDayCloseRequest(DateOnly? Date, decimal CountedCash, string? Note);
+public sealed record CashMethodTotalDto(string Method, string Label, decimal Income, decimal Expense, decimal Net);
+public sealed record CashDayClosingDto(Guid Id, DateOnly ClosingDate, decimal ExpectedCash, decimal ExpectedCard, decimal ExpectedTransfer, decimal ExpectedOther, decimal ExpectedUnspecified, decimal CountedCash, decimal Difference, string? Note, DateTimeOffset ClosedAt);
+public sealed record CashDayReport(DateOnly Date, List<CashMethodTotalDto> ByMethod, decimal ExpectedCash, decimal ExpectedCard, decimal ExpectedTransfer, decimal ExpectedOther, decimal ExpectedUnspecified, decimal NetTotal, int EntryCount, CashDayClosingDto? Closing);
