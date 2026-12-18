@@ -21,17 +21,21 @@ public sealed class LocalPrivateDocumentStorage(IConfiguration configuration) : 
         var buffer = new byte[81920];
         try
         {
-            await using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, buffer.Length, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            while (true)
+            // The writer must be closed before the signature check re-opens the file.
+            // Keeping FileShare.None open while reading the same path causes a file-lock error on Windows.
+            await using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, buffer.Length, FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
-                var read = await source.ReadAsync(buffer, cancellationToken);
-                if (read == 0) break;
-                size += read;
-                if (size > MaxBytes) throw new InvalidDataException("Dosya boyutu 10 MB sınırını aşıyor.");
-                await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                while (true)
+                {
+                    var read = await source.ReadAsync(buffer, cancellationToken);
+                    if (read == 0) break;
+                    size += read;
+                    if (size > MaxBytes) throw new InvalidDataException("Dosya boyutu 10 MB sınırını aşıyor.");
+                    await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                }
+                if (size == 0) throw new InvalidDataException("Boş dosya yüklenemez.");
+                await output.FlushAsync(cancellationToken);
             }
-            if (size == 0) throw new InvalidDataException("Boş dosya yüklenemez.");
-            await output.FlushAsync(cancellationToken);
             if (!await HasExpectedSignature(path, contentType, cancellationToken)) throw new InvalidDataException("Dosya içeriği belirtilen PDF/görsel biçimiyle eşleşmiyor.");
             return (key, size);
         }

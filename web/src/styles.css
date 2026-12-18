@@ -200,3 +200,63 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .brand strong{white-space:nowrap}
 .brand small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .brand .mobile-close{margin-left:auto;flex:none}
+
+/* Invite gate shown when an invite link is opened with an active session. */
+.invite-gate{padding:24px}
+.invite-gate-card{width:min(500px,100%);background:#fff;border:1px solid #e5e9ed;border-radius:14px;padding:30px;box-shadow:0 18px 50px #17232d1a}
+.invite-gate-icon{width:46px;height:46px;border-radius:12px;background:#eaf7ef;color:#18885b;display:grid;place-items:center;margin-bottom:16px}
+.invite-gate-card h1{font:700 26px/1.2 Manrope;color:#1d2b35;margin:8px 0 10px}
+.invite-gate-card>p{font-size:12px;line-height:1.7;color:#6f7c86;margin:0 0 18px}
+.invite-gate-card>p b{color:#34444f}
+.invite-gate-identity{display:grid;gap:8px;background:#f7f9fa;border:1px solid #edf0f2;border-radius:8px;padding:12px 14px;margin-bottom:18px}
+.invite-gate-row{display:flex;justify-content:space-between;gap:12px;font-size:10px;color:#8a969f}
+.invite-gate-row b{color:#4a5a65;text-align:right;word-break:break-all}
+.invite-gate-actions{display:flex;gap:8px;flex-wrap:wrap}
+.invite-gate-actions .button{flex:1;min-width:170px}
+.invite-gate-note{display:block;margin-top:14px;font-size:9px;line-height:1.6;color:#9aa5ad}
+.invite-email-note{display:block;margin-top:5px;font-size:9px;color:#8b979f}
+
+/* Team role change controls. */
+.role-select{height:32px;border:1px solid #e2e7eb;border-radius:7px;background:#fff;color:#45545f;font:600 10px Manrope;padding:0 24px 0 8px;max-width:150px;cursor:pointer}
+.role-select:disabled{opacity:.6;cursor:wait}
+.panel-note{padding:9px 16px 0;font-size:9px;line-height:1.5;color:#8d99a2;display:flex;align-items:flex-start;gap:6px}
+.panel-note::before{content:"i";display:inline-grid;place-items:center;width:14px;height:14px;border-radius:50%;background:#eef4f1;color:#21885f;font-size:8px;font-weight:800;flex:none;margin-top:1px}
+
+/* Delivered portal orders moved out of the active list. */
+.portal-section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;margin:24px 0 12px}
+.portal-section-head h2{font:700 18px Manrope;color:#26343e;margin:3px 0 4px}
+.portal-section-head p{font-size:10px;color:#8d99a2;margin:0}
+.portal-order-card-delivered{background:#fbfdfc;border-color:#dfece5}
+.portal-delivered-note{display:flex;align-items:center;gap:8px;margin-top:10px;padding:9px 10px;border:1px solid #d8eee1;border-radius:7px;background:#effaf3;color:#21885f}
+.portal-delivered-note>span{display:flex;flex-direction:column;gap:2px}
+.portal-delivered-note b{font-size:10px}
+.portal-delivered-note small{font-size:8px;color:#5f9b7b}
+.billing-upgrade{margin-top:9px}
+.billing-upgrade .coming-soon-ribbon{top:-7px;right:-4px}
+
+:root[data-theme="dark"] .invite-gate-card{background:#19232c;border-color:#2b3742;box-shadow:0 18px 50px #0005}
+:root[data-theme="dark"] .invite-gate-card h1{color:#e5ebef}
+:root[data-theme="dark"] .invite-gate-card>p{color:#9ba8b3}
+:root[data-theme="dark"] .invite-gate-card>p b{color:#dbe5eb}
+:root[data-theme="dark"] .invite-gate-icon{background:#1c3029;color:#6ddc9f}
+:root[data-theme="dark"] .invite-gate-identity{background:#111820;border-color:#2b3742}
+:root[data-theme="dark"] .invite-gate-row{color:#8f9ca6}
+:root[data-theme="dark"] .invite-gate-row b{color:#dbe5eb}
+:root[data-theme="dark"] .invite-gate-note{color:#7f8d97}
+:root[data-theme="dark"] .role-select{background:#111820;border-color:#34424d;color:#e2e9ee}
+:root[data-theme="dark"] .panel-note{color:#8f9ca6}
+:root[data-theme="dark"] .panel-note::before{background:#1c3029;color:#6ddc9f}
+:root[data-theme="dark"] .portal-section-head h2{color:#e5ebef}
+:root[data-theme="dark"] .portal-section-head p{color:#8f9ca6}
+:root[data-theme="dark"] .portal-order-card-delivered{background:#17241f;border-color:#2c4a3c}
+:root[data-theme="dark"] .portal-delivered-note{background:#1c3029;border-color:#315442;color:#a1e4b9}
+:root[data-theme="dark"] .portal-delivered-note small{color:#79b894}
+
+@media(max-width:590px){
+  .invite-gate{padding:14px}
+  .invite-gate-card{padding:22px}
+  .invite-gate-card h1{font-size:21px}
+  .invite-gate-actions{flex-direction:column}
+  .invite-gate-actions .button{width:100%}
+  .portal-section-head{align-items:flex-start;flex-direction:column;gap:6px}
+}

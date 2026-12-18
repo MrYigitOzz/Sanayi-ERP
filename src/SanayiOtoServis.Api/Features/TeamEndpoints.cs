@@ -44,6 +44,18 @@ public static class TeamEndpoints
             return Results.Created($"/api/v1/team/invites/{invite.Id}", new { invite.Id, invite.Email, invite.Role, invite.JobTitle, invite.ExpiresAt, token, message = "Davet kodunu çalışanınıza güvenli bir kanaldan iletin. Kod 3 gün geçerlidir." });
         }).RequireAuthorization("Manager");
 
+        shop.MapPatch("/team/{userId:guid}/role", async (Guid userId, TeamRoleRequest request, AppDbContext db, TenantScope scope) =>
+        {
+            if (!Roles.Contains(request.Role)) return Results.BadRequest(new { message = "Geçerli bir erişim yetkisi seçin." });
+            if (scope.UserId == userId) return Results.Conflict(new { message = "Kendi erişim yetkinizi buradan değiştiremezsiniz." });
+            var membership = await db.Memberships.SingleOrDefaultAsync(x => x.UserId == userId && x.IsActive);
+            if (membership is null) return Results.NotFound();
+            if (membership.Role == "Owner") return Results.Conflict(new { message = "İşletme sahibi rolü değiştirilemez." });
+            membership.Role = request.Role;
+            await db.SaveChangesAsync();
+            return Results.Ok(new { userId, role = membership.Role, message = "Rol güncellendi. Değişiklik üyenin sonraki girişinde etkin olur." });
+        }).RequireAuthorization("Manager");
+
         shop.MapDelete("/team/{userId:guid}", async (Guid userId, AppDbContext db, TenantScope scope) =>
         {
             if (scope.UserId == userId) return Results.Conflict(new { message = "Kendi yönetici üyeliğinizi buradan kaldıramazsınız." });
@@ -60,3 +72,4 @@ public static class TeamEndpoints
 public sealed record TeamMemberDto(Guid UserId, string DisplayName, string Email, string Role, string? JobTitle, DateTimeOffset JoinedAt);
 public sealed record TechnicianOptionDto(Guid UserId, string DisplayName);
 public sealed record TeamInviteRequest(string Email, string Role, string? JobTitle = null);
+public sealed record TeamRoleRequest(string Role);
