@@ -2085,13 +2085,16 @@ function NewOrderModal({ close, customers, parts, onSubmit }: { close: () => voi
   </form></Modal>
 }
 function QuickIntakeModal({ close, customers, vehicles, parts, technicians, canOverrideMileage, canUseInventory, autoAssignee, onSubmit }: { close: () => void; customers: any[]; vehicles: any[]; parts: any[]; technicians: any[]; canOverrideMileage: boolean; canUseInventory: boolean; autoAssignee?: { userId: string; displayName: string } | null; onSubmit: (e: FormEvent<HTMLFormElement>, idempotencyKey: string) => Promise<boolean> }) {
-  const [customerMode, setCustomerMode] = useState<'existing' | 'new'>('existing')
-  const [vehicleMode, setVehicleMode] = useState<'existing' | 'new'>('new')
+  const [step, setStep] = useState(1)
+  const [plate, setPlate] = useState('')
   const [customerId, setCustomerId] = useState('')
-  const [customerSearch, setCustomerSearch] = useState('')
-  const [vehicleSearch, setVehicleSearch] = useState('')
+  const [customerPick, setCustomerPick] = useState(false)
+  const [forceNewCustomer, setForceNewCustomer] = useState(false)
+  const [newFirstName, setNewFirstName] = useState('')
   const [newPhone, setNewPhone] = useState('')
   const [newEmail, setNewEmail] = useState('')
+  const [showVehicleDetails, setShowVehicleDetails] = useState(false)
+  const [showOptional, setShowOptional] = useState(false)
   const [lineType, setLineType] = useState('Labor')
   const [selectedPartId, setSelectedPartId] = useState('')
   const [complaint, setComplaint] = useState('')
@@ -2100,8 +2103,16 @@ function QuickIntakeModal({ close, customers, vehicles, parts, technicians, canO
   const [submitError, setSubmitError] = useState('')
   const selectedPart = parts.find(p => p.id === selectedPartId)
   const submission = useRef({ signature: '', key: '' })
-  const customerVehicles = vehicles.filter(v => v.customerId === customerId && (!vehicleSearch || `${v.plate} ${v.vin} ${v.make} ${v.model}`.toLowerCase().includes(vehicleSearch.toLowerCase())))
-  const filteredCustomers = customers.filter(c => !customerSearch || `${c.name} ${c.phone} ${c.email}`.toLowerCase().includes(customerSearch.toLowerCase()))
+  const normalizedPlate = plate.replace(/\s+/g, '').toLocaleUpperCase('tr-TR')
+  const matchedVehicle = normalizedPlate.length >= 4
+    ? vehicles.find(v => String(v.plate || '').replace(/\s+/g, '').toLocaleUpperCase('tr-TR') === normalizedPlate)
+    : undefined
+  const matchedCustomer = matchedVehicle ? customers.find(c => c.id === matchedVehicle.customerId) : undefined
+  const automaticCustomerId = !forceNewCustomer && matchedCustomer ? matchedVehicle?.customerId || '' : ''
+  const effectiveCustomerId = customerId || automaticCustomerId
+  const selectedCustomer = customers.find(c => c.id === effectiveCustomerId)
+  const customerMode = effectiveCustomerId ? 'existing' : 'new'
+  useEffect(() => { setCustomerId(''); setForceNewCustomer(false); setCustomerPick(false) }, [normalizedPlate])
   const normalizedPhone = newPhone.replace(/\D/g, '')
   const normalizedEmail = newEmail.trim().toLowerCase()
   const possibleDuplicates = customerMode === 'new' ? customers.filter(c =>
@@ -2123,38 +2134,116 @@ function QuickIntakeModal({ close, customers, vehicles, parts, technicians, canO
     } catch (error) { setSubmitError(error instanceof Error ? error.message : 'Kayıt tamamlanamadı. Formunuz korunuyor.') }
     finally { setBusy(false) }
   }
+  const goNext = () => {
+    setSubmitError('')
+    if (step === 1) {
+      if (normalizedPlate.length < 4) { setSubmitError('Geçerli bir plaka girin.'); return }
+      if (!effectiveCustomerId && !newFirstName.trim()) { setSubmitError('Müşteri adı girin veya kayıtlı bir müşteri seçin.'); return }
+    }
+    setStep(current => Math.min(3, current + 1))
+  }
+  const stepNames = ['Araç & müşteri', 'Kabul bilgileri', 'İş emri']
   const presets = [['Periyodik bakım', 'Periyodik bakım talebi', 'Periyodik bakım işçiliği'], ['Arıza tespiti', 'Arıza tespiti talebi', 'Arıza tespit işçiliği'], ['Fren', 'Fren sistemi kontrolü / onarımı', 'Fren sistemi işçiliği'], ['Lastik', 'Lastik ve basınç kontrolü', 'Lastik işçiliği']]
-  return <Modal title="Yeni iş emri" close={close} wide><form className="modal-form intake-form" onSubmit={e => void submitForm(e)}>
-    <input type="hidden" name="customerMode" value={customerMode} /><input type="hidden" name="vehicleMode" value={vehicleMode} />
-    <div className="intake-steps"><span className="step-active">1 <b>Müşteri & araç</b></span><i /><span className="step-active">2 <b>Kabul bilgileri</b></span><i /><span className="step-active">3 <b>İş emri</b></span></div>
-    <div className="form-section-title"><span>01</span><div><b>Müşteri ve araç</b><small>Plaka, VIN veya telefonla hızlıca bulun</small></div></div>
-    <div className="segmented"><button type="button" className={customerMode === 'existing' ? 'selected' : ''} onClick={() => { setCustomerMode('existing'); setVehicleMode('new') }}>Kayıtlı müşteri</button><button type="button" className={customerMode === 'new' ? 'selected' : ''} onClick={() => { setCustomerMode('new'); setVehicleMode('new'); setCustomerId('') }}>Yeni müşteri</button></div>
-    {customerMode === 'existing' ? <><label>Müşteri ara<input value={customerSearch} onChange={e => setCustomerSearch(e.target.value)} placeholder="Ad veya telefon numarası" /></label><label>Müşteri<select name="customerId" required value={customerId} onChange={e => setCustomerId(e.target.value)}><option value="">Müşteri seçin</option>{filteredCustomers.map(c => <option key={c.id} value={c.id}>{c.name} · {c.phone || 'telefon yok'}</option>)}</select></label></> : <><div className="form-grid"><label>Ad<input name="customerFirstName" required placeholder="Müşteri adı" /></label><label>Soyad<input name="customerLastName" placeholder="Soyadı" /></label><label>Telefon<input name="phone" value={newPhone} onChange={e => setNewPhone(e.target.value)} placeholder="05xx xxx xx xx" /></label><label>E-posta<input name="email" type="email" value={newEmail} onChange={e => setNewEmail(e.target.value)} placeholder="ornek@servis.com" /></label></div>{possibleDuplicates.length > 0 && <div className="duplicate-suggestions" role="status"><b>Benzer müşteri kayıtları bulundu</b><small>Aynı telefon veya e-posta kullanılıyor. İsterseniz mevcut kaydı seçin; hiçbir kayıt otomatik birleştirilmez.</small>{possibleDuplicates.map(c => <button type="button" key={c.id} className="button button-light button-small" onClick={() => { setCustomerId(c.id); setCustomerSearch(''); setCustomerMode('existing'); setVehicleMode('new') }}>{c.name}{c.phone ? ` · ${c.phone}` : ''} — mevcut müşteriyi kullan</button>)}</div>}</>}
-    {customerMode === 'existing' && <><div className="segmented"><button type="button" className={vehicleMode === 'existing' ? 'selected' : ''} disabled={!customerVehicles.length} onClick={() => setVehicleMode('existing')}>Kayıtlı araç</button><button type="button" className={vehicleMode === 'new' ? 'selected' : ''} onClick={() => setVehicleMode('new')}>Yeni araç</button></div>{vehicleMode === 'existing' && <><label>Araç ara<input value={vehicleSearch} onChange={e => setVehicleSearch(e.target.value)} placeholder="Plaka veya şasi numarası" /></label><label>Araç<select name="vehicleId" required defaultValue=""><option value="">Araç seçin</option>{customerVehicles.map(v => <option key={v.id} value={v.id}>{v.plate} · {v.make} {v.model} {v.vin ? `· ${v.vin}` : ''}</option>)}</select></label></>}</>}
-    {vehicleMode === 'new' && <div className="form-grid"><label>Plaka<input name="plate" required placeholder="34 ABC 123" /></label><label>Şasi no (VIN)<input name="vin" placeholder="İsteğe bağlı" /></label><label>Marka<input name="make" placeholder="Örn. Renault" /></label><label>Model<input name="model" placeholder="Örn. Clio" /></label><label>Model yılı<input name="modelYear" type="number" min="1950" max="2035" placeholder="2022" /></label></div>}
-    <label>Kilometre<input name="mileage" type="number" min="0" step="1" placeholder="128500" /></label>{canOverrideMileage && <label className="span-two">Kilometre düzeltme gerekçesi <span className="optional">Yalnızca önceki kayıttan düşükse</span><input name="mileageOverrideReason" maxLength={500} placeholder="Örn. kilometre sayacı değiştirildi" /></label>}
-    <div className="form-section-title section-gap"><span>02</span><div><b>Servis kabulü</b><small>Sık kullanılan işlemle başlayın; bilgileri düzenleyebilirsiniz</small></div></div>
-    <div className="preset-list">{presets.map(([label, issue, line]) => <button type="button" key={label} className={`preset-chip ${lineDescription === line ? 'selected' : ''}`} onClick={() => { setComplaint(issue); setLineDescription(line); setLineType('Labor') }}><Wrench size={15} />{label}</button>)}</div>
-    <div className="form-grid"><label className="span-two">Müşteri şikâyeti<input name="complaint" value={complaint} onChange={e => setComplaint(e.target.value)} placeholder="Araç kabulünde aktarılan şikâyet" /></label><label className="span-two">Hasar / kabul notu<input name="damage" placeholder="Görülen hasar ve teslim alınan eşyalar" /></label><label className="span-two">Servis içi not <span className="optional">Müşteriye gösterilmez</span><input name="internalNotes" placeholder="Usta veya servis ekibi için" /></label><label className="span-two upload-field"><span className="upload-field-title">İlk durum fotoğrafları <span className="optional">İsteğe bağlı</span></span><FilePicker name="intakePhotos" accept="image/jpeg,image/png,image/webp" multiple hint="JPG, PNG veya WEBP · birden fazla seçebilirsiniz" /><small>Fotoğraflar başlangıçta servis içinde kalır; araç sahibiyle paylaşım daha sonra seçilir.</small></label></div>
-    <div className="form-section-title section-gap"><span>03</span><div><b>İş emri ve sorumlu usta</b><small>{autoAssignee ? 'Tek kullanıcılı pakette işler otomatik olarak hesabınıza atanır' : 'İlk teklif satırını ve atamayı kontrol edin'}</small></div></div>
-    <div className="form-grid">
-      {autoAssignee ? <>
-        <input type="hidden" name="assignedUserId" value={autoAssignee.userId} />
-        <div className="auto-assignee span-two"><span className="field-label">Usta ataması</span><b>{autoAssignee.displayName}</b><small>Bu hesap tek kullanıcılı olduğu için iş emri otomatik olarak size atanır.</small></div>
-      </> : <label>Usta ataması<select name="assignedUserId" defaultValue=""><option value="">Henüz atanmadı</option>{technicians.map(t => <option key={t.userId} value={t.userId}>{t.displayName}</option>)}</select></label>}
-      <label>İşlem türü<select name="lineType" value={lineType} onChange={e => { const value = e.target.value; setLineType(value); setSelectedPartId(''); setLineDescription('') }}><option value="Labor">İşçilik</option><option value="Part">Parça</option></select></label>
-      {lineType === 'Part' && canUseInventory && <label className="span-two">Stoktan parça<select name="partId" value={selectedPartId} onChange={e => { const id = e.target.value; setSelectedPartId(id); const part = parts.find(p => p.id === id); setLineDescription(part ? partDisplayName(part) : '') }} required><option value="">Parça seçin</option>{parts.map(p => <option key={p.id} value={p.id}>{partOptionLabel(p)}</option>)}</select></label>}
-      {lineType === 'Part' && !canUseInventory && <label className="span-two">Değişen parça adı<input name="lineDescription" value={lineDescription} onChange={e => setLineDescription(e.target.value)} required placeholder="Örn. Ön fren balatası" /></label>}
-      {lineType === 'Labor' && <label className="span-two">İlk iş kalemi<input name="lineDescription" value={lineDescription} onChange={e => setLineDescription(e.target.value)} required placeholder="Örn. Periyodik bakım işçiliği" /></label>}
-      {lineType === 'Part' && canUseInventory && <label className="span-two">Açıklama<input name="lineDescription" value={lineDescription} onChange={e => setLineDescription(e.target.value)} required placeholder="Parça açıklaması" /></label>}
-      {lineType === 'Part' && !canUseInventory && <div className="span-two stock-pick-note">Bu planda stok takibi kapalı. Parçayı elle yazabilirsiniz; stok düşümü yapılmaz.</div>}
-      <label>Miktar{selectedPart && isPackageUnit(selectedPart.unit) ? ` (${selectedPart.unit})` : ''}<StepperInput name="quantity" label="Miktar" min={1} initial={1} step={1} /></label>
-      <label>Birim fiyat (₺)<StepperInput name="unitPrice" label="Birim fiyat" min={0} initial={0} step={100} /></label>
-      {lineType === 'Part' && selectedPart && isPackageUnit(selectedPart.unit) && selectedPart.unitsPerPackage && <div className="span-two stock-pick-note">1 {selectedPart.unit} = {qty(selectedPart.unitsPerPackage)} adet. Stokta {qty(selectedPart.quantityOnHand)} {selectedPart.unit} var; miktarı {selectedPart.unit} cinsinden girin.</div>}
+  return <Modal title="Yeni iş emri" close={close} wide><form className="modal-form intake-form intake-wizard" onSubmit={e => void submitForm(e)} onKeyDown={event => {
+    if (event.key !== 'Enter' || step === 3) return
+    const tag = (event.target as HTMLElement).tagName
+    if (tag === 'TEXTAREA' || tag === 'BUTTON' || tag === 'SELECT') return
+    event.preventDefault()
+    goNext()
+  }}>
+    <input type="hidden" name="customerMode" value={customerMode} />
+    <input type="hidden" name="vehicleMode" value="new" />
+    {effectiveCustomerId && <input type="hidden" name="customerId" value={effectiveCustomerId} />}
+    <div className="intake-wizard-head">
+      {[1, 2, 3].map(number => <button type="button" key={number} className={`intake-wizard-step ${step === number ? 'active' : ''} ${step > number ? 'done' : ''}`} disabled={number >= step} onClick={() => setStep(number)}>
+        <span>{step > number ? '✓' : number}</span><b>{stepNames[number - 1]}</b>
+      </button>)}
     </div>
-    <div className="inline-note"><span>i</span> Aynı iş emrine birden fazla parça ekleyebilirsiniz. İlk kalemi burada oluşturun; diğer parçaları iş emri detayındaki “İş kalemleri” bölümünden ekleyin.</div>
+    <div className="intake-wizard-progress"><i style={{ width: `${((step - 1) / 2) * 100}%` }} /></div>
+
+    <section className={`intake-step ${step === 1 ? 'active' : ''}`}>
+      <div className="intake-step-title"><span>01</span><div><b>Araç ve müşteri</b><small>Plakayı yazın; kayıtlı araç ve müşteri otomatik önerilir.</small></div></div>
+      <label className="intake-plate-field">Plaka
+        <input className="quick-plate-input" name="plate" value={plate} onChange={e => setPlate(e.target.value.toLocaleUpperCase('tr-TR'))} required maxLength={20} placeholder="34 ABC 123" autoFocus autoComplete="off" />
+      </label>
+      {matchedVehicle
+        ? <div className="intake-match"><Check size={17} /><div><b>Kayıtlı araç bulundu</b><small>{matchedVehicle.plate} · {[matchedVehicle.make, matchedVehicle.model].filter(Boolean).join(' ') || 'araç bilgisi yok'}</small></div></div>
+        : normalizedPlate.length >= 4 ? <div className="intake-match is-new"><CarFront size={17} /><div><b>Yeni plaka</b><small>Araç kaydı kabul sırasında oluşturulur.</small></div></div> : null}
+      <div className="intake-customer-block">
+        <div className="intake-block-head"><b>Müşteri</b><span className={`intake-chip ${effectiveCustomerId ? 'existing' : 'new'}`}>{effectiveCustomerId ? 'Kayıtlı müşteri' : 'Yeni müşteri'}</span></div>
+        {effectiveCustomerId ? <>
+          <div className="intake-selected-customer">
+            <div className="person-avatar">{String(selectedCustomer?.name || '?').slice(0, 1)}</div>
+            <div><b>{selectedCustomer?.name}</b><small>{[selectedCustomer?.phone, selectedCustomer?.email].filter(Boolean).join(' · ') || 'İletişim bilgisi yok'}</small></div>
+            <button type="button" className="text-button" onClick={() => setCustomerPick(value => !value)}>{customerPick ? 'Kapat' : 'Değiştir'}</button>
+          </div>
+          {customerPick && <label>Kayıtlı müşteri<select value={effectiveCustomerId} onChange={e => { setCustomerId(e.target.value); setForceNewCustomer(false) }}><option value="">Müşteri seçin</option>{customers.map(c => <option key={c.id} value={c.id}>{c.name} · {c.phone || 'telefon yok'}</option>)}</select></label>}
+          <button type="button" className="text-button" onClick={() => { setForceNewCustomer(true); setCustomerId(''); setCustomerPick(false) }}>Bu araç için yeni müşteri oluştur</button>
+        </> : <div className="form-grid">
+          <label>Ad<input name="customerFirstName" value={newFirstName} onChange={e => setNewFirstName(e.target.value)} required placeholder="Müşteri adı" /></label>
+          <label>Soyad<input name="customerLastName" placeholder="Soyadı" /></label>
+          <label>Telefon<input name="phone" value={newPhone} onChange={e => setNewPhone(e.target.value)} placeholder="05xx xxx xx xx" /></label>
+          <label>E-posta<input name="email" type="email" value={newEmail} onChange={e => setNewEmail(e.target.value)} placeholder="ornek@servis.com" /></label>
+          {possibleDuplicates.length > 0 && <div className="duplicate-suggestions span-two" role="status"><b>Benzer müşteri kayıtları bulundu</b><small>Aynı telefon veya e-posta kullanılıyor. İsterseniz mevcut kaydı seçin; hiçbir kayıt otomatik birleştirilmez.</small>{possibleDuplicates.map(c => <button type="button" key={c.id} className="button button-light button-small" onClick={() => { setCustomerId(c.id); setForceNewCustomer(false); setCustomerPick(false) }}>{c.name}{c.phone ? ` · ${c.phone}` : ''} — mevcut müşteriyi kullan</button>)}</div>}
+        </div>}
+      </div>
+      <button type="button" className="intake-more-toggle" onClick={() => setShowVehicleDetails(value => !value)}>{showVehicleDetails ? '− Araç bilgilerini gizle' : '＋ VIN, marka, model ve yıl ekle'}</button>
+      {showVehicleDetails && <div className="form-grid"><label>Şasi no (VIN)<input name="vin" placeholder="İsteğe bağlı" /></label><label>Marka<input name="make" placeholder="Örn. Renault" /></label><label>Model<input name="model" placeholder="Örn. Clio" /></label><label>Model yılı<input name="modelYear" type="number" min="1950" max="2035" placeholder="2022" /></label></div>}
+    </section>
+
+    <section className={`intake-step ${step === 2 ? 'active' : ''}`}>
+      <div className="intake-step-title"><span>02</span><div><b>Kabul bilgileri</b><small>Şikâyeti ve ilk izlenimi kaydedin; hepsi sonradan düzenlenebilir.</small></div></div>
+      <div className="form-grid">
+        <label>Kilometre<input name="mileage" type="number" min="0" step="1" placeholder="128500" /></label>
+        {canOverrideMileage && <label>Kilometre düzeltme gerekçesi <span className="optional">Yalnızca önceki kayıttan düşükse</span><input name="mileageOverrideReason" maxLength={500} placeholder="Örn. sayaç değiştirildi" /></label>}
+      </div>
+      <div className="preset-list">{presets.map(([label, issue, line]) => <button type="button" key={label} className={`preset-chip ${lineDescription === line ? 'selected' : ''}`} onClick={() => { setComplaint(issue); setLineDescription(line); setLineType('Labor') }}><Wrench size={15} />{label}</button>)}</div>
+      <label>Müşteri şikâyeti<textarea name="complaint" rows={2} value={complaint} onChange={e => setComplaint(e.target.value)} placeholder="Araç kabulünde aktarılan şikâyet" /></label>
+      <button type="button" className="intake-more-toggle" onClick={() => setShowOptional(value => !value)}>{showOptional ? '− İsteğe bağlı alanları gizle' : '＋ Hasar notu, servis içi not ve fotoğraf ekle'}</button>
+      {showOptional && <div className="form-grid">
+        <label className="span-two">Hasar / kabul notu<input name="damage" placeholder="Görülen hasar ve teslim alınan eşyalar" /></label>
+        <label className="span-two">Servis içi not <span className="optional">Müşteriye gösterilmez</span><input name="internalNotes" placeholder="Usta veya servis ekibi için" /></label>
+        <div className="span-two upload-field"><span className="upload-field-title">İlk durum fotoğrafları <span className="optional">İsteğe bağlı</span></span><FilePicker name="intakePhotos" accept="image/jpeg,image/png,image/webp" multiple hint="JPG, PNG veya WEBP · birden fazla seçebilirsiniz" /><small>Fotoğraflar başlangıçta servis içinde kalır; araç sahibiyle paylaşım daha sonra seçilir.</small></div>
+      </div>}
+    </section>
+
+    <section className={`intake-step ${step === 3 ? 'active' : ''}`}>
+      <div className="intake-step-title"><span>03</span><div><b>İş emri ve usta</b><small>{autoAssignee ? 'Tek kullanıcılı pakette işler otomatik olarak hesabınıza atanır.' : 'İlk kalemi ve sorumlu ustayı belirleyin.'}</small></div></div>
+      <div className="form-grid">
+        {autoAssignee ? <>
+          <input type="hidden" name="assignedUserId" value={autoAssignee.userId} />
+          <div className="auto-assignee span-two"><span className="field-label">Usta ataması</span><b>{autoAssignee.displayName}</b><small>Bu hesap tek kullanıcılı olduğu için iş emri otomatik olarak size atanır.</small></div>
+        </> : <label className="span-two">Usta ataması<select name="assignedUserId" defaultValue=""><option value="">Henüz atanmadı</option>{technicians.map(t => <option key={t.userId} value={t.userId}>{t.displayName}</option>)}</select></label>}
+      </div>
+      <div className="intake-line-card">
+        <div className="intake-block-head"><b>İlk kalem</b><div className="segmented"><button type="button" className={lineType === 'Labor' ? 'selected' : ''} onClick={() => { setLineType('Labor'); setSelectedPartId(''); setLineDescription('') }}>İşçilik</button><button type="button" className={lineType === 'Part' ? 'selected' : ''} onClick={() => setLineType('Part')}>Parça</button></div></div>
+        <input type="hidden" name="lineType" value={lineType} />
+        <div className="form-grid">
+          {lineType === 'Part' && canUseInventory && <label className="span-two">Stoktan parça<select name="partId" value={selectedPartId} onChange={e => { const id = e.target.value; setSelectedPartId(id); const part = parts.find(p => p.id === id); setLineDescription(part ? partDisplayName(part) : '') }} required><option value="">Parça seçin</option>{parts.map(p => <option key={p.id} value={p.id}>{partOptionLabel(p)}</option>)}</select></label>}
+          {lineType === 'Part' && !canUseInventory && <label className="span-two">Değişen parça adı<input name="lineDescription" value={lineDescription} onChange={e => setLineDescription(e.target.value)} required placeholder="Örn. Ön fren balatası" /></label>}
+          {lineType === 'Labor' && <label className="span-two">İşçilik açıklaması<input name="lineDescription" value={lineDescription} onChange={e => setLineDescription(e.target.value)} required placeholder="Örn. Periyodik bakım işçiliği" /></label>}
+          {lineType === 'Part' && canUseInventory && <label className="span-two">Açıklama<input name="lineDescription" value={lineDescription} onChange={e => setLineDescription(e.target.value)} required placeholder="Parça açıklaması" /></label>}
+          {lineType === 'Part' && !canUseInventory && <div className="span-two stock-pick-note">Bu planda stok takibi kapalı. Parçayı elle yazabilirsiniz; stok düşümü yapılmaz.</div>}
+          <label>Miktar{selectedPart && isPackageUnit(selectedPart.unit) ? ` (${selectedPart.unit})` : ''}<StepperInput name="quantity" label="Miktar" min={1} initial={1} step={1} /></label>
+          <label>Birim fiyat (₺)<StepperInput name="unitPrice" label="Birim fiyat" min={0} initial={0} step={100} /></label>
+          {lineType === 'Part' && selectedPart && isPackageUnit(selectedPart.unit) && selectedPart.unitsPerPackage && <div className="span-two stock-pick-note">1 {selectedPart.unit} = {qty(selectedPart.unitsPerPackage)} adet. Stokta {qty(selectedPart.quantityOnHand)} {selectedPart.unit} var; miktarı {selectedPart.unit} cinsinden girin.</div>}
+        </div>
+      </div>
+      <div className="intake-summary">
+        <div><small>Araç</small><b>{normalizedPlate || 'Plaka girilmedi'}</b></div>
+        <div><small>Müşteri</small><b>{selectedCustomer?.name || newFirstName || 'Yeni müşteri'}</b></div>
+        <div><small>Şikâyet</small><b>{complaint || 'Belirtilmedi'}</b></div>
+      </div>
+    </section>
+
     {submitError && <div className="form-error" role="alert">{submitError}</div>}
-    <div className="modal-actions"><button type="button" className="button button-light" disabled={busy} onClick={close}>Vazgeç</button><button className="button button-primary" disabled={busy}><CarFront size={17} /> {busy ? 'Kaydediliyor…' : 'Kabulü tamamla ve iş emri aç'}</button></div>
+    <div className="intake-wizard-actions">
+      <button type="button" className="button button-light" disabled={busy} onClick={() => step === 1 ? close() : setStep(step - 1)}>{step === 1 ? 'Vazgeç' : '← Geri'}</button>
+      <span className="intake-wizard-hint">{step === 1 ? 'Plaka yeterli; geri kalanı isteğe bağlı.' : step === 2 ? 'Şikâyet ve fotoğraflar sonradan da eklenebilir.' : 'İlk kalemi şimdi ekleyin veya sonra düzenleyin.'}</span>
+      {step < 3
+        ? <button type="button" className="button button-primary" onClick={goNext}>Devam →</button>
+        : <button className="button button-primary" disabled={busy}><CarFront size={17} /> {busy ? 'Kaydediliyor…' : 'İş emrini aç'}</button>}
+    </div>
   </form></Modal>
 }
 
