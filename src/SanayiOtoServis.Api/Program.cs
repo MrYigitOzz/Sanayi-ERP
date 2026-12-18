@@ -1,0 +1,161 @@
+using System.Security.Claims;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
+using SanayiOtoServis.Api.Data;
+using SanayiOtoServis.Api.Domain;
+using SanayiOtoServis.Api.Features;
+
+var builder = WebApplication.CreateBuilder(args);
+var connectionString = builder.Configuration.GetConnectionString("Main")
+    ?? Environment.GetEnvironmentVariable("DATABASE_URL")
+    ?? "Host=localhost;Port=5432;Database=oto_servis;Username=postgres;Password=postgres";
+
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<TenantScope>();
+builder.Services.AddSingleton<IDocumentStorage, LocalPrivateDocumentStorage>();
+var dataProtectionPath = builder.Configuration["DATA_PROTECTION_PATH"];
+if (!string.IsNullOrWhiteSpace(dataProtectionPath))
+{
+    Directory.CreateDirectory(dataProtectionPath);
+    builder.Services.AddDataProtection().PersistKeysToFileSystem(new DirectoryInfo(dataProtectionPath)).SetApplicationName("SanayiOtoServis");
+}
+builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connectionString));
+builder.Services.AddAuthentication("app-cookie").AddCookie("app-cookie", options =>
+{
+    options.Cookie.Name = "oto-servis-session";
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SameSite = SameSiteMode.Lax;
+    options.Cookie.SecurePolicy = builder.Environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+    options.ExpireTimeSpan = TimeSpan.FromDays(14);
+    options.SlidingExpiration = true;
+    options.Events.OnRedirectToLogin = context => { context.Response.StatusCode = StatusCodes.Status401Unauthorized; return Task.CompletedTask; };
+    options.Events.OnRedirectToAccessDenied = context => { context.Response.StatusCode = StatusCodes.Status403Forbidden; return Task.CompletedTask; };
+});
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy("Shop", policy => policy.RequireAuthenticatedUser().RequireClaim("app_role", "Shop").RequireClaim("tenant_id"));
+    options.AddPolicy("Portal", policy => policy.RequireAuthenticatedUser().RequireClaim("app_role", "Portal"));
+    options.AddPolicy("Manager", policy => policy.RequireAuthenticatedUser().RequireAssertion(context => context.User.HasClaim("app_role", "Shop") && context.User.FindFirst("membership_role")?.Value is "Owner" or "Manager"));
+    options.AddPolicy("Finance", policy => policy.RequireAuthenticatedUser().RequireAssertion(context => context.User.HasClaim("app_role", "Shop") && context.User.FindFirst("membership_role")?.Value is "Owner" or "Manager" or "Accountant"));
+});
+var allowedOrigins = (builder.Configuration["CLIENT_ORIGIN"] ?? "http://localhost:5173,http://localhost:8081")
+    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+builder.Services.AddCors(options => options.AddPolicy("client", policy => policy.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
+builder.Services.AddRateLimiter(options =>
+{
+    options.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+});
+builder.Services.AddHostedService<BillingWorker>();
+builder.Services.AddHostedService<EmailOutboxWorker>();
+builder.Services.AddSingleton<IPaymentGateway, UnconfiguredPaymentGateway>();
+
+var app = builder.Build();
+app.UseExceptionHandler(error => error.Run(async context =>
+{
+    context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+    context.Response.ContentType = "application/problem+json";
+    await context.Response.WriteAsJsonAsync(new { title = "Beklenmeyen sunucu hatası", status = 500 });
+}));
+app.Use(async (context, next) =>
+{
+    context.Response.OnStarting(() =>
+    {
+        context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        context.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+        context.Response.Headers["X-Frame-Options"] = "DENY";
+        if (context.Request.Path.StartsWithSegments("/api")) context.Response.Headers["Cache-Control"] = "private, no-store";
+        return Task.CompletedTask;
+    });
+    var origin = context.Request.Headers["Origin"].ToString();
+    var isWrite = !HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method) && !HttpMethods.IsOptions(context.Request.Method);
+    if (isWrite && context.Request.Path.StartsWithSegments("/api") && context.Request.Path.Value?.EndsWith("/payments/webhook", StringComparison.OrdinalIgnoreCase) != true && !string.IsNullOrWhiteSpace(origin) && !allowedOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase))
+    {
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        await context.Response.WriteAsJsonAsync(new { message = "İstek kaynağı izinli değil." }, context.RequestAborted);
+        return;
+    }
+    await next();
+});
+app.UseCors("client");
+app.UseRateLimiter();
+app.UseAuthentication();
+app.Use(async (context, next) =>
+{
+    var tenant = context.RequestServices.GetRequiredService<TenantScope>();
+    var tenantClaim = context.User.FindFirstValue("tenant_id");
+    tenant.TenantId = Guid.TryParse(tenantClaim, out var tenantId) ? tenantId : null;
+    var userClaim = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+    tenant.UserId = Guid.TryParse(userClaim, out var userId) ? userId : null;
+    if (context.User.FindFirstValue("app_role") == "Shop" && !context.Request.Path.StartsWithSegments("/api/v1/auth") && tenant.TenantId is Guid activeTenant && tenant.UserId is Guid activeUser)
+    {
+        var db = context.RequestServices.GetRequiredService<AppDbContext>();
+        var member = await db.Memberships.IgnoreQueryFilters().AnyAsync(x => x.TenantId == activeTenant && x.UserId == activeUser && x.IsActive, context.RequestAborted);
+        if (!member)
+        {
+            await context.SignOutAsync("app-cookie");
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            await context.Response.WriteAsJsonAsync(new { message = "İşletme üyeliğiniz kaldırılmış veya devre dışı bırakılmış." }, context.RequestAborted);
+            return;
+        }
+    }
+    await next();
+});
+app.UseAuthorization();
+app.Use(async (context, next) =>
+{
+    var isRead = HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method) || HttpMethods.IsOptions(context.Request.Method);
+    var path = context.Request.Path.Value ?? "";
+    if (isRead || context.User.FindFirstValue("app_role") != "Shop" || path.StartsWith("/api/v1/auth", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/payments/webhook", StringComparison.OrdinalIgnoreCase) || (path.StartsWith("/api/v1/billing/invoices/", StringComparison.OrdinalIgnoreCase) && path.EndsWith("/checkout", StringComparison.OrdinalIgnoreCase)))
+    {
+        await next();
+        return;
+    }
+    var tenantId = context.RequestServices.GetRequiredService<TenantScope>().TenantId;
+    var db = context.RequestServices.GetRequiredService<AppDbContext>();
+    var subscription = await db.Subscriptions.IgnoreQueryFilters().Where(x => x.TenantId == tenantId).OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(context.RequestAborted);
+    var locked = subscription?.Status == SubscriptionStatus.ReadOnly;
+    if (subscription?.Status == SubscriptionStatus.PastDue)
+    {
+        locked = await db.Invoices.IgnoreQueryFilters().Where(x => x.TenantId == tenantId && x.SubscriptionId == subscription.Id && x.Status != InvoiceStatus.Paid && x.Status != InvoiceStatus.Void)
+            .AnyAsync(x => x.DueAt.AddDays(3) < DateTimeOffset.UtcNow, context.RequestAborted);
+        if (locked) { subscription.Status = SubscriptionStatus.ReadOnly; await db.SaveChangesAsync(context.RequestAborted); }
+    }
+    if (locked)
+    {
+        context.Response.StatusCode = StatusCodes.Status423Locked;
+        await context.Response.WriteAsJsonAsync(new { message = "Ödeme gecikmesi nedeniyle işletme hesabı salt okunur. Faturalama ekranını açıp ödemenizi tamamlayın." }, context.RequestAborted);
+        return;
+    }
+    await next();
+});
+
+var api = app.MapGroup("/api/v1");
+api.MapGet("/health", () => Results.Ok(new { status = "ok", service = "sanayi-oto-servis-api" })).AllowAnonymous();
+api.MapGet("/me", (HttpContext context) => Results.Ok(new
+{
+    userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier),
+    displayName = context.User.FindFirstValue(ClaimTypes.Name),
+    email = context.User.FindFirstValue(ClaimTypes.Email),
+    role = context.User.FindFirstValue("app_role"),
+    tenantId = context.User.FindFirstValue("tenant_id"),
+    membershipRole = context.User.FindFirstValue("membership_role")
+})).RequireAuthorization();
+api.MapAuthEndpoints();
+api.MapWorkshopEndpoints();
+api.MapOperationsEndpoints();
+api.MapTeamEndpoints();
+api.MapPortalEndpoints();
+PaymentWebhookEndpoints.Map(api);
+
+await using (var scope = app.Services.CreateAsyncScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    await db.Database.EnsureCreatedAsync();
+}
+
+app.Run();

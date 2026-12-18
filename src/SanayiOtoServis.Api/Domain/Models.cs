@@ -1,0 +1,305 @@
+namespace SanayiOtoServis.Api.Domain;
+
+public interface ITenantEntity { Guid TenantId { get; set; } }
+
+public abstract class TenantEntity : ITenantEntity
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid TenantId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public Guid? CreatedByUserId { get; set; }
+}
+
+public sealed class Business
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "";
+    public string Slug { get; set; } = "";
+    public string? Phone { get; set; }
+    public string TimeZone { get; set; } = "Europe/Istanbul";
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class UserAccount
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Email { get; set; } = "";
+    public string PasswordHash { get; set; } = "";
+    public string DisplayName { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class Membership : TenantEntity
+{
+    public Guid UserId { get; set; }
+    public string Role { get; set; } = "Owner";
+    public bool IsActive { get; set; } = true;
+}
+
+public sealed class TeamInvite : TenantEntity
+{
+    public string Email { get; set; } = "";
+    public string Role { get; set; } = "Advisor";
+    public string TokenHash { get; set; } = "";
+    public DateTimeOffset ExpiresAt { get; set; }
+    public DateTimeOffset? RedeemedAt { get; set; }
+}
+
+public sealed class Customer : TenantEntity
+{
+    public string Name { get; set; } = "";
+    public string? Phone { get; set; }
+    public string? Email { get; set; }
+    public string? Notes { get; set; }
+}
+
+public sealed class Vehicle
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Plate { get; set; } = "";
+    public string? Vin { get; set; }
+    public string? Make { get; set; }
+    public string? Model { get; set; }
+    public int? ModelYear { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class VehiclePlateHistory
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid VehicleId { get; set; }
+    public string Plate { get; set; } = "";
+    public DateTimeOffset ValidFrom { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? ValidTo { get; set; }
+    public Guid? ChangedByUserId { get; set; }
+}
+
+public sealed class VehicleOwnership
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid VehicleId { get; set; }
+    public Guid UserId { get; set; }
+    public DateTimeOffset ValidFrom { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? ValidTo { get; set; }
+    public string VerificationSource { get; set; } = "ShopInvite";
+}
+
+public sealed class PortalInvite : TenantEntity
+{
+    public Guid CustomerId { get; set; }
+    public Guid VehicleId { get; set; }
+    public string Email { get; set; } = "";
+    public string TokenHash { get; set; } = "";
+    public DateTimeOffset ExpiresAt { get; set; }
+    public DateTimeOffset? RedeemedAt { get; set; }
+}
+
+public sealed class CustomerVehicle : TenantEntity
+{
+    public Guid CustomerId { get; set; }
+    public Guid VehicleId { get; set; }
+}
+
+public enum WorkOrderStatus { Received, Diagnosis, AwaitingApproval, Approved, InProgress, QualityCheck, Completed, Delivered, Cancelled }
+public enum WorkLineType { Labor, Part }
+
+public sealed class WorkOrder : TenantEntity
+{
+    public string Number { get; set; } = "";
+    public Guid CustomerId { get; set; }
+    public Guid VehicleId { get; set; }
+    public Guid? AssignedUserId { get; set; }
+    public int? Mileage { get; set; }
+    public string? CustomerComplaint { get; set; }
+    public string? DamageNotes { get; set; }
+    public string? InternalNotes { get; set; }
+    public WorkOrderStatus Status { get; set; } = WorkOrderStatus.Received;
+    public DateTimeOffset OpenedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? CompletedAt { get; set; }
+    public DateTimeOffset? DeliveredAt { get; set; }
+    public List<WorkOrderLine> Lines { get; set; } = [];
+}
+
+public sealed class WorkOrderLine : TenantEntity
+{
+    public Guid WorkOrderId { get; set; }
+    public WorkLineType Type { get; set; }
+    public string Description { get; set; } = "";
+    public decimal Quantity { get; set; } = 1;
+    public decimal UnitPrice { get; set; }
+    public Guid? PartId { get; set; }
+    public bool StockDeducted { get; set; }
+}
+
+public sealed class WorkOrderStatusChange : TenantEntity
+{
+    public Guid WorkOrderId { get; set; }
+    public WorkOrderStatus? FromStatus { get; set; }
+    public WorkOrderStatus ToStatus { get; set; }
+    public string? Note { get; set; }
+}
+
+public sealed class SharedServiceRecord : TenantEntity
+{
+    public Guid VehicleId { get; set; }
+    public Guid WorkOrderId { get; set; }
+    public string Summary { get; set; } = "";
+    public int? Mileage { get; set; }
+    public DateTimeOffset ServicedAt { get; set; } = DateTimeOffset.UtcNow;
+    public bool DocumentsShared { get; set; }
+}
+
+public sealed class WorkOrderDocument : TenantEntity
+{
+    public Guid WorkOrderId { get; set; }
+    public string StorageKey { get; set; } = "";
+    public string FileName { get; set; } = "";
+    public string ContentType { get; set; } = "application/octet-stream";
+    public long SizeBytes { get; set; }
+    public string Category { get; set; } = "Other";
+    public bool SharedWithOwner { get; set; }
+}
+
+public sealed class HistoryGrant
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid VehicleId { get; set; }
+    public Guid OwnerUserId { get; set; }
+    public Guid ShopTenantId { get; set; }
+    public DateTimeOffset GrantedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? ExpiresAt { get; set; }
+    public DateTimeOffset? RevokedAt { get; set; }
+    public bool IncludeDocuments { get; set; }
+}
+
+public sealed class Appointment : TenantEntity
+{
+    public Guid CustomerId { get; set; }
+    public Guid VehicleId { get; set; }
+    public DateTimeOffset StartsAt { get; set; }
+    public string? Reason { get; set; }
+    public string Status { get; set; } = "Scheduled";
+}
+
+public sealed class InventoryPart : TenantEntity
+{
+    public string Sku { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? Unit { get; set; }
+    public decimal QuantityOnHand { get; set; }
+    public decimal ReorderLevel { get; set; }
+    public decimal CostPrice { get; set; }
+    public decimal SalePrice { get; set; }
+}
+
+public sealed class StockMovement : TenantEntity
+{
+    public Guid PartId { get; set; }
+    public Guid? WorkOrderId { get; set; }
+    public Guid? WorkOrderLineId { get; set; }
+    public decimal QuantityDelta { get; set; }
+    public string Reason { get; set; } = "";
+    public string? IdempotencyKey { get; set; }
+}
+
+public sealed class CashEntry : TenantEntity
+{
+    public string Type { get; set; } = "Income";
+    public string Category { get; set; } = "";
+    public string Description { get; set; } = "";
+    public decimal Amount { get; set; }
+    public DateOnly EntryDate { get; set; } = DateOnly.FromDateTime(DateTime.UtcNow);
+    public Guid? WorkOrderId { get; set; }
+}
+
+public enum SubscriptionStatus { Trial, Active, PastDue, ReadOnly, Cancelled }
+public enum InvoiceStatus { Draft, Open, Paid, Void, Uncollectible }
+public enum PaymentStatus { Pending, Succeeded, Failed, Refunded }
+
+public sealed class Subscription : TenantEntity
+{
+    public decimal MonthlyPrice { get; set; }
+    public string Currency { get; set; } = "TRY";
+    public SubscriptionStatus Status { get; set; } = SubscriptionStatus.Trial;
+    public DateTimeOffset TrialStartsAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset TrialEndsAt { get; set; } = DateTimeOffset.UtcNow.AddDays(30);
+    public DateTimeOffset? CancelledAt { get; set; }
+}
+
+public sealed class BillingPeriod : TenantEntity
+{
+    public Guid SubscriptionId { get; set; }
+    public DateOnly StartsOn { get; set; }
+    public DateOnly EndsOn { get; set; }
+    public decimal Amount { get; set; }
+    public string Currency { get; set; } = "TRY";
+    public string IdempotencyKey { get; set; } = "";
+}
+
+public sealed class Invoice : TenantEntity
+{
+    public Guid SubscriptionId { get; set; }
+    public Guid BillingPeriodId { get; set; }
+    public string Number { get; set; } = "";
+    public decimal Amount { get; set; }
+    public string Currency { get; set; } = "TRY";
+    public InvoiceStatus Status { get; set; } = InvoiceStatus.Open;
+    public DateTimeOffset IssuedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset DueAt { get; set; }
+}
+
+public sealed class Payment : TenantEntity
+{
+    public Guid InvoiceId { get; set; }
+    public decimal Amount { get; set; }
+    public string Currency { get; set; } = "TRY";
+    public PaymentStatus Status { get; set; } = PaymentStatus.Pending;
+    public string? ProviderReference { get; set; }
+    public string IdempotencyKey { get; set; } = "";
+    public DateTimeOffset? PaidAt { get; set; }
+}
+
+public sealed class PaymentAttempt : TenantEntity
+{
+    public Guid PaymentId { get; set; }
+    public int AttemptNumber { get; set; }
+    public string Status { get; set; } = "PendingProviderSetup";
+    public string? ProviderReference { get; set; }
+    public string? CheckoutUrl { get; set; }
+    public DateTimeOffset AttemptedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class EmailOutbox : TenantEntity
+{
+    public string To { get; set; } = "";
+    public string Subject { get; set; } = "";
+    public string Body { get; set; } = "";
+    public string IdempotencyKey { get; set; } = "";
+    public string Status { get; set; } = "Queued";
+    public DateTimeOffset? SentAt { get; set; }
+    public int Attempts { get; set; }
+    public string? LastError { get; set; }
+    public DateTimeOffset? NextAttemptAt { get; set; }
+}
+
+public sealed class PaymentWebhookEvent
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string EventId { get; set; } = "";
+    public Guid PaymentId { get; set; }
+    public DateTimeOffset ReceivedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class AuditEvent
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid? TenantId { get; set; }
+    public Guid? UserId { get; set; }
+    public string EntityType { get; set; } = "";
+    public Guid EntityId { get; set; }
+    public string FieldName { get; set; } = "";
+    public string? BeforeValue { get; set; }
+    public string? AfterValue { get; set; }
+    public string Reason { get; set; } = "";
+    public DateTimeOffset ChangedAt { get; set; } = DateTimeOffset.UtcNow;
+}

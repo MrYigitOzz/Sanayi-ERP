@@ -1,0 +1,117 @@
+using Microsoft.EntityFrameworkCore;
+using SanayiOtoServis.Api.Domain;
+
+namespace SanayiOtoServis.Api.Data;
+
+public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantScope tenantScope) : DbContext(options)
+{
+    private Guid? CurrentTenantId => tenantScope.TenantId;
+
+    public DbSet<Business> Businesses => Set<Business>();
+    public DbSet<UserAccount> Users => Set<UserAccount>();
+    public DbSet<Membership> Memberships => Set<Membership>();
+    public DbSet<TeamInvite> TeamInvites => Set<TeamInvite>();
+    public DbSet<Customer> Customers => Set<Customer>();
+    public DbSet<Vehicle> Vehicles => Set<Vehicle>();
+    public DbSet<VehiclePlateHistory> VehiclePlateHistories => Set<VehiclePlateHistory>();
+    public DbSet<VehicleOwnership> VehicleOwnerships => Set<VehicleOwnership>();
+    public DbSet<PortalInvite> PortalInvites => Set<PortalInvite>();
+    public DbSet<CustomerVehicle> CustomerVehicles => Set<CustomerVehicle>();
+    public DbSet<WorkOrder> WorkOrders => Set<WorkOrder>();
+    public DbSet<WorkOrderLine> WorkOrderLines => Set<WorkOrderLine>();
+    public DbSet<WorkOrderStatusChange> WorkOrderStatusChanges => Set<WorkOrderStatusChange>();
+    public DbSet<SharedServiceRecord> SharedServiceRecords => Set<SharedServiceRecord>();
+    public DbSet<WorkOrderDocument> WorkOrderDocuments => Set<WorkOrderDocument>();
+    public DbSet<HistoryGrant> HistoryGrants => Set<HistoryGrant>();
+    public DbSet<Appointment> Appointments => Set<Appointment>();
+    public DbSet<InventoryPart> InventoryParts => Set<InventoryPart>();
+    public DbSet<StockMovement> StockMovements => Set<StockMovement>();
+    public DbSet<CashEntry> CashEntries => Set<CashEntry>();
+    public DbSet<Subscription> Subscriptions => Set<Subscription>();
+    public DbSet<BillingPeriod> BillingPeriods => Set<BillingPeriod>();
+    public DbSet<Invoice> Invoices => Set<Invoice>();
+    public DbSet<Payment> Payments => Set<Payment>();
+    public DbSet<PaymentAttempt> PaymentAttempts => Set<PaymentAttempt>();
+    public DbSet<EmailOutbox> EmailOutbox => Set<EmailOutbox>();
+    public DbSet<PaymentWebhookEvent> PaymentWebhookEvents => Set<PaymentWebhookEvent>();
+    public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
+
+    protected override void OnModelCreating(ModelBuilder b)
+    {
+        b.Entity<UserAccount>().HasIndex(x => x.Email).IsUnique();
+        b.Entity<Business>().HasIndex(x => x.Slug).IsUnique();
+        b.Entity<Membership>().HasIndex(x => new { x.TenantId, x.UserId }).IsUnique();
+        b.Entity<TeamInvite>().HasIndex(x => x.TokenHash).IsUnique();
+        b.Entity<Vehicle>().HasIndex(x => x.Vin);
+        b.Entity<VehiclePlateHistory>().HasIndex(x => new { x.Plate, x.ValidTo }).IsUnique().HasFilter("\"ValidTo\" IS NULL");
+        b.Entity<PortalInvite>().HasIndex(x => x.TokenHash).IsUnique();
+        b.Entity<WorkOrder>().HasIndex(x => new { x.TenantId, x.Number }).IsUnique();
+        b.Entity<InventoryPart>().HasIndex(x => new { x.TenantId, x.Sku }).IsUnique();
+        b.Entity<StockMovement>().HasIndex(x => new { x.TenantId, x.WorkOrderLineId }).IsUnique();
+        b.Entity<StockMovement>().HasIndex(x => new { x.TenantId, x.IdempotencyKey }).IsUnique();
+        b.Entity<BillingPeriod>().HasIndex(x => new { x.TenantId, x.IdempotencyKey }).IsUnique();
+        b.Entity<Invoice>().HasIndex(x => x.Number).IsUnique();
+        b.Entity<Payment>().HasIndex(x => x.IdempotencyKey).IsUnique();
+        b.Entity<Payment>().HasIndex(x => new { x.TenantId, x.InvoiceId }).IsUnique();
+        b.Entity<PaymentAttempt>().HasIndex(x => new { x.TenantId, x.PaymentId, x.AttemptNumber }).IsUnique();
+        b.Entity<EmailOutbox>().HasIndex(x => new { x.TenantId, x.IdempotencyKey }).IsUnique();
+        b.Entity<PaymentWebhookEvent>().HasIndex(x => x.EventId).IsUnique();
+        b.Entity<HistoryGrant>().HasIndex(x => new { x.VehicleId, x.OwnerUserId, x.ShopTenantId });
+        b.Entity<WorkOrderDocument>().HasIndex(x => new { x.TenantId, x.WorkOrderId, x.CreatedAt });
+
+        foreach (var type in b.Model.GetEntityTypes())
+        {
+            if (typeof(ITenantEntity).IsAssignableFrom(type.ClrType))
+            {
+                var method = typeof(AppDbContext).GetMethod(nameof(ApplyTenantFilter), System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .MakeGenericMethod(type.ClrType);
+                method.Invoke(this, [b]);
+            }
+        }
+
+        b.Entity<WorkOrder>().Property(x => x.Status).HasConversion<string>();
+        b.Entity<WorkOrderLine>().Property(x => x.Type).HasConversion<string>();
+        b.Entity<Subscription>().Property(x => x.Status).HasConversion<string>();
+        b.Entity<Invoice>().Property(x => x.Status).HasConversion<string>();
+        b.Entity<Payment>().Property(x => x.Status).HasConversion<string>();
+        b.Entity<WorkOrderLine>().Property(x => x.Quantity).HasPrecision(14, 3);
+        b.Entity<WorkOrderLine>().Property(x => x.UnitPrice).HasPrecision(14, 2);
+        b.Entity<InventoryPart>().Property(x => x.QuantityOnHand).HasPrecision(14, 3);
+        b.Entity<InventoryPart>().Property(x => x.CostPrice).HasPrecision(14, 2);
+        b.Entity<InventoryPart>().Property(x => x.SalePrice).HasPrecision(14, 2);
+        b.Entity<StockMovement>().Property(x => x.QuantityDelta).HasPrecision(14, 3);
+        b.Entity<CashEntry>().Property(x => x.Amount).HasPrecision(14, 2);
+        b.Entity<BillingPeriod>().Property(x => x.Amount).HasPrecision(14, 2);
+        b.Entity<Invoice>().Property(x => x.Amount).HasPrecision(14, 2);
+        b.Entity<Payment>().Property(x => x.Amount).HasPrecision(14, 2);
+        base.OnModelCreating(b);
+    }
+
+    private void ApplyTenantFilter<TEntity>(ModelBuilder builder) where TEntity : class, ITenantEntity =>
+        builder.Entity<TEntity>().HasQueryFilter(entity => CurrentTenantId != null && entity.TenantId == CurrentTenantId);
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        StampTenantEntities();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        StampTenantEntities();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    private void StampTenantEntities()
+    {
+        foreach (var entry in ChangeTracker.Entries<ITenantEntity>().Where(x => x.State == EntityState.Added))
+        {
+            if (entry.Entity.TenantId == Guid.Empty && tenantScope.TenantId is Guid current)
+                entry.Entity.TenantId = current;
+            if (tenantScope.TenantId is Guid active && entry.Entity.TenantId != active && entry.Entity is not Membership)
+                throw new InvalidOperationException("Tenant scope mismatch while saving data.");
+            if (entry.Entity is TenantEntity tracked)
+                tracked.CreatedByUserId ??= tenantScope.UserId;
+        }
+    }
+}
