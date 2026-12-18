@@ -203,6 +203,7 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 - **Bildirim şablonları ve SMS kanalı:** E-posta/SMS metinleri tek yerde tutulur. SMS iletileri `SmsOutbox` kuyruğuna yazılır; `SMS_WEBHOOK_URL` tanımlıysa sağlayıcı webhook'una JSON olarak gönderilir, başarısız gönderim e-posta kuyruğundaki gibi geri çekilmeyle yeniden denenir. Onaylı randevular için 24 saat önce bir kez e-posta/SMS hatırlatması kuyruğa alınır.
 - **Randevudan iş emrine:** Randevu kartındaki **İş emri aç** düğmesi müşteri ve aracı yeniden girmeden iş emri oluşturur, randevuyu “Araç geldi” durumuna alır ve iş emrini açar. Aynı randevu için tekrar çağrılırsa mevcut iş emri döner.
 - **Teslim tutanağı:** Tamamlanan veya teslim edilen iş emrinde **Teslim tutanağı yazdır** işletme bilgileri, müşteri/araç bilgileri, iş kalemleri, toplamlar ve imza alanlarıyla yazdırılabilir bir tutanak oluşturur. Bu belge malî belge yerine geçmez; e-Fatura/e-Arşiv kapsamı dışındadır.
+- **Diğer yazdırılabilir belgeler:** İş emri detayındaki **Belgeler** sekmesinden araç kabul fişi, fiyat teklifi (onay kutularıyla) ve tahsilat makbuzu (tahsilat kayıtları ve kalan bakiye) A4 olarak yazdırılabilir. Hepsi işletme bilgileri ve imza alanları içerir; malî belge yerine geçmez.
 
 ## Kasa, tahsilat ve gün sonu
 

@@ -1813,3 +1813,19 @@ button.maintenance-row:hover{background:#fbfcfd}
 :root[data-theme="dark"] .margin-chip.good{background:#1c3029;color:#9de0b7}
 :root[data-theme="dark"] .margin-chip.mid{background:#332f23;color:#e3cc8f}
 :root[data-theme="dark"] .margin-chip.low{background:#392325;color:#f0a09a}
+
+/* Printable document cards in the order detail. */
+.print-doc-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:9px}
+.print-doc-card{display:flex;align-items:center;gap:10px;border:1px solid #e6ebee;border-radius:9px;background:#fbfcfd;padding:10px 11px;text-align:left;color:#394651;min-width:0}
+.print-doc-card:hover:not(:disabled){border-color:#bfe0cd;background:#f5fbf7}
+.print-doc-card:disabled{opacity:.55;cursor:not-allowed}
+.print-doc-icon{width:30px;height:30px;border-radius:8px;background:#eaf6ef;color:#20895d;display:grid;place-items:center;font-size:13px;flex:none}
+.print-doc-copy{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
+.print-doc-copy b{font-size:10px;color:#394651}
+.print-doc-copy small{font-size:8px;color:#929da7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.print-doc-card>i{font-style:normal;color:#a0a9b0;font-size:12px;flex:none}
+@media(max-width:590px){.print-doc-list{grid-template-columns:1fr}}
+:root[data-theme="dark"] .print-doc-card{background:#1b2630;border-color:#2b3742}
+:root[data-theme="dark"] .print-doc-card:hover:not(:disabled){background:#203b31;border-color:#315442}
+:root[data-theme="dark"] .print-doc-copy b{color:#e0e7eb}
+:root[data-theme="dark"] .print-doc-icon{background:#203b31;color:#74d3a0}

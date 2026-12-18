@@ -5,6 +5,7 @@ import MaintenancePanel from './features/MaintenancePanel'
 import { printDeliveryReceipt } from './features/deliveryReceipt'
 import { printCashDayReport } from './features/cashDayReport'
 import GlobalSearch from './features/GlobalSearch'
+import { printIntakeReceipt, printPaymentReceipt, printQuote } from './features/serviceDocuments'
 
 const API = import.meta.env.VITE_API_URL || '/api/v1'
 type Session = { userId: string; displayName: string; email: string; role: 'Shop' | 'Portal' | 'PlatformOwner'; tenantId?: string; membershipRole?: string; platformOwner?: boolean; supportSession?: boolean; planCode?: string; planName?: string; billingCycle?: string; planFeatures?: string[]; maxUsers?: number | null }
@@ -3116,6 +3117,7 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, tec
   const [selectedTemplate, setSelectedTemplate] = useState('')
   const [templateBusy, setTemplateBusy] = useState(false)
   const [printing, setPrinting] = useState(false)
+  const [printingDoc, setPrintingDoc] = useState('')
   const [paymentAmount, setPaymentAmount] = useState('')
   const [paymentMethod, setPaymentMethod] = useState('Cash')
   const [paymentBusy, setPaymentBusy] = useState(false)
@@ -3196,6 +3198,24 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, tec
         })
       })
     } finally { setPrinting(false) }
+  }
+  const printDocument = async (kind: 'intake' | 'quote' | 'payment') => {
+    if (printingDoc) return
+    setPrintingDoc(kind)
+    await act(async () => {
+      const profile = await api<any>('/account/profile')
+      const business = {
+        name: profile.businessName, phone: profile.businessPhone, city: profile.businessCity,
+        district: profile.businessDistrict, address: profile.businessAddress, postalCode: profile.businessPostalCode
+      }
+      if (kind === 'intake') printIntakeReceipt({ order, business })
+      else if (kind === 'quote') printQuote({ order, business })
+      else {
+        const entries = await api<any[]>('/cash-entries')
+        printPaymentReceipt({ order, business, payments: entries.filter((entry: any) => entry.workOrderId === order.id && entry.type === 'Income') })
+      }
+    })
+    setPrintingDoc('')
   }
   const savePayment = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -3347,6 +3367,19 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, tec
         {canEditHeader && <div className="detail-edit-bar"><button type="button" className="button button-light button-small" onClick={startHeaderEdit}>✎ Bilgileri düzenle</button><small>Kilometre, şikâyet, notlar ve usta ataması</small></div>}
       </>}
     </DetailSection>
+    <DetailSection title="Yazdırılabilir belgeler" subtitle="Kabul fişi, fiyat teklifi ve tahsilat makbuzu" icon={<Package size={16} />} defaultOpen={false} className="order-tab-pane tab-documents">
+      <div className="print-doc-list">
+        <button type="button" className="print-doc-card" onClick={() => void printDocument('intake')} disabled={printingDoc !== ''}>
+          <span className="print-doc-icon">▤</span><span className="print-doc-copy"><b>Araç kabul fişi</b><small>Müşteri ve araç bilgileri, teslim imzası</small></span><i>{printingDoc === 'intake' ? '…' : '↗'}</i>
+        </button>
+        <button type="button" className="print-doc-card" onClick={() => void printDocument('quote')} disabled={printingDoc !== '' || !order.lines.length}>
+          <span className="print-doc-icon">₺</span><span className="print-doc-copy"><b>Fiyat teklifi</b><small>Kalem dökümü, toplam ve onay alanı</small></span><i>{printingDoc === 'quote' ? '…' : '↗'}</i>
+        </button>
+        <button type="button" className="print-doc-card" onClick={() => void printDocument('payment')} disabled={printingDoc !== '' || !Number(order.collectedAmount) || !canManagePayments}>
+          <span className="print-doc-icon">✓</span><span className="print-doc-copy"><b>Tahsilat makbuzu</b><small>Tahsil edilen tutarlar ve kalan bakiye</small></span><i>{printingDoc === 'payment' ? '…' : '↗'}</i>
+        </button>
+      </div>
+    </DetailSection>
     <DetailSection title="Belgeler ve fotoğraflar (işlem öncesi)" subtitle="Kabul fotoğrafları, teklifler ve servis raporları" icon={<Package size={16} />} badge={`${beforeDocuments.length} dosya`} defaultOpen={isReceived} className="order-tab-pane tab-documents">
       <div className="docs-block docs-block-inline">
         {beforeDocuments.length > 0
@@ -3448,7 +3481,7 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, tec
       <div className="approval-panel-head"><span>◷</span><div><b>Müşteri onayı bekleniyor</b><p>Onay alınmadan işleme başlanamaz. Portal hesabı olan müşteri teklifi kendi ekranından onaylar veya reddeder. Portal hesabı yoksa telefon, imza gibi bir yolla alınan onayı işletme sahibi ya da yönetici aşağıya not ederek kaydeder.</p></div></div>
       {canManuallyApprove ? <>
         <label>Onay notu (zorunlu)<textarea value={approvalNote} onChange={e => setApprovalNote(e.target.value)} rows={2} placeholder="Örn. Müşteri 25.11.2026 saat 14:30'da telefonla onay verdi." /></label>
-        <div className="approval-panel-actions"><button type="button" className="button button-primary" disabled={!approvalNote.trim() || approvalBusy} onClick={() => void approveManually()}>{approvalBusy ? 'Kaydediliyor…' : 'Müşteri onayını kaydet'}</button></div>
+        <div className="approval-panel-actions"><button type="button" className="button button-light" onClick={() => void printDocument('quote')} disabled={printingDoc !== ''}>Teklifi yazdır</button><button type="button" className="button button-primary" disabled={!approvalNote.trim() || approvalBusy} onClick={() => void approveManually()}>{approvalBusy ? 'Kaydediliyor…' : 'Müşteri onayını kaydet'}</button></div>
       </> : <div className="inline-note"><span>i</span> Onayı portal müşterisi veya işletme sahibi/yöneticisi kaydedebilir. Yetkiniz yoksa müşteriden portal üzerinden onay vermesini isteyin.</div>}
     </section>}
     {order.status === 'QualityCheck' && <section className="quality-panel order-tab-pane tab-work"><div className="quality-heading"><div><span className="subtle-label">TESLİM ÖNCESİ KONTROL</span><h3>Kalite kontrol listesi</h3><p>Her maddeyi işaretleyin. “Dikkat” seçimine açıklama ekleyin.</p></div><ClipboardCheck size={23} /></div>{qualityChecks.length ? qualityChecks.map(item => <div className="quality-row" key={item.code}><div><b>{item.label}</b>{item.checkedAt && <><small>Son kontrol: {date(item.checkedAt)}</small>{item.checkedByName && <small>Kontrol eden: {item.checkedByName}{item.checkedByJobTitle ? ' · ' + (jobTitleLabels[item.checkedByJobTitle] || item.checkedByJobTitle) : ''}</small>}</>}</div><select aria-label={`${item.label} sonucu`} value={item.result} onChange={e => { setQualityChecks(old => old.map(x => x.code === item.code ? { ...x, result: e.target.value, checkedAt: null } : x)); setQualitySaved(false) }}><option value="Pending">Seçin</option><option value="Pass">Geçti</option><option value="Attention">Dikkat</option><option value="NotApplicable">Uygulanamaz</option></select><label className="quality-share"><input type="checkbox" checked={Boolean(item.shareWithOwner)} onChange={e => { setQualityChecks(old => old.map(x => x.code === item.code ? { ...x, shareWithOwner: e.target.checked, checkedAt: null } : x)); setQualitySaved(false) }} /> Araç sahibi görsün</label>{item.result === 'Attention' && <input value={item.note || ''} onChange={e => { setQualityChecks(old => old.map(x => x.code === item.code ? { ...x, note: e.target.value, checkedAt: null } : x)); setQualitySaved(false) }} placeholder="Kontrol notu zorunlu" />}</div>) : <div className="empty">Kontrol maddeleri yükleniyor…</div>}{qualityError && <div className="form-error">{qualityError}</div>}<div className="quality-footer"><span>{qualitySaved ? 'Kontrol listesi kaydedildi.' : 'Değişiklikleri kaydedin; ardından iş tamamlanabilir.'}</span><button className="button button-primary" type="button" disabled={!qualityChecks.length || qualityBusy || qualityChecks.some(x => x.result === 'Pending' || (x.result === 'Attention' && !x.note?.trim()))} onClick={() => void saveQuality()}>{qualityBusy ? 'Kaydediliyor…' : qualitySaved ? 'Kontrolü güncelle' : 'Kontrolü kaydet'}</button></div></section>}
