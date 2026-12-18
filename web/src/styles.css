@@ -790,6 +790,14 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .billing-price-line small{font-size:9px;letter-spacing:.3px;color:#cfe3d8}
 .billing-price-note{font-size:8px;color:#bcd7ca;white-space:nowrap}
 .billing-plan-button{margin-top:9px;align-self:stretch;white-space:nowrap}
+.pending-plan-banner{display:flex;align-items:center;gap:12px;margin:-4px 0 16px;padding:12px 14px;border:1px solid #e7dfc8;border-radius:10px;background:#fffaf0;color:#6d5a2f}
+.pending-plan-icon{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;background:#f7edd2;color:#a47a1d;font-size:16px;flex:none}
+.pending-plan-copy{flex:1;min-width:0}
+.pending-plan-copy b{display:block;font:700 11px Manrope;color:#5f4b1f}
+.pending-plan-copy p{margin:3px 0;font-size:10px;line-height:1.5;color:#7d6838}
+.pending-plan-copy small{font-size:9px;line-height:1.5;color:#9a8654}
+.pending-plan-banner .button{flex:none;white-space:nowrap}
+.pending-plan-note{border-color:#eadfc3;background:#fffbf1;color:#7d6838}
 .plan-cycle-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border:1px solid #e2e9ed;border-radius:10px;background:#f4f7f8}
 .plan-cycle-tabs button{display:flex;align-items:center;justify-content:center;gap:6px;min-height:36px;border:0;border-radius:7px;background:transparent;color:#7f8c95;font:700 10px Manrope;cursor:pointer}
 .plan-cycle-tabs button.active{background:#fff;color:#1d7c53;box-shadow:0 1px 4px #1d3b2d14}
@@ -860,6 +868,12 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 :root[data-theme="dark"] .plan-scope-foot{border-color:#2b3742;color:#9ba8b3}
 :root[data-theme="dark"] .billing-price-line small{color:#cfe3d8}
 :root[data-theme="dark"] .billing-price-note{color:#bcd7ca}
+:root[data-theme="dark"] .pending-plan-banner{background:#2c281d;border-color:#4b422c;color:#e0d3b2}
+:root[data-theme="dark"] .pending-plan-icon{background:#3a3323;color:#e3c477}
+:root[data-theme="dark"] .pending-plan-copy b{color:#f0e3c3}
+:root[data-theme="dark"] .pending-plan-copy p{color:#cbbd9c}
+:root[data-theme="dark"] .pending-plan-copy small{color:#a99b7c}
+:root[data-theme="dark"] .pending-plan-note{background:#2c281d;border-color:#4b422c;color:#d9ccb0}
 :root[data-theme="dark"] .billing-info h3{color:#e2e9ee}
 :root[data-theme="dark"] .billing-info p{color:#9ba8b3}
 :root[data-theme="dark"] .info-line{color:#9ba8b3}
@@ -881,6 +895,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   .billing-price{margin-left:0;width:100%;padding-left:45px;align-items:flex-start;text-align:left;box-sizing:border-box}
   .billing-price-line{justify-content:flex-start}
   .billing-plan-button{width:100%}
+  .pending-plan-banner{align-items:flex-start;flex-wrap:wrap}
+  .pending-plan-banner .button{width:100%}
   .plan-cycle-tabs{grid-template-columns:1fr}
   .plan-cycle-tabs button{min-height:32px}
   .plan-feature-grid{grid-template-columns:1fr 1fr;padding:0 14px 12px}

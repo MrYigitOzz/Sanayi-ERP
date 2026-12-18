@@ -15,6 +15,38 @@ public static class SubscriptionSchedule
     public static DateOnly TrialEnd(Subscription subscription) =>
         DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(subscription.TrialEndsAt, Istanbul).DateTime);
 
+    /// <summary>
+    /// End of the service period that contains <paramref name="today"/>. Period boundaries are
+    /// start-inclusive and end-exclusive, so a request made on the renewal day already belongs to
+    /// the next period. This is the date a deferred downgrade becomes effective.
+    /// </summary>
+    public static DateOnly CurrentPeriodEnd(Subscription subscription, DateOnly today, DateOnly? latestPeriodEnd)
+    {
+        if (latestPeriodEnd is DateOnly latestEnd)
+        {
+            if (today < latestEnd) return latestEnd;
+            var cursor = latestEnd;
+            for (var i = 0; i < 240; i++)
+            {
+                var next = NextPeriod(subscription, cursor);
+                if (today < next.End) return next.End;
+                cursor = next.End;
+            }
+            return cursor;
+        }
+
+        var first = FirstPeriod(subscription);
+        if (today < first.End) return first.End;
+        var start = first.End;
+        for (var i = 0; i < 240; i++)
+        {
+            var next = NextPeriod(subscription, start);
+            if (today < next.End) return next.End;
+            start = next.End;
+        }
+        return start;
+    }
+
     public static (DateOnly Start, DateOnly End, DateOnly Due) FirstPeriod(Subscription subscription)
     {
         var start = TrialEnd(subscription);
@@ -63,6 +95,7 @@ public static class SubscriptionSchedule
     public static DateTimeOffset EndOfIstanbulDay(DateOnly date)
     {
         var local = date.ToDateTime(new TimeOnly(23, 59, 59), DateTimeKind.Unspecified);
-        return new DateTimeOffset(local, Istanbul.GetUtcOffset(local));
+        // Npgsql only accepts UTC offsets for timestamp with time zone parameters.
+        return new DateTimeOffset(local, Istanbul.GetUtcOffset(local)).ToUniversalTime();
     }
 }

@@ -5,7 +5,7 @@ import { Bell, CalendarDays, CarFront, Check, ClipboardCheck, ClipboardList, Cre
 const API = import.meta.env.VITE_API_URL || '/api/v1'
 type Session = { userId: string; displayName: string; email: string; role: 'Shop' | 'Portal' | 'PlatformOwner'; tenantId?: string; membershipRole?: string; platformOwner?: boolean; supportSession?: boolean; planCode?: string; planName?: string; billingCycle?: string; planFeatures?: string[]; maxUsers?: number | null }
 type NavItem = { key: string; label: string; icon: ReactNode; group?: string }
-type Act = (work: () => Promise<any>, success?: string) => Promise<boolean>
+type Act = (work: () => Promise<any>, success?: string | ((result: any) => string | undefined)) => Promise<boolean>
 type ConfirmRequest = { title: string; body: string; confirmLabel: string; run: () => Promise<void> }
 type FeedbackContextValue = {
   error: string
@@ -239,9 +239,14 @@ export default function App() {
     return () => { alive = false }
   }, [session, refreshKey])
   const refresh = useCallback(() => setRefreshKey(x => x + 1), [])
-  const act = useCallback(async (work: () => Promise<any>, success?: string) => {
+  const act = useCallback(async (work: () => Promise<any>, success?: string | ((result: any) => string | undefined)) => {
     setError(''); setNotice('')
-    try { await work(); if (success) setNotice(success); refresh(); return true }
+    try {
+      const result = await work()
+      const message = typeof success === 'function' ? success(result) : success
+      if (message) setNotice(message)
+      refresh(); return true
+    }
     catch (e) { setError(e instanceof Error ? e.message : 'İşlem tamamlanamadı.'); return false }
   }, [refresh])
   const clearFeedback = useCallback(() => { setError(''); setNotice('') }, [])
@@ -993,6 +998,7 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
     <PageHeading eyebrow="İŞLETME HESABI" title="Abonelik ve faturalar" description="Deneme sürenizi, yenileme gününüzü ve SaaS faturalarınızı takip edin." />
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="billing-banner"><div className="billing-symbol">₺</div><div className="billing-banner-copy"><small>ABONELİK DURUMU{billing?.planName ? ` · ${billing.planName.toLocaleUpperCase('tr-TR')}` : ''}</small><h2>{billing?.status === 'Trial' ? '30 günlük deneme sürüyor' : billing?.status === 'Active' ? 'Aboneliğiniz aktif' : billing?.status === 'ReadOnly' ? 'Ödeme gerekiyor' : billing?.status === 'Cancelled' ? 'Abonelik iptal edildi' : 'Ödeme bekleniyor'}</h2><p>{billing?.billingCycle === 'Yearly' ? 'Yıllık yenileme · Hatırlatma 7 gün önce · 3 gün ek süre' : 'Yenileme günü her ayın 5’i · Hatırlatma ayın 1’inde · 3 gün ek süre'}{billing?.baseMonthlyPrice > billing?.monthlyPrice ? ` · Liste fiyatı ${money(billing.baseMonthlyPrice)}` : ''}</p></div><div className="billing-price"><div className="billing-price-line"><strong>{money(billing?.monthlyPrice)}</strong><small>/ {cycleUnit(billing?.billingCycle)} · {billing?.currency || 'TRY'}</small></div>{billing?.billingCycle === 'Yearly' && <small className="billing-price-note">Aylık {money(billing?.monthlyEquivalent)} eşdeğeri</small>}<button type="button" className="button button-light button-small billing-plan-button" onClick={() => setModal('change-plan')} disabled={!billing || billing?.status === 'Cancelled' || !canChangePlan}>Planı değiştir</button></div></div>
+    {billing?.pendingChange && <div className="pending-plan-banner"><div className="pending-plan-icon">◷</div><div className="pending-plan-copy"><b>Plan değişikliği planlandı</b><p>{billing.planName} → {billing.pendingChange.planName || billing.pendingChange.planCode} · {dateOnly(billing.pendingChange.effectiveOn)} tarihinden itibaren geçerli.</p><small>Mevcut planınız ve fiyatınız dönem sonuna kadar korunur. Yeni plan ve fiyat, dönem sonundan sonraki faturaya yansır.</small></div>{canChangePlan && <button type="button" className="button button-light button-small" onClick={async () => { if (await act(() => api('/billing/plan', json({ planCode: billing.planCode, billingCycle: billing.billingCycle })), result => result?.message || 'Planlanan değişiklik iptal edildi.')) await load() }}>Planlanan değişikliği iptal et</button>}</div>}
     <div className="billing-cards"><div className="panel billing-info"><span className="subtle-label">DENEME DÖNEMİ</span><h3>{date(billing?.trialEndsAt)}</h3><p>İlk 30 gün ücretsiz. Deneme 5’inden önce biterse, deneme bitişinden sonraki 5’ine kadar olan süre ilk faturada orantılı hesaplanır.</p><div className="info-line"><span>İlk hatırlatma</span><b>Ayın 1’i veya deneme bitiş günü</b></div><div className="info-line"><span>Ödeme sonrası</span><b>Ödeme doğrulanınca anında erişim</b></div></div><div className="panel invoice-panel"><div className="panel-head"><div><h2>Abonelik takvimi</h2><p>Deneme, kesilmiş faturalar ve yaklaşan dönemler</p></div><div className="panel-head-actions"><ComingSoon><button type="button" className="button button-light button-small" disabled>Online ödeme</button></ComingSoon><span className="count-pill">{billing?.schedule?.length || 0}</span></div></div>{billing?.schedule?.length ? <div className="invoice-list">{billing.schedule.map((row: any) => {
       const statusClass = row.status === 'Paid' ? 'paid' : row.status === 'Trial' ? 'trial' : row.status === 'Upcoming' ? 'scheduled' : row.status === 'Void' || row.status === 'Uncollectible' ? 'void' : 'open'
       return <div className={`invoice-row schedule-row ${row.kind}`} key={row.key}>
@@ -1006,7 +1012,7 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
     <div className="panel plan-scope-panel"><div className="panel-head"><div><h2>Plan kapsamı</h2><p>{billing?.planName || 'Abonelik'} planına dahil özellikler</p></div><div className="panel-head-actions"><span className="plan-limit-chip">{billing?.maxUsers ? `En fazla ${billing.maxUsers} kullanıcı` : 'Sınırsız kullanıcı'}</span></div></div><div className="plan-feature-grid">{Object.entries(planFeatureLabels).map(([key, label]) => { const included = !!billing?.planFeatures?.includes(key); return <div className={`plan-feature ${included ? 'included' : 'locked'}`} key={key}><span>{included ? '✓' : '—'}</span><b>{label}</b><small>{included ? 'Planınızda açık' : 'Plan yükseltmesi gerekir'}</small></div> })}</div>{billing?.planCode !== 'enterprise' && <div className="plan-scope-foot"><span>Araç sahibi portalı, stok, randevu ve finans özellikleri daha üst planlarda açılır.</span>{canChangePlan ? <button type="button" className="text-button" onClick={() => setModal('change-plan')}>Planları karşılaştır <span>→</span></button> : <small>Plan değişikliği için işletme sahibine başvurun.</small>}</div>}</div>
     <div className="coming-soon-note"><span className="coming-soon-ribbon">Yakında</span><div className="inline-note"><span>i</span> Resmî e-Fatura/e-Arşiv sağlayıcısı ve kesim kuralları muhasebeciyle doğrulanana kadar bu ekran SaaS abonelik kayıtlarını gösterir. Servis müşterilerine kesilen belgelerden ayrıdır.</div></div>
     {modal === 'change-plan' && billing && <ChangePlanModal billing={billing} close={() => setModal('')} onSubmit={async (planCode, billingCycle) => {
-      const saved = await act(() => api('/billing/plan', json({ planCode, billingCycle })), 'Abonelik planı güncellendi.')
+      const saved = await act(() => api('/billing/plan', json({ planCode, billingCycle })), result => result?.message || 'Abonelik planı güncellendi.')
       if (saved) {
         setModal('')
         const me = await api<Session>('/me').catch(() => null)
@@ -1098,12 +1104,14 @@ function ChangePlanModal({ billing, close, onSubmit }: { billing: any; close: ()
   const plans: PlatformPlan[] = billing?.plans?.length ? billing.plans : fallbackPlatformPlans
   const currentCode = String(billing?.planCode || '')
   const currentCycle: 'Monthly' | 'Yearly' = billing?.billingCycle === 'Yearly' ? 'Yearly' : 'Monthly'
+  const pending = billing?.pendingChange
+  const pendingCycle: 'Monthly' | 'Yearly' = pending?.billingCycle === 'Yearly' ? 'Yearly' : 'Monthly'
   const currentBase = Number(billing?.baseMonthlyPrice || 0)
   const currentPeriodPrice = Number(billing?.monthlyPrice || 0)
   const currentDiscountPeriod = Math.max(0, currentBase - currentPeriodPrice)
   const currentDiscountMonthly = currentCycle === 'Yearly' ? currentDiscountPeriod / 12 : currentDiscountPeriod
-  const [selectedCode, setSelectedCode] = useState(currentCode || plans[0]?.code || '')
-  const [billingCycle, setBillingCycle] = useState<'Monthly' | 'Yearly'>(currentCycle)
+  const [selectedCode, setSelectedCode] = useState(pending?.planCode || currentCode || plans[0]?.code || '')
+  const [billingCycle, setBillingCycle] = useState<'Monthly' | 'Yearly'>(pending ? pendingCycle : currentCycle)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const selected = plans.find(plan => plan.code === selectedCode)
@@ -1113,16 +1121,27 @@ function ChangePlanModal({ billing, close, onSubmit }: { billing: any; close: ()
   const listPrice = listPriceFor(selected)
   const selectedPrice = priceFor(selected)
   const unchanged = selectedCode === currentCode && billingCycle === currentCycle
+  const currentMonthly = currentCycle === 'Yearly' ? currentPeriodPrice / 12 : currentPeriodPrice
+  const selectedMonthly = billingCycle === 'Yearly' ? selectedPrice / 12 : selectedPrice
+  const planRank = (code: string) => plans.findIndex(plan => plan.code === code)
+  const downgrade = selectedCode !== currentCode && (planRank(selectedCode) < planRank(currentCode) || selectedMonthly < currentMonthly - 0.01)
+  // The API treats a subscription as trial until the end date in Istanbul, and applies
+  // plan/cycle changes immediately during that window. Match that here so the modal does
+  // not promise a deferral the server will not perform.
+  const dateInIstanbul = (value: string | Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value))
+  const trialActive = !!billing?.trialEndsAt && dateInIstanbul(new Date()) < dateInIstanbul(billing.trialEndsAt)
+  const deferred = !trialActive && !unchanged && (billingCycle !== currentCycle || downgrade)
+  const effectiveOn = pending?.effectiveOn || billing?.currentPeriodEnd
   const submit = async () => {
     if (!selected || busy) return
-    if (unchanged) { close(); return }
+    if (unchanged && !pending) { close(); return }
     setBusy(true); setError('')
     const saved = await onSubmit(selected.code, billingCycle)
     if (!saved) setError('Plan değiştirilemedi. Yetkinizi kontrol edip tekrar deneyin.')
     setBusy(false)
   }
   return <Modal title="Abonelik planını değiştir" close={close} wide><div className="modal-form">
-    <div className="inline-note"><span>i</span> Plan veya fatura dönemi değişikliği bir sonraki fatura döneminden itibaren geçerli olur. Geçmiş faturalar ve ödenmiş tutarlar değişmez.</div>
+    <div className="inline-note"><span>i</span> {trialActive ? 'Deneme süresinde plan ve fatura dönemi değişiklikleri hemen geçerli olur.' : 'Yükseltmeler hemen geçerli olur. Plan düşürmeleri ve fatura dönemi değişiklikleri mevcut dönemin sonunda uygulanır; o dönemin faturası satın aldığınız plan ve fiyatla düzenlenir.'}</div>
     <div className="plan-cycle-tabs" role="tablist" aria-label="Fatura dönemi"><button type="button" role="tab" aria-selected={billingCycle === 'Monthly'} className={billingCycle === 'Monthly' ? 'active' : ''} onClick={() => { setBillingCycle('Monthly'); setError('') }}>Aylık paketler</button><button type="button" role="tab" aria-selected={billingCycle === 'Yearly'} className={billingCycle === 'Yearly' ? 'active' : ''} onClick={() => { setBillingCycle('Yearly'); setError('') }}>Yıllık paketler <span>2 ay avantajlı</span></button></div>
     <div className="plan-cycle-heading"><b>{billingCycle === 'Yearly' ? 'Yıllık paketler' : 'Aylık paketler'}</b><small>{billingCycle === 'Yearly' ? '12 aylık tek fatura; fiyatlar yıllık toplam tutardır.' : 'Her ayın 5’inde yenilenen faturalar; fiyatlar aylık tutardır.'}</small></div>
     <div className="plan-picker">{plans.map(plan => <button type="button" key={plan.code} className={`plan-option${plan.code === selectedCode ? ' selected' : ''}`} onClick={() => { setSelectedCode(plan.code); setError('') }}>
@@ -1131,6 +1150,7 @@ function ChangePlanModal({ billing, close, onSubmit }: { billing: any; close: ()
       <small>{plan.description}</small>
       <span className="plan-option-meta">{plan.maxUsers ? `En fazla ${plan.maxUsers} kullanıcı` : 'Sınırsız kullanıcı'}</span>
       {plan.code === currentCode && <span className="plan-current-tag">Mevcut plan</span>}
+      {pending?.planCode === plan.code && <span className="plan-current-tag">Planlandı</span>}
     </button>)}</div>
     <div className="plan-price-summary">
       <div><span>Mevcut plan</span><b>{billing?.planName || currentCode || '—'} · {cycleUnit(currentCycle) === 'yıl' ? 'Yıllık' : 'Aylık'}</b></div>
@@ -1141,8 +1161,10 @@ function ChangePlanModal({ billing, close, onSubmit }: { billing: any; close: ()
       {currentDiscountMonthly > 0 && <div className="plan-discount"><span>Korunan özel indirim</span><b>−{money(currentDiscountMonthly)} / ay</b></div>}
     </div>
     {currentDiscountMonthly > 0 && <div className="inline-note"><span>i</span> İşletmenize tanımlı aylık {money(currentDiscountMonthly)} özel indirim seçilen plan ve dönemde de korunur.</div>}
+    {deferred && <div className="inline-note pending-plan-note"><span>◷</span> Seçilen değişiklik {effectiveOn ? `${dateOnly(effectiveOn)} tarihinden itibaren` : 'dönem sonunda'} geçerli olacak. Mevcut {billing?.planName || currentCode} planınız dönem sonuna kadar korunur.</div>}
+    {unchanged && pending && <div className="inline-note pending-plan-note"><span>◷</span> Mevcut planı seçip kaydettiğinizde planlanan değişiklik iptal edilir.</div>}
     {error && <div className="form-error" role="alert">{error}</div>}
-    <div className="modal-actions"><button type="button" className="button button-light" onClick={close} disabled={busy}>Vazgeç</button><button type="button" className="button button-primary" onClick={() => void submit()} disabled={busy || !selected || unchanged}>{busy ? 'Güncelleniyor…' : unchanged ? 'Mevcut plan' : 'Planı değiştir'}</button></div>
+    <div className="modal-actions"><button type="button" className="button button-light" onClick={close} disabled={busy}>Vazgeç</button><button type="button" className="button button-primary" onClick={() => void submit()} disabled={busy || !selected || (unchanged && !pending)}>{busy ? 'Güncelleniyor…' : unchanged ? (pending ? 'Planlanan değişikliği iptal et' : 'Mevcut plan') : deferred ? 'Dönem sonu için planla' : 'Planı değiştir'}</button></div>
   </div></Modal>
 }
 

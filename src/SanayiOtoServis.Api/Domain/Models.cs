@@ -325,6 +325,14 @@ public sealed class Subscription : TenantEntity
     public DateTimeOffset TrialStartsAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset TrialEndsAt { get; set; } = DateTimeOffset.UtcNow.AddDays(30);
     public DateTimeOffset? CancelledAt { get; set; }
+
+    // Downgrades and billing-cycle changes are deferred to the end of the current
+    // service period so the invoice for that period keeps the purchased plan/price.
+    public string? PendingPlanCode { get; set; }
+    public string? PendingBillingCycle { get; set; }
+    public decimal? PendingBaseMonthlyPrice { get; set; }
+    public decimal? PendingMonthlyPrice { get; set; }
+    public DateOnly? PendingEffectiveOn { get; set; }
 }
 
 public sealed class BillingPeriod : TenantEntity

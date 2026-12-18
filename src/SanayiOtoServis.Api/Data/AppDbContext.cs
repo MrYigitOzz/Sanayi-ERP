@@ -103,6 +103,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
         b.Entity<CashEntry>().Property(x => x.Amount).HasPrecision(14, 2);
         b.Entity<CashEntry>().HasIndex(x => new { x.TenantId, x.SourceKey }).IsUnique().HasFilter("\"SourceKey\" IS NOT NULL");
         b.Entity<WorkOrderActivity>().Property(x => x.Quantity).HasPrecision(14, 3);
+        b.Entity<Subscription>().Property(x => x.BaseMonthlyPrice).HasPrecision(14, 2);
+        b.Entity<Subscription>().Property(x => x.MonthlyPrice).HasPrecision(14, 2);
+        b.Entity<Subscription>().Property(x => x.PendingBaseMonthlyPrice).HasPrecision(14, 2);
+        b.Entity<Subscription>().Property(x => x.PendingMonthlyPrice).HasPrecision(14, 2);
         b.Entity<BillingPeriod>().Property(x => x.Amount).HasPrecision(14, 2);
         b.Entity<Invoice>().Property(x => x.Amount).HasPrecision(14, 2);
         b.Entity<Payment>().Property(x => x.Amount).HasPrecision(14, 2);

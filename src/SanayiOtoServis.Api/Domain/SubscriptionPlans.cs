@@ -49,11 +49,22 @@ public static class SubscriptionPlans
 
     public static int? MaxUsersFor(string? code) => (Find(code) ?? All[0]).MaxUsers;
 
+    public static int RankOf(string? code)
+    {
+        var index = Array.FindIndex(All, x => string.Equals(x.Code, code, StringComparison.OrdinalIgnoreCase));
+        return index < 0 ? 0 : index;
+    }
+
     public static bool HasFeature(string? code, string feature) =>
         FeaturesFor(code).Contains(feature, StringComparer.OrdinalIgnoreCase);
 
     public static string NormalizeCycle(string? billingCycle) =>
         string.Equals(billingCycle, "Yearly", StringComparison.OrdinalIgnoreCase) ? "Yearly" : "Monthly";
+
+    public static decimal MonthlyEquivalent(decimal periodPrice, string? billingCycle) =>
+        NormalizeCycle(billingCycle) == "Yearly"
+            ? Math.Round(periodPrice / 12m, 2, MidpointRounding.AwayFromZero)
+            : periodPrice;
 
     public static decimal PriceFor(string? code, string? billingCycle)
     {

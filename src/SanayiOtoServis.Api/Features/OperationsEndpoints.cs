@@ -299,9 +299,11 @@ public static class OperationsEndpoints
 
             var billingCycle = SubscriptionPlans.NormalizeCycle(subscription.BillingCycle);
             var periodPrice = subscription.MonthlyPrice;
-            var monthlyEquivalent = billingCycle == "Yearly"
-                ? Math.Round(periodPrice / 12m, 2, MidpointRounding.AwayFromZero)
-                : periodPrice;
+            var monthlyEquivalent = SubscriptionPlans.MonthlyEquivalent(periodPrice, billingCycle);
+            var pendingChange = PendingPlanChange(subscription);
+            var today = LocalDate(now);
+            var latestPeriodEnd = periods.Count == 0 ? (DateOnly?)null : periods.Values.Max(x => x.EndsOn);
+            var currentPeriodEnd = SubscriptionSchedule.CurrentPeriodEnd(subscription, today, latestPeriodEnd);
 
             // The schedule shows the free trial, issued invoices and only the next forecast period.
             // Forecasts beyond the next period are intentionally omitted so the list stays readable.
@@ -344,13 +346,23 @@ public static class OperationsEndpoints
                 var next = lastInvoice is null
                     ? SubscriptionSchedule.FirstPeriod(subscription)
                     : SubscriptionSchedule.NextPeriod(subscription, lastPeriod?.EndsOn ?? LocalDate(lastInvoice.DueAt));
-                var amount = lastInvoice is null
-                    ? SubscriptionSchedule.FirstPeriodAmount(subscription, next.Start, next.End)
-                    : subscription.MonthlyPrice;
+                var pendingApplies = pendingChange is not null && pendingChange.EffectiveOn <= next.Start;
+                var upcomingPlanCode = pendingApplies ? pendingChange!.PlanCode : subscription.PlanCode;
+                var upcomingPlanName = pendingApplies ? pendingChange!.PlanName ?? currentPlanName : currentPlanName;
+                var upcomingCycle = pendingApplies ? pendingChange!.BillingCycle : billingCycle;
+                var upcomingAmount = pendingApplies
+                    ? pendingChange!.PeriodPrice
+                    : lastInvoice is null
+                        ? SubscriptionSchedule.FirstPeriodAmount(subscription, next.Start, next.End)
+                        : subscription.MonthlyPrice;
+                var upcomingEnd = pendingApplies
+                    ? (upcomingCycle == "Yearly" ? next.Start.AddYears(1) : SubscriptionSchedule.NextFifth(next.Start))
+                    : next.End;
+                var upcomingDue = upcomingCycle == "Yearly" ? next.Start : upcomingEnd;
                 schedule.Add(new BillingScheduleRow(
-                    $"upcoming:{next.Start:yyyyMMdd}", "upcoming", null, null, subscription.PlanCode, currentPlanName,
-                    next.Start, next.End, SubscriptionSchedule.EndOfIstanbulDay(next.Due), amount, subscription.Currency,
-                    "Upcoming", "Planlandı", false, null, next.Start));
+                    $"upcoming:{next.Start:yyyyMMdd}", "upcoming", null, null, upcomingPlanCode, upcomingPlanName,
+                    next.Start, upcomingEnd, SubscriptionSchedule.EndOfIstanbulDay(upcomingDue), upcomingAmount, subscription.Currency,
+                    "Upcoming", "Planlandı", upcomingAmount <= 0, null, next.Start));
             }
 
             var orderedSchedule = schedule
@@ -368,6 +380,7 @@ public static class OperationsEndpoints
                 maxUsers = SubscriptionPlans.MaxUsersFor(subscription.PlanCode),
                 subscription.Currency,
                 subscription.TrialStartsAt, subscription.TrialEndsAt, renewalDay = 5, graceDays = 3,
+                currentPeriodEnd, pendingChange,
                 plans = SubscriptionPlans.All, invoices, schedule = orderedSchedule
             });
         }).RequireAuthorization("Finance");
@@ -386,41 +399,142 @@ public static class OperationsEndpoints
             var requestedCycle = SubscriptionPlans.NormalizeCycle(request.BillingCycle ?? previousCycle);
             var planChanged = !string.Equals(previousPlan, plan.Code, StringComparison.OrdinalIgnoreCase);
             var cycleChanged = !string.Equals(previousCycle, requestedCycle, StringComparison.OrdinalIgnoreCase);
-            if (planChanged && SubscriptionPlans.MaxUsersFor(plan.Code) is int maxUsers)
+            var today = LocalDate(DateTimeOffset.UtcNow);
+            var latestPeriodEnd = await db.BillingPeriods.Where(x => x.SubscriptionId == subscription.Id)
+                .OrderByDescending(x => x.EndsOn).Select(x => (DateOnly?)x.EndsOn).FirstOrDefaultAsync();
+            var currentPeriodEnd = SubscriptionSchedule.CurrentPeriodEnd(subscription, today, latestPeriodEnd);
+
+            // Submitting the current plan/cycle is how a scheduled change is cancelled.
+            if (!planChanged && !cycleChanged)
             {
-                var activeUsers = await db.Memberships.CountAsync(x => x.IsActive);
-                if (activeUsers > maxUsers)
-                    return Results.Conflict(new { message = $"{plan.Name} planı en fazla {maxUsers} kullanıcıya izin veriyor. Planı düşürmeden önce {activeUsers - maxUsers} ekip üyesinin erişimini kaldırın." });
-            }
-            if (planChanged || cycleChanged)
-            {
-                // Keep the absolute monthly special discount the platform granted when the business
-                // was created. It is scaled to 12 months when moving to a yearly period, so a
-                // negotiated monthly discount is not silently lost on a plan or period change.
-                var previousBase = subscription.BaseMonthlyPrice > 0
-                    ? subscription.BaseMonthlyPrice
-                    : SubscriptionPlans.PriceFor(previousPlan, previousCycle);
-                var discountPeriod = Math.Max(0m, previousBase - subscription.MonthlyPrice);
-                var discountMonthly = previousCycle == "Yearly" ? discountPeriod / 12m : discountPeriod;
-                var newBase = SubscriptionPlans.PriceFor(plan.Code, requestedCycle);
-                var newDiscount = discountMonthly * (requestedCycle == "Yearly" ? 12m : 1m);
-                subscription.PlanCode = plan.Code;
-                subscription.BillingCycle = requestedCycle;
-                subscription.BaseMonthlyPrice = newBase;
-                subscription.MonthlyPrice = Math.Round(Math.Max(0m, newBase - newDiscount), 2, MidpointRounding.AwayFromZero);
+                if (subscription.PendingPlanCode is null)
+                {
+                    return Results.Ok(new
+                    {
+                        subscription.PlanCode, planName = SubscriptionPlans.NameOf(subscription.PlanCode),
+                        billingCycle = previousCycle, billingCycleLabel = SubscriptionPlans.CycleLabel(previousCycle),
+                        basePeriodPrice = subscription.BaseMonthlyPrice, periodPrice = subscription.MonthlyPrice,
+                        monthlyEquivalent = SubscriptionPlans.MonthlyEquivalent(subscription.MonthlyPrice, previousCycle),
+                        subscription.Currency, currentPeriodEnd,
+                        pendingChange = (PendingPlanChangeDto?)null,
+                        message = "Abonelik planı değişmedi."
+                    });
+                }
+
+                var cancelledPlan = subscription.PendingPlanCode;
+                var cancelledCycle = SubscriptionPlans.NormalizeCycle(subscription.PendingBillingCycle);
+                subscription.PendingPlanCode = null;
+                subscription.PendingBillingCycle = null;
+                subscription.PendingBaseMonthlyPrice = null;
+                subscription.PendingMonthlyPrice = null;
+                subscription.PendingEffectiveOn = null;
                 db.AuditEvents.Add(new AuditEvent
                 {
                     TenantId = scope.TenantId,
                     UserId = scope.UserId,
                     EntityType = "Subscription",
                     EntityId = subscription.Id,
-                    FieldName = "Plan",
-                    BeforeValue = $"{previousPlan}/{previousCycle}",
-                    AfterValue = $"{plan.Code}/{requestedCycle}",
-                    Reason = "İşletme abonelik planını veya fatura dönemini değiştirdi."
+                    FieldName = "PendingPlan",
+                    BeforeValue = $"{cancelledPlan}/{cancelledCycle}",
+                    AfterValue = "İptal",
+                    Reason = "İşletme planlanan plan değişikliğini iptal etti."
                 });
                 await db.SaveChangesAsync();
+                return Results.Ok(new
+                {
+                    subscription.PlanCode, planName = SubscriptionPlans.NameOf(subscription.PlanCode),
+                    billingCycle = previousCycle, billingCycleLabel = SubscriptionPlans.CycleLabel(previousCycle),
+                    basePeriodPrice = subscription.BaseMonthlyPrice, periodPrice = subscription.MonthlyPrice,
+                    monthlyEquivalent = SubscriptionPlans.MonthlyEquivalent(subscription.MonthlyPrice, previousCycle),
+                    subscription.Currency, currentPeriodEnd,
+                    pendingChange = (PendingPlanChangeDto?)null,
+                    message = "Planlanan değişiklik iptal edildi."
+                });
             }
+
+            if (planChanged && SubscriptionPlans.MaxUsersFor(plan.Code) is int maxUsers)
+            {
+                var activeUsers = await db.Memberships.CountAsync(x => x.IsActive);
+                if (activeUsers > maxUsers)
+                    return Results.Conflict(new { message = $"{plan.Name} planı en fazla {maxUsers} kullanıcıya izin veriyor. Planı düşürmeden önce {activeUsers - maxUsers} ekip üyesinin erişimini kaldırın." });
+            }
+
+            // Keep the absolute monthly special discount the platform granted when the business
+            // was created. It is scaled to 12 months when moving to a yearly period, so a
+            // negotiated monthly discount is not silently lost on a plan or period change.
+            var previousBase = subscription.BaseMonthlyPrice > 0
+                ? subscription.BaseMonthlyPrice
+                : SubscriptionPlans.PriceFor(previousPlan, previousCycle);
+            var discountPeriod = Math.Max(0m, previousBase - subscription.MonthlyPrice);
+            var discountMonthly = previousCycle == "Yearly" ? discountPeriod / 12m : discountPeriod;
+            var newBase = SubscriptionPlans.PriceFor(plan.Code, requestedCycle);
+            var newDiscount = discountMonthly * (requestedCycle == "Yearly" ? 12m : 1m);
+            var newPrice = Math.Round(Math.Max(0m, newBase - newDiscount), 2, MidpointRounding.AwayFromZero);
+
+            var currentMonthly = SubscriptionPlans.MonthlyEquivalent(subscription.MonthlyPrice, previousCycle);
+            var newMonthly = SubscriptionPlans.MonthlyEquivalent(newPrice, requestedCycle);
+            var downgrade = planChanged
+                && (SubscriptionPlans.RankOf(plan.Code) < SubscriptionPlans.RankOf(previousPlan) || newMonthly < currentMonthly - 0.01m);
+            var defer = cycleChanged || downgrade;
+            var inTrial = today < SubscriptionSchedule.TrialEnd(subscription);
+            var hadPending = subscription.PendingPlanCode is not null;
+
+            if (defer && !inTrial)
+            {
+                subscription.PendingPlanCode = plan.Code;
+                subscription.PendingBillingCycle = requestedCycle;
+                subscription.PendingBaseMonthlyPrice = newBase;
+                subscription.PendingMonthlyPrice = newPrice;
+                subscription.PendingEffectiveOn = currentPeriodEnd;
+                db.AuditEvents.Add(new AuditEvent
+                {
+                    TenantId = scope.TenantId,
+                    UserId = scope.UserId,
+                    EntityType = "Subscription",
+                    EntityId = subscription.Id,
+                    FieldName = "PlanChangeScheduled",
+                    BeforeValue = $"{previousPlan}/{previousCycle}",
+                    AfterValue = $"{plan.Code}/{requestedCycle}@{currentPeriodEnd:yyyy-MM-dd}",
+                    Reason = "Plan düşürme veya fatura dönemi değişikliği mevcut dönem sonuna ertelendi."
+                });
+                await db.SaveChangesAsync();
+                return Results.Ok(new
+                {
+                    subscription.PlanCode, planName = SubscriptionPlans.NameOf(subscription.PlanCode),
+                    billingCycle = previousCycle, billingCycleLabel = SubscriptionPlans.CycleLabel(previousCycle),
+                    basePeriodPrice = subscription.BaseMonthlyPrice, periodPrice = subscription.MonthlyPrice,
+                    monthlyEquivalent = SubscriptionPlans.MonthlyEquivalent(subscription.MonthlyPrice, previousCycle),
+                    subscription.Currency, currentPeriodEnd,
+                    pendingChange = PendingPlanChange(subscription),
+                    message = $"Plan değişikliği {currentPeriodEnd:dd.MM.yyyy} tarihinden itibaren geçerli olacak. Mevcut {SubscriptionPlans.NameOf(subscription.PlanCode)} planınız dönem sonuna kadar korunur."
+                });
+            }
+
+            // Upgrades without a cycle change, and changes during the trial, take effect now.
+            // Any previously scheduled downgrade is superseded and cleared.
+            subscription.PlanCode = plan.Code;
+            subscription.BillingCycle = requestedCycle;
+            subscription.BaseMonthlyPrice = newBase;
+            subscription.MonthlyPrice = newPrice;
+            subscription.PendingPlanCode = null;
+            subscription.PendingBillingCycle = null;
+            subscription.PendingBaseMonthlyPrice = null;
+            subscription.PendingMonthlyPrice = null;
+            subscription.PendingEffectiveOn = null;
+            db.AuditEvents.Add(new AuditEvent
+            {
+                TenantId = scope.TenantId,
+                UserId = scope.UserId,
+                EntityType = "Subscription",
+                EntityId = subscription.Id,
+                FieldName = "Plan",
+                BeforeValue = $"{previousPlan}/{previousCycle}",
+                AfterValue = $"{plan.Code}/{requestedCycle}",
+                Reason = hadPending
+                    ? "İşletme planlanan düşürme talebini iptal ederek planı değiştirdi."
+                    : "İşletme abonelik planını veya fatura dönemini değiştirdi."
+            });
+            await db.SaveChangesAsync();
 
             var cycle = SubscriptionPlans.NormalizeCycle(subscription.BillingCycle);
             return Results.Ok(new
@@ -428,10 +542,9 @@ public static class OperationsEndpoints
                 subscription.PlanCode, planName = SubscriptionPlans.NameOf(subscription.PlanCode),
                 billingCycle = cycle, billingCycleLabel = SubscriptionPlans.CycleLabel(cycle),
                 basePeriodPrice = subscription.BaseMonthlyPrice, periodPrice = subscription.MonthlyPrice,
-                monthlyEquivalent = cycle == "Yearly"
-                    ? Math.Round(subscription.MonthlyPrice / 12m, 2, MidpointRounding.AwayFromZero)
-                    : subscription.MonthlyPrice,
-                subscription.Currency,
+                monthlyEquivalent = SubscriptionPlans.MonthlyEquivalent(subscription.MonthlyPrice, cycle),
+                subscription.Currency, currentPeriodEnd,
+                pendingChange = (PendingPlanChangeDto?)null,
                 message = "Abonelik planı güncellendi."
             });
         }).RequireAuthorization("Manager");
@@ -467,6 +580,25 @@ public static class OperationsEndpoints
         }).RequireAuthorization("Finance");
     }
 
+    private static PendingPlanChangeDto? PendingPlanChange(Subscription subscription)
+    {
+        if (string.IsNullOrWhiteSpace(subscription.PendingPlanCode) || subscription.PendingEffectiveOn is null) return null;
+        var cycle = SubscriptionPlans.NormalizeCycle(subscription.PendingBillingCycle);
+        var price = subscription.PendingMonthlyPrice ?? subscription.MonthlyPrice;
+        var basePrice = subscription.PendingBaseMonthlyPrice ?? price;
+        var effectiveOn = subscription.PendingEffectiveOn.Value;
+        return new PendingPlanChangeDto(
+            subscription.PendingPlanCode,
+            SubscriptionPlans.NameOf(subscription.PendingPlanCode),
+            cycle,
+            SubscriptionPlans.CycleLabel(cycle),
+            basePrice,
+            price,
+            SubscriptionPlans.MonthlyEquivalent(price, cycle),
+            effectiveOn,
+            $"Plan değişikliği {effectiveOn:dd.MM.yyyy} tarihinden itibaren geçerli olacak.");
+    }
+
     private static string? NormalizeBarcode(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static DateOnly LocalDate(DateTimeOffset value) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(value, TimeZoneInfo.FindSystemTimeZoneById("Europe/Istanbul")).DateTime);
@@ -485,6 +617,10 @@ public sealed record StockAdjustmentRequest(decimal QuantityDelta, string Reason
 public sealed record StockReceiptRequest(string IdempotencyKey, List<StockReceiptLineRequest> Lines, string? SupplierName, string? Reference);
 public sealed record StockReceiptLineRequest(Guid PartId, decimal Quantity);
 public sealed record ChangePlanRequest(string? PlanCode, string? BillingCycle = null);
+public sealed record PendingPlanChangeDto(
+    string PlanCode, string? PlanName, string BillingCycle, string BillingCycleLabel,
+    decimal BasePeriodPrice, decimal PeriodPrice, decimal MonthlyEquivalent,
+    DateOnly EffectiveOn, string Message);
 public sealed record BillingScheduleRow(
     string Key, string Kind, Guid? InvoiceId, string? Number, string PlanCode, string PlanName,
     DateOnly? PeriodStart, DateOnly? PeriodEnd, DateTimeOffset? DueAt, decimal Amount, string Currency,

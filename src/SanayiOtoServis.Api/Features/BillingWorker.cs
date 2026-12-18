@@ -30,6 +30,7 @@ public sealed class BillingWorker(IServiceScopeFactory scopes, ILogger<BillingWo
         {
             await QueueReminderIfDue(db, subscription, now, today, ct);
             await CreateDueInvoices(db, subscription, now, today, ct, paymentGateway);
+            await ApplyPendingPlanChangeIfDue(db, subscription, today, ct);
             await ApplyReadOnlyState(db, subscription, now, ct);
         }
         await db.SaveChangesAsync(ct);
@@ -43,8 +44,24 @@ public sealed class BillingWorker(IServiceScopeFactory scopes, ILogger<BillingWo
         var next = latest is null
             ? SubscriptionSchedule.FirstPeriod(subscription)
             : SubscriptionSchedule.NextPeriod(subscription, latest.EndsOn);
+        var pendingApplies = subscription.PendingEffectiveOn is DateOnly pendingEffective
+            && !string.IsNullOrWhiteSpace(subscription.PendingPlanCode)
+            && pendingEffective <= next.Start;
+        if (pendingApplies)
+        {
+            var pendingCycle = SubscriptionPlans.NormalizeCycle(subscription.PendingBillingCycle);
+            var pendingEnd = pendingCycle == "Yearly"
+                ? next.Start.AddYears(1)
+                : SubscriptionSchedule.NextFifth(next.Start);
+            // Yearly periods are billed at their start; monthly periods at their end.
+            next = pendingCycle == "Yearly"
+                ? (next.Start, pendingEnd, next.Start)
+                : (next.Start, pendingEnd, pendingEnd);
+        }
         var due = next.Due;
-        var yearly = SubscriptionSchedule.IsYearly(subscription);
+        var yearly = pendingApplies
+            ? SubscriptionPlans.NormalizeCycle(subscription.PendingBillingCycle) == "Yearly"
+            : SubscriptionSchedule.IsYearly(subscription);
 
         var isReminderDay = yearly
             ? today == due.AddDays(-7)
@@ -61,7 +78,9 @@ public sealed class BillingWorker(IServiceScopeFactory scopes, ILogger<BillingWo
         if (owner is null) return;
         var key = $"billing-reminder:{subscription.Id}:{due:yyyyMMdd}";
         if (await db.EmailOutbox.IgnoreQueryFilters().AnyAsync(x => x.TenantId == subscription.TenantId && x.IdempotencyKey == key, ct)) return;
-        var amount = subscription.MonthlyPrice;
+        var amount = pendingApplies
+            ? subscription.PendingMonthlyPrice ?? subscription.MonthlyPrice
+            : subscription.MonthlyPrice;
         var cycleName = yearly ? "Yıllık" : "Aylık";
         db.EmailOutbox.Add(new EmailOutbox
         {
@@ -88,12 +107,37 @@ public sealed class BillingWorker(IServiceScopeFactory scopes, ILogger<BillingWo
             decimal amount;
             if (latest is null)
             {
+                if (subscription.PendingEffectiveOn is DateOnly pendingFirst
+                    && pendingFirst <= today
+                    && pendingFirst <= SubscriptionSchedule.FirstPeriod(subscription).Start)
+                    ApplyPendingPlanChange(db, subscription);
+                if (subscription.MonthlyPrice <= 0)
+                {
+                    subscription.Status = SubscriptionStatus.Active;
+                    return;
+                }
                 (start, end, invoiceDueDate) = SubscriptionSchedule.FirstPeriod(subscription);
                 if (invoiceDueDate > today) break;
                 amount = SubscriptionSchedule.FirstPeriodAmount(subscription, start, end);
             }
             else
             {
+                // The period that ends on the pending effective date must be invoiced with the
+                // current plan first. Only then may the new plan/cycle drive the next period.
+                if (!await db.Invoices.IgnoreQueryFilters().AnyAsync(x => x.BillingPeriodId == latest.Id, ct)) break;
+                if (subscription.PendingEffectiveOn is DateOnly pending
+                    && pending <= today
+                    && pending <= latest.EndsOn)
+                {
+                    ApplyPendingPlanChange(db, subscription);
+                    // A plan whose price is fully discounted must not produce zero-amount invoices;
+                    // they would otherwise age into an unnecessary read-only state.
+                    if (subscription.MonthlyPrice <= 0)
+                    {
+                        subscription.Status = SubscriptionStatus.Active;
+                        return;
+                    }
+                }
                 if (!await db.Invoices.IgnoreQueryFilters().AnyAsync(x => x.BillingPeriodId == latest.Id && x.Status == InvoiceStatus.Paid, ct)) break;
                 (start, end, invoiceDueDate) = SubscriptionSchedule.NextPeriod(subscription, latest.EndsOn);
                 if (invoiceDueDate > today) break;
@@ -125,6 +169,55 @@ public sealed class BillingWorker(IServiceScopeFactory scopes, ILogger<BillingWo
             }
             if (end > today) break;
         }
+    }
+
+    private static bool ApplyPendingPlanChange(AppDbContext db, Subscription subscription)
+    {
+        if (string.IsNullOrWhiteSpace(subscription.PendingPlanCode) || subscription.PendingMonthlyPrice is null) return false;
+        var previousPlan = subscription.PlanCode;
+        var previousCycle = SubscriptionPlans.NormalizeCycle(subscription.BillingCycle);
+        subscription.PlanCode = subscription.PendingPlanCode;
+        subscription.BillingCycle = SubscriptionPlans.NormalizeCycle(subscription.PendingBillingCycle);
+        subscription.BaseMonthlyPrice = subscription.PendingBaseMonthlyPrice ?? subscription.BaseMonthlyPrice;
+        subscription.MonthlyPrice = subscription.PendingMonthlyPrice.Value;
+        subscription.PendingPlanCode = null;
+        subscription.PendingBillingCycle = null;
+        subscription.PendingBaseMonthlyPrice = null;
+        subscription.PendingMonthlyPrice = null;
+        subscription.PendingEffectiveOn = null;
+        db.AuditEvents.Add(new AuditEvent
+        {
+            TenantId = subscription.TenantId,
+            EntityType = "Subscription",
+            EntityId = subscription.Id,
+            FieldName = "Plan",
+            BeforeValue = $"{previousPlan}/{previousCycle}",
+            AfterValue = $"{subscription.PlanCode}/{SubscriptionPlans.NormalizeCycle(subscription.BillingCycle)}",
+            Reason = "Planlanan plan değişikliği dönem sonunda uygulandı."
+        });
+        return true;
+    }
+
+    private static async Task ApplyPendingPlanChangeIfDue(AppDbContext db, Subscription subscription, DateOnly today, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(subscription.PendingPlanCode)
+            || subscription.PendingEffectiveOn is not DateOnly effective
+            || effective > today) return;
+
+        var latest = await db.BillingPeriods.IgnoreQueryFilters()
+            .Where(x => x.SubscriptionId == subscription.Id)
+            .OrderByDescending(x => x.EndsOn)
+            .FirstOrDefaultAsync(ct);
+        // Wait until the period ending on the effective date has been invoiced. Otherwise the
+        // invoice for the elapsed period would be created with the downgraded price.
+        if (latest is null)
+        {
+            if (effective <= today) ApplyPendingPlanChange(db, subscription);
+            return;
+        }
+        if (latest.EndsOn < effective) return;
+        if (!await db.Invoices.IgnoreQueryFilters().AnyAsync(x => x.BillingPeriodId == latest.Id, ct)) return;
+        ApplyPendingPlanChange(db, subscription);
     }
 
     private static async Task ApplyReadOnlyState(AppDbContext db, Subscription subscription, DateTimeOffset now, CancellationToken ct)
