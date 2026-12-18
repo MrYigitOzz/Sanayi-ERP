@@ -672,6 +672,9 @@ function AuthScreen({ onSession }: { onSession: (session: Session) => void }) {
     </div><div className="auth-legal">Devam ederek <u>Kullanım koşulları</u> ve <u>Gizlilik politikası</u>’nı kabul etmiş olursunuz.</div></div></div>
 }
 
+function FieldLabel({ children, required = false, optional }: { children: ReactNode; required?: boolean; optional?: string }) {
+  return <span className="field-label-line">{children}{required && <span className="required-mark" aria-hidden="true">*</span>}{optional && <span className="optional">{optional}</span>}</span>
+}
 function PageHeading({ eyebrow, title, description, action }: { eyebrow: string; title: string; description: string; action?: ReactNode }) {
   return <div className="page-heading"><div><div className="eyebrow text-eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{action && <div className="heading-action">{action}</div>}</div>
 }
@@ -975,17 +978,22 @@ function TemplateManagerModal({ close, act, canUseInventory, canManage, parts }:
         : <div className="maintenance-empty"><span>◷</span><div><b>Henüz şablon yok</b><small>Aşağıdaki formdan ilk bakım paketinizi oluşturun.</small></div></div>}
       {canManage ? <form className="template-form" onSubmit={e => void submit(e)}>
         <div className="template-form-head"><b>Yeni şablon</b><small>Örn. “Yağ bakımı” veya “Ön fren balata değişimi”</small></div>
-        <div className="form-grid">
-          <label className="span-two">Şablon adı<input value={name} onChange={e => setName(e.target.value)} maxLength={120} required placeholder="Yağ bakımı" /></label>
-          <label className="span-two">Açıklama <span className="optional">İsteğe bağlı</span><input value={description} onChange={e => setDescription(e.target.value)} maxLength={500} placeholder="Motor yağı, yağ filtresi ve işçilik" /></label>
+        <div className="template-meta-grid">
+          <label><FieldLabel required>Şablon adı</FieldLabel><input value={name} onChange={e => setName(e.target.value)} maxLength={120} required placeholder="Yağ bakımı" /></label>
+          <label><FieldLabel optional="İsteğe bağlı">Açıklama</FieldLabel><input value={description} onChange={e => setDescription(e.target.value)} maxLength={500} placeholder="Motor yağı, yağ filtresi ve işçilik" /></label>
         </div>
         <div className="template-lines">{lines.map((line, index) => <div className="template-line-editor" key={index}>
-          <select value={line.type} onChange={e => updateLine(index, { type: e.target.value as 'Labor' | 'Part', partId: '' })} aria-label={`${index + 1}. kalem türü`}><option value="Labor">İşçilik</option><option value="Part">Parça</option></select>
-          {line.type === 'Part' && canUseInventory && <select value={line.partId} onChange={e => pickPart(index, e.target.value)} aria-label={`${index + 1}. parça`}><option value="">Stok kartı seçin</option>{parts.map((part: any) => <option key={part.id} value={part.id}>{partOptionLabel(part)}</option>)}</select>}
-          <input value={line.description} onChange={e => updateLine(index, { description: e.target.value })} placeholder={line.type === 'Part' ? 'Parça açıklaması' : 'İşçilik açıklaması'} aria-label={`${index + 1}. açıklama`} />
-          <input type="number" min="0.001" step="any" value={line.quantity} onChange={e => updateLine(index, { quantity: e.target.value })} aria-label={`${index + 1}. miktar`} placeholder="Miktar" />
-          <input type="number" min="0" step="0.01" value={line.unitPrice} onChange={e => updateLine(index, { unitPrice: e.target.value })} aria-label={`${index + 1}. birim fiyat`} placeholder="Fiyat" />
-          <button type="button" className="line-action line-action-danger" aria-label={`${index + 1}. kalemi kaldır`} disabled={lines.length === 1} onClick={() => setLines(rows => rows.filter((_, i) => i !== index))}>✕</button>
+          <div className="template-line-head">
+            <span className="template-line-no">{index + 1}</span>
+            <select className="template-line-type" value={line.type} onChange={e => updateLine(index, { type: e.target.value as 'Labor' | 'Part', partId: '' })} aria-label={`${index + 1}. kalem türü`}><option value="Labor">İşçilik</option><option value="Part">Parça</option></select>
+            {line.type === 'Part' && canUseInventory && <select className="template-line-part" value={line.partId} onChange={e => pickPart(index, e.target.value)} aria-label={`${index + 1}. parça`}><option value="">Stok kartı seçin</option>{parts.map((part: any) => <option key={part.id} value={part.id}>{partOptionLabel(part)}</option>)}</select>}
+            <button type="button" className="line-action line-action-danger" aria-label={`${index + 1}. kalemi kaldır`} disabled={lines.length === 1} onClick={() => setLines(rows => rows.filter((_, i) => i !== index))}>✕</button>
+          </div>
+          <div className="template-line-fields">
+            <label className="template-line-desc">Açıklama<input value={line.description} onChange={e => updateLine(index, { description: e.target.value })} placeholder={line.type === 'Part' ? 'Parça açıklaması' : 'İşçilik açıklaması'} aria-label={`${index + 1}. açıklama`} /></label>
+            <label>Miktar<input type="number" min="0.001" step="any" value={line.quantity} onChange={e => updateLine(index, { quantity: e.target.value })} aria-label={`${index + 1}. miktar`} /></label>
+            <label>Birim fiyat (₺)<input type="number" min="0" step="0.01" value={line.unitPrice} onChange={e => updateLine(index, { unitPrice: e.target.value })} aria-label={`${index + 1}. birim fiyat`} /></label>
+          </div>
         </div>)}</div>
         <div className="template-form-actions"><button type="button" className="button button-light" onClick={() => setLines(rows => [...rows, emptyTemplateLine()])} disabled={lines.length >= 50}>＋ Kalem ekle</button><button className="button button-primary" disabled={busy}>{busy ? 'Kaydediliyor…' : 'Şablonu kaydet'}</button></div>
       </form> : <div className="inline-note"><span>i</span> Şablon oluşturma ve silme yalnızca işletme sahibi ve yönetici tarafından yapılabilir.</div>}
@@ -1490,7 +1498,7 @@ function DataImportPage({ act, canUseInventory }: { act: Act; canUseInventory: b
       {kinds.map(value => <button key={value} type="button" role="tab" aria-selected={kind === value} className={kind === value ? 'selected' : ''} onClick={() => changeKind(value)}>{importKindLabels[value]}<small>{value === 'customers' ? 'Müşteri + araç' : value === 'vehicles' ? 'Mevcut müşteriye araç' : 'Parça ve stok'}</small></button>)}
       {!canUseInventory && <span className="import-plan-note">Stok aktarımı planınızda kapalı.</span>}
     </div>
-    <div className="inline-note"><span>i</span><span>{importKindHelp[kind]} Dosyalar yalnızca aktarım sırasında okunur; yüklediğiniz dosya sunucuda saklanmaz.</span></div>
+    <div className="inline-note"><span>i</span>{importKindHelp[kind]} Dosyalar yalnızca aktarım sırasında okunur; yüklediğiniz dosya sunucuda saklanmaz.</div>
     {error && <div className="load-alert has-error"><span>{error}</span><button type="button" className="text-button" onClick={() => setError('')}>Kapat</button></div>}
     <div className="import-layout">
       <section className="panel import-upload-panel">
@@ -1514,7 +1522,7 @@ function DataImportPage({ act, canUseInventory }: { act: Act; canUseInventory: b
       <section className="panel import-manual-panel">
         <div className="panel-head"><div><h2>Tek kayıt ekle</h2><p>Hızlı kayıt için alanları doldurun.</p></div></div>
         <form className="modal-form import-manual-form" onSubmit={saveManual}>
-          <div className="form-grid">{fields.map(field => <label key={field.key} className={field.wide ? 'span-two' : ''}>{field.label}{field.required && <span className="required-mark">*</span>}<input type={field.type || 'text'} inputMode={field.inputMode} value={manual[field.key] || ''} onChange={event => setManual(current => ({ ...current, [field.key]: event.target.value }))} placeholder={field.placeholder} required={field.required} /></label>)}</div>
+          <div className="form-grid">{fields.map(field => <label key={field.key} className={field.wide ? 'span-two' : ''}><FieldLabel required={field.required}>{field.label}</FieldLabel><input type={field.type || 'text'} inputMode={field.inputMode} value={manual[field.key] || ''} onChange={event => setManual(current => ({ ...current, [field.key]: event.target.value }))} placeholder={field.placeholder} required={field.required} /></label>)}</div>
           <div className="import-manual-foot"><small>Kayıt, dosya önizlemesiyle aynı doğrulamalardan geçer.</small><button className="button button-primary" disabled={busy !== ''}>{busy === 'manual' ? 'Kaydediliyor…' : 'Kaydet'}</button></div>
         </form>
       </section>
@@ -2159,13 +2167,13 @@ function PartCardModal({ close, onSubmit, initialBarcode = '', part }: { close: 
   return <Modal title={editing ? 'Parça kartını düzenle' : 'Yeni parça kartı'} close={close}><form className="modal-form" onSubmit={e => void submit(e)}>
     {editing && <div className="part-summary"><b>{partDisplayName(part)}</b><span>{part.sku} · Mevcut stok: {qty(part.quantityOnHand)} {part.unit || 'adet'}{part.unitsPerPackage ? ` · ${qty(Number(part.quantityOnHand) * Number(part.unitsPerPackage))} adet` : ''}</span></div>}
     <div className="form-grid">
-      <label>Stok kodu<input name="sku" required maxLength={60} placeholder="YAG-5W30" defaultValue={part?.sku || initialBarcode} /></label>
+      <label><FieldLabel required>Stok kodu</FieldLabel><input name="sku" required maxLength={60} placeholder="YAG-5W30" defaultValue={part?.sku || initialBarcode} /></label>
       <label>Barkod / QR kodu<input name="barcode" maxLength={120} defaultValue={part?.barcode || initialBarcode} placeholder="EAN, Code 128 veya QR metni" /></label>
-      <label className="span-two">Parça adı<input name="name" required maxLength={200} defaultValue={part?.name || ''} placeholder="Motor Yağı" /></label>
-      <label><span className="field-label-line">Boyut / varyant <span className="optional">İsteğe bağlı</span></span><input name="size" maxLength={60} defaultValue={part?.size || ''} placeholder="Örn. 5W-30, 1/2 inç, M8x20" /></label>
+      <label className="span-two"><FieldLabel required>Parça adı</FieldLabel><input name="name" required maxLength={200} defaultValue={part?.name || ''} placeholder="Motor Yağı" /></label>
+      <label><FieldLabel optional="İsteğe bağlı">Boyut / varyant</FieldLabel><input name="size" maxLength={60} defaultValue={part?.size || ''} placeholder="Örn. 5W-30, 1/2 inç, M8x20" /></label>
       <label>Birim<select name="unit" value={unit} onChange={e => setUnit(e.target.value)}>{unitOptions.map(option => <option key={option} value={option}>{option}</option>)}{!unitOptions.includes(unit) && <option value={unit}>{unit}</option>}</select></label>
-      {packaged && <label>Paket içi adet<input name="unitsPerPackage" type="number" min="1" max="100000" step="1" required value={unitsPerPackage} onChange={e => setUnitsPerPackage(e.target.value)} placeholder="Örn. 12" /><small className="field-hint">1 {unit} içinde kaç adet olduğunu yazın.</small></label>}
-      {!editing && <label><span className="field-label-line">Başlangıç stoku {packaged && <span className="optional">{unit} cinsinden</span>}</span><StepperInput name="quantity" label="Başlangıç stoku" min={0} initial={0} step={1} /></label>}
+      {packaged && <label><FieldLabel required>Paket içi adet</FieldLabel><input name="unitsPerPackage" type="number" min="1" max="100000" step="1" required value={unitsPerPackage} onChange={e => setUnitsPerPackage(e.target.value)} placeholder="Örn. 12" /><small className="field-hint">1 {unit} içinde kaç adet olduğunu yazın.</small></label>}
+      {!editing && <label><FieldLabel optional={packaged ? `${unit} cinsinden` : undefined}>Başlangıç stoku</FieldLabel><StepperInput name="quantity" label="Başlangıç stoku" min={0} initial={0} step={1} /></label>}
       <label>Minimum seviye<StepperInput name="reorder" label="Minimum seviye" min={0} initial={Number(part?.reorderLevel ?? 2)} step={1} /></label>
       <label>Alış fiyatı<StepperInput name="cost" label="Alış fiyatı" min={0} initial={Number(part?.costPrice ?? 0)} step={50} /></label>
       <label>Satış fiyatı<StepperInput name="sale" label="Satış fiyatı" min={0} initial={Number(part?.salePrice ?? 0)} step={50} /></label>
@@ -2234,7 +2242,7 @@ function StockReceiptModal({ parts, close, onSubmit }: { parts: any[]; close: ()
     {(cameraError || message) && <div className={cameraError ? 'form-error' : 'scan-message'}>{cameraError || message}</div>}
     {unknownCode && <div className="unknown-code"><div><b>Kod eşleşmedi</b><small>{unknownCode}</small></div><button type="button" className="button button-light" onClick={() => setUnknownCode('')}>Vazgeç</button><button type="button" className="button button-primary" onClick={() => setUnknownCode(`create:${unknownCode}`)}>Yeni parça kartı</button></div>}
     {unknownCode.startsWith('create:') && <PartCardModal initialBarcode={unknownCode.slice(7)} close={() => setUnknownCode(unknownCode.slice(7))} onSubmit={async payload => { const created = await api('/inventory', json({ ...payload, initialQuantity: 0 })); addPart(created) }} />}
-    <div className="form-grid"><label>Tedarikçi <span className="optional">İsteğe bağlı</span><input value={supplier} onChange={e => setSupplier(e.target.value)} placeholder="Firma adı" /></label><label>İrsaliye / belge no <span className="optional">İsteğe bağlı</span><input value={reference} onChange={e => setReference(e.target.value)} placeholder="Örn. IRS-2026-001" /></label></div>
+    <div className="form-grid"><label><FieldLabel optional="İsteğe bağlı">Tedarikçi</FieldLabel><input value={supplier} onChange={e => setSupplier(e.target.value)} placeholder="Firma adı" /></label><label><FieldLabel optional="İsteğe bağlı">İrsaliye / belge no</FieldLabel><input value={reference} onChange={e => setReference(e.target.value)} placeholder="Örn. IRS-2026-001" /></label></div>
     <div className="receipt-list panel"><div className="receipt-list-head"><div><b>Mal kabul satırları</b><small>{lines.length} farklı parça</small></div><b>{lines.reduce((n, x) => n + x.quantity, 0)} toplam birim</b></div>{lines.length ? lines.map(line => <div className="receipt-line" key={line.part.id}><div><b>{partDisplayName(line.part)}</b><small>{line.part.sku} · {line.part.barcode || 'barkod yok'} · mevcut {qty(line.part.quantityOnHand)} {line.part.unit || 'adet'}{line.part.unitsPerPackage ? ` (${qty(Number(line.part.quantityOnHand) * Number(line.part.unitsPerPackage))} adet)` : ''}</small></div><label>Miktar<input type="number" min="0.001" step="0.001" value={line.quantity} onChange={e => setLines(old => old.map(x => x.part.id === line.part.id ? { ...x, quantity: Number(e.target.value) } : x))} /></label><button type="button" className="icon-button" aria-label="Satırı kaldır" onClick={() => setLines(old => old.filter(x => x.part.id !== line.part.id))}><X size={17} /></button></div>) : <div className="receipt-empty">Taradığınız veya girdiğiniz parçalar burada listelenir.</div>}</div>
     <div className="modal-actions"><button type="button" className="button button-light" onClick={() => { stopCamera(); close() }}>Vazgeç</button><button className="button button-primary" disabled={!lines.length || busy}>{busy ? 'Stok işleniyor…' : `Mal kabulünü kaydet · ${lines.length}`}</button></div>
   </form></Modal>
@@ -2243,8 +2251,8 @@ function StockReceiptModal({ parts, close, onSubmit }: { parts: any[]; close: ()
 function StockModal({ part, close, onSubmit }: { part?: any; close: () => void; onSubmit: (payload: any) => void }) {
   return <Modal title="Stok hareketi" close={close}><form className="modal-form" onSubmit={e => { e.preventDefault(); const f = new FormData(e.currentTarget); onSubmit({ quantityDelta: Number(f.get('quantity')), reason: f.get('reason'), idempotencyKey: '' }) }}>
     <div className="part-summary"><b>{partDisplayName(part)}</b><span>{part?.sku} · Mevcut: {qty(part?.quantityOnHand)} {part?.unit || 'adet'}{part?.unitsPerPackage ? ` · ${qty(Number(part.quantityOnHand) * Number(part.unitsPerPackage))} adet` : ''}</span></div>
-    <label>Miktar değişimi{part && isPackageUnit(part.unit) ? ` (${part.unit})` : ''}<input name="quantity" type="number" step="0.001" required placeholder="Giriş için 5, çıkış için -1" /></label>
-    <label>Gerekçe<input name="reason" required placeholder="Sayım düzeltmesi / mal kabulü" /></label>
+    <label><FieldLabel required>Miktar değişimi{part && isPackageUnit(part.unit) ? ` (${part.unit})` : ''}</FieldLabel><input name="quantity" type="number" step="0.001" required placeholder="Giriş için 5, çıkış için -1" /></label>
+    <label><FieldLabel required>Gerekçe</FieldLabel><input name="reason" required placeholder="Sayım düzeltmesi / mal kabulü" /></label>
     <div className="modal-actions"><button type="button" className="button button-light" onClick={close}>Vazgeç</button><button className="button button-primary">Hareketi kaydet</button></div>
   </form></Modal>
 }

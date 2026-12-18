@@ -1394,3 +1394,29 @@ button.maintenance-row:hover{background:#fbfcfd}
 :root[data-theme="dark"] .template-card-top small,:root[data-theme="dark"] .template-list-head small,:root[data-theme="dark"] .template-form-head small{color:#9ba8b3}
 :root[data-theme="dark"] .template-line-editor select,:root[data-theme="dark"] .template-line-editor input,:root[data-theme="dark"] .template-apply-row select{background:#121a21;border-color:#394752;color:#e1e8ec}
 :root[data-theme="dark"] .template-form{border-color:#2d3a44}
+
+/* Required/optional field markers stay on the label line so paired inputs align. */
+.field-label-line{min-width:0;flex-wrap:wrap}
+.required-mark{line-height:1;font-weight:700;flex:none}
+:root[data-theme="dark"] .required-mark{color:#e99086}
+
+/* Work-order template form: themed fields and per-line cards. */
+.template-meta-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.template-form label{display:flex;flex-direction:column;gap:6px;font-size:10px;font-weight:600;color:#53616d}
+.template-form input,.template-form select{width:100%;height:38px;border:1px solid #e2e7eb;border-radius:8px;padding:0 10px;font-size:11px;color:#394751;background:#fff;min-width:0}
+.template-form input:focus,.template-form select:focus{outline:none;border-color:#76c6a1;box-shadow:0 0 0 3px #20a56d12}
+.template-form input::placeholder{color:#aeb7be}
+.template-line-editor{display:flex;flex-direction:column;align-items:stretch;gap:9px;border:1px solid #e9edf0;border-radius:10px;padding:10px 11px;background:#fbfcfd}
+.template-line-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.template-line-no{width:20px;height:20px;border-radius:6px;background:#eaf6ef;color:#20895d;display:grid;place-items:center;font-size:9px;font-weight:700;flex:none}
+.template-line-head select{width:auto;flex:0 1 128px;height:32px;font-size:10px}
+.template-line-head select.template-line-part{flex:1 1 220px}
+.template-line-head .line-action{margin-left:auto;flex:none}
+.template-line-fields{display:grid;grid-template-columns:minmax(160px,1fr) 88px 112px;gap:8px}
+.template-line-fields input{height:34px;font-size:10px}
+:root[data-theme="dark"] .template-form label{color:#b7c3cb}
+:root[data-theme="dark"] .template-form input,:root[data-theme="dark"] .template-form select{background:#121a21;border-color:#394752;color:#e1e8ec}
+:root[data-theme="dark"] .template-form input::placeholder{color:#91a0ab}
+:root[data-theme="dark"] .template-line-editor{background:#1a242d;border-color:#2b3742}
+:root[data-theme="dark"] .template-line-no{background:#203b31;color:#74d3a0}
+@media(max-width:590px){.template-meta-grid{grid-template-columns:1fr}.template-line-fields{grid-template-columns:1fr 1fr}.template-line-fields .template-line-desc{grid-column:1/-1}}
