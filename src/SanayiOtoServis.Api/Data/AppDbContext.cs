@@ -42,6 +42,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
     public DbSet<PaymentAttempt> PaymentAttempts => Set<PaymentAttempt>();
     public DbSet<EmailOutbox> EmailOutbox => Set<EmailOutbox>();
     public DbSet<PaymentWebhookEvent> PaymentWebhookEvents => Set<PaymentWebhookEvent>();
+    public DbSet<DataImportBatch> DataImportBatches => Set<DataImportBatch>();
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
 
     protected override void OnModelCreating(ModelBuilder b)
@@ -79,6 +80,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
         b.Entity<PaymentWebhookEvent>().HasIndex(x => x.EventId).IsUnique();
         b.Entity<HistoryGrant>().HasIndex(x => new { x.VehicleId, x.OwnerUserId, x.ShopTenantId });
         b.Entity<WorkOrderDocument>().HasIndex(x => new { x.TenantId, x.WorkOrderId, x.CreatedAt });
+        b.Entity<DataImportBatch>().HasIndex(x => new { x.TenantId, x.IdempotencyKey }).IsUnique();
+        b.Entity<DataImportBatch>().HasIndex(x => new { x.TenantId, x.CreatedAt });
 
         foreach (var type in b.Model.GetEntityTypes())
         {

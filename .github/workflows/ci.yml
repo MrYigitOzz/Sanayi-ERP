@@ -19,6 +19,14 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Restore
         run: dotnet restore src/SanayiOtoServis.Api/SanayiOtoServis.Api.csproj
+      - name: Check vulnerable NuGet packages
+        run: |
+          output=$(dotnet list src/SanayiOtoServis.Api/SanayiOtoServis.Api.csproj package --vulnerable --include-transitive)
+          echo "$output"
+          if echo "$output" | grep -q "has the following vulnerable packages"; then
+            echo "Vulnerable NuGet packages found." >&2
+            exit 1
+          fi
       - name: Build
         run: dotnet build src/SanayiOtoServis.Api/SanayiOtoServis.Api.csproj -c Release --no-restore
       - name: Test
@@ -39,5 +47,26 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: Install
         run: npm ci
+      - name: Audit production dependencies
+        run: npm audit --audit-level=high --omit=dev
       - name: Build
         run: npm run build
+
+  containers:
+    name: Container images
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose file
+        run: docker compose config -q
+      - name: Build API image
+        run: docker build --target api -t servis360-api:ci .
+      - name: Build web image
+        run: docker build --target web -t servis360-web:ci .
+      - name: Verify images run as non-root
+        run: |
+          test "$(docker run --rm --entrypoint id servis360-api:ci -u)" != "0"
+          test "$(docker run --rm --entrypoint id servis360-web:ci -u)" != "0"
+          # The api upstream only resolves inside the Compose network; map it to
+          # localhost so the syntax check can run standalone.
+          docker run --rm --add-host api:127.0.0.1 servis360-web:ci nginx -t

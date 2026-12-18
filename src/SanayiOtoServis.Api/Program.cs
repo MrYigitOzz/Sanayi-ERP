@@ -61,22 +61,30 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 });
 builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connectionString));
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+// __Host- cookies are only accepted by browsers over HTTPS and cannot be scoped by
+// a parent domain. Development keeps the plain name so HTTP localhost workflows
+// continue to work without special browser flags.
+var sessionCookieName = builder.Environment.IsDevelopment() ? "oto-servis-session" : "__Host-oto-servis-session";
 builder.Services.AddAuthentication("app-cookie").AddCookie("app-cookie", options =>
 {
-    options.Cookie.Name = "oto-servis-session";
+    options.Cookie.Name = sessionCookieName;
     options.Cookie.HttpOnly = true;
+    options.Cookie.Path = "/";
     options.Cookie.SameSite = SameSiteMode.Lax;
     options.Cookie.SecurePolicy = builder.Environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+    // Absolute, role-based lifetimes are set at sign-in. Disabling sliding renewal
+    // prevents a privileged session from silently living forever.
     options.ExpireTimeSpan = TimeSpan.FromDays(14);
-    options.SlidingExpiration = true;
+    options.SlidingExpiration = false;
     options.Events.OnRedirectToLogin = context => { context.Response.StatusCode = StatusCodes.Status401Unauthorized; return Task.CompletedTask; };
     options.Events.OnRedirectToAccessDenied = context => { context.Response.StatusCode = StatusCodes.Status403Forbidden; return Task.CompletedTask; };
 }).AddCookie("support-return", options =>
 {
     // Keeps the platform operator's own principal while a support session is active so that
     // logging out of the support session restores the previous account instead of the login screen.
-    options.Cookie.Name = "oto-servis-support-return";
+    options.Cookie.Name = builder.Environment.IsDevelopment() ? "oto-servis-support-return" : "__Host-oto-servis-support-return";
     options.Cookie.HttpOnly = true;
+    options.Cookie.Path = "/";
     options.Cookie.SameSite = SameSiteMode.Lax;
     options.Cookie.SecurePolicy = builder.Environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
     options.ExpireTimeSpan = TimeSpan.FromHours(12);
@@ -101,6 +109,9 @@ var apiRateLimitPerMinute = int.TryParse(builder.Configuration["RATE_LIMIT_API_P
 builder.Services.AddRateLimiter(options =>
 {
     options.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    // Spreadsheet parsing and bulk writes are intentionally slower than normal API
+    // calls; keep a separate budget so an import cannot consume the whole API limit.
+    options.AddPolicy("import", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     // Health probes must not consume the general API budget; a failing database
     // should be visible to the monitor, not hidden behind a 429 from the monitor itself.
     options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
@@ -204,7 +215,7 @@ app.UseRateLimiter();
 app.UseCors("client");
 app.Use(async (context, next) =>
 {
-    var sessionPresent = context.Request.Cookies.ContainsKey("oto-servis-session");
+    var sessionPresent = context.Request.Cookies.ContainsKey(sessionCookieName);
     if (sessionPresent) Csrf.EnsureCookie(context);
 
     var isWrite = !HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method) && !HttpMethods.IsOptions(context.Request.Method);
@@ -354,6 +365,7 @@ api.MapGet("/me", async (HttpContext context, AppDbContext db) =>
 }).RequireAuthorization();
 api.MapAuthEndpoints();
 api.MapWorkshopEndpoints();
+api.MapDataImportEndpoints();
 api.MapOperationsEndpoints();
 api.MapTeamEndpoints();
 api.MapPortalEndpoints();

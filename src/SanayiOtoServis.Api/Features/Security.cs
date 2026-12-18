@@ -1,7 +1,45 @@
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.AspNetCore.Authentication;
 
 namespace SanayiOtoServis.Api.Features;
+
+/// <summary>
+/// Absolute session lifetimes by privilege level. Privileged shop roles and platform
+/// operators get shorter sessions; portal owners can stay signed in longer. These
+/// values are applied as <see cref="AuthenticationProperties.ExpiresUtc"/> at sign-in
+/// and cookie sliding renewal is disabled.
+/// </summary>
+public static class SessionPolicy
+{
+    public static TimeSpan LifetimeFor(string? role, string? membershipRole, bool supportSession = false)
+    {
+        if (supportSession) return TimeSpan.FromHours(2);
+        if (role == "PlatformOwner") return TimeSpan.FromHours(4);
+        if (role == "Portal") return TimeSpan.FromDays(7);
+        return membershipRole switch
+        {
+            "Owner" => TimeSpan.FromHours(8),
+            "Manager" => TimeSpan.FromHours(12),
+            "Accountant" => TimeSpan.FromHours(8),
+            _ => TimeSpan.FromHours(24)
+        };
+    }
+
+    public static AuthenticationProperties PropertiesFor(ClaimsPrincipal principal)
+    {
+        var role = principal.FindFirstValue("app_role");
+        var membershipRole = principal.FindFirstValue("membership_role");
+        var support = principal.HasClaim(x => x.Type == "support_actor_id");
+        return new AuthenticationProperties
+        {
+            ExpiresUtc = DateTimeOffset.UtcNow.Add(LifetimeFor(role, membershipRole, support)),
+            IsPersistent = false,
+            AllowRefresh = false
+        };
+    }
+}
 
 /// <summary>
 /// Double-submit CSRF protection for cookie-authenticated API calls. The cookie is

@@ -18,6 +18,20 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  data-init:
+    # Existing installations created their bind-mounted data as root before the
+    # API switched to the unprivileged "app" user (UID 1654). This one-shot
+    # container repairs ownership before the API starts.
+    image: alpine:3.21
+    user: "0:0"
+    command: ["sh", "-c", "mkdir -p /data/documents /data/keys && chown -R 1654:1654 /data"]
+    volumes:
+      - ./data:/data
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+
   api:
     build:
       context: .
@@ -49,11 +63,18 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      data-init:
+        condition: service_completed_successfully
     ports:
       - "127.0.0.1:${API_PORT:-8080}:8080"
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
     logging:
       driver: json-file
       options:
@@ -67,12 +88,19 @@ services:
       args:
         VITE_SHOW_PLATFORM_LOGIN: ${VITE_SHOW_PLATFORM_LOGIN:-}
     ports:
-      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8081}:80"
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8081}:8080"
     depends_on:
       - api
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+      - /var/cache/nginx:size=64m,mode=1777
+      - /var/run:size=8m,mode=1777
     logging:
       driver: json-file
       options:

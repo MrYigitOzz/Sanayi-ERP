@@ -181,7 +181,7 @@ public static class AuthEndpoints
                 if (restored.Succeeded && restored.Principal?.FindFirstValue(ClaimTypes.NameIdentifier) is not null)
                 {
                     await http.SignOutAsync("support-return");
-                    await http.SignInAsync("app-cookie", restored.Principal);
+                    await http.SignInAsync("app-cookie", restored.Principal, SessionPolicy.PropertiesFor(restored.Principal));
                     Csrf.RotateCookie(http);
                     return Results.Ok(new { supportReturn = true, redirect = "/" });
                 }
@@ -268,7 +268,8 @@ public static class AuthEndpoints
         if (platformOwner) claims.Add(new Claim("platform_owner", "true"));
         if (supportActorId is Guid supportActor) claims.Add(new Claim("support_actor_id", supportActor.ToString()));
         if (clearSupportReturn) await http.SignOutAsync("support-return");
-        await http.SignInAsync("app-cookie", new ClaimsPrincipal(new ClaimsIdentity(claims, "app-cookie")));
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "app-cookie"));
+        await http.SignInAsync("app-cookie", principal, SessionPolicy.PropertiesFor(principal));
         Csrf.RotateCookie(http);
     }
 

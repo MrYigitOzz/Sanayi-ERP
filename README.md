@@ -8,6 +8,7 @@ Bağımsız sanayi oto servisleri için tenant izolasyonlu, çevrim içi SaaS. S
 - İş emri, eklenebilir/düzenlenebilir/silinabilir işçilik ve parça satırları, sonradan düzeltilebilen kilometre/şikâyet/not/usta bilgileri, onay, kalite kontrolü, teslim ve otomatik gelir kaydı.
 - Randevu müsaitliği, kapasite kontrollü portal randevusu ve dolu saatlerde alternatif öneriler.
 - Stok kartı (boyut/varyant ve kutu-paket içi adet dahil), depo hareketi, mal kabul ve iş emrinde parça kullanımında atomik stok düşümü; kalem düzenleme/silmede stok iadesi ve yeniden düşüm.
+- Excel/CSV içe aktarma sihirbazı: müşteri, araç ve stok listelerini sütun eşleştirme ve satır doğrulamasıyla önizleyip seçerek aktarma; tek kayıt için hızlı form ve aktarım geçmişi.
 - İş kalemi ve iş emri üst bilgisi (kilometre, şikâyet, hasar/kabul, servis içi not, usta) değişikliklerinde kim, ne zaman, eski/yeni değer ve stok etkisi denetim kaydı.
 - Portal daveti, araç sahibi hesabı, güncel servis iş emri, paylaşılan servis geçmişi ve süreli/geri alınabilir erişim izni.
 - Plaka ile hızlı kabul; araç sahibine 7 gün geçerli, tek kullanımlık sahiplenme bağlantısı. Genel bakıştaki “Yeni iş emri” ve iş emirleri ekranındaki ana kabul akışı hızlı kabul formunu açar; müşteri, fotoğraf ve ilk kalem için ayrıntılı form ayrıca kullanılabilir.
@@ -74,6 +75,8 @@ WEB_PORT=8081
 ### 3. Servisi başlatma
 
 ```bash
+# data-init servisi bind mount sahipliğini API'nin root olmayan
+# "app" kullanıcısına (UID 1654) otomatik devreder.
 docker compose up -d --build
 docker compose ps
 curl -fsS http://127.0.0.1:8081/api/v1/health
@@ -165,6 +168,15 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 - **İki adımlı doğrulama (TOTP):** platform sahibi, işletme sahibi (Owner) ve yönetici (Manager) hesaplarında zorunludur; ilk girişte authenticator kurulumu istenir. 10 adet tek kullanımlık kurtarma kodu üretilir. Kayıp cihazda platform panelinden **MFA sıfırla** kullanılır; işlem denetim kaydına yazılır ve açık oturumları kapatır.
 - Girişte 5 başarısız denemeden sonra hesap 15 dakika kilitlenir; MFA kodu denemeleri de aynı sayaca dahildir. Kilit, platform panelinden MFA sıfırlama ile kaldırılabilir.
 
+## Toplu veri aktarımı
+
+- **Hızlı veri aktarımı** ekranı yalnızca işletme sahibi ve yönetici rollerine görünür; API tarafında da `Manager` politikası ve ayrı hız sınırı (20 istek/dakika/IP) uygulanır.
+- Desteklenen dosyalar: `.xlsx`, `.xlsm`, `.csv`, `.tsv`, `.txt`. Dosya başına en fazla 4 MB ve 2.000 veri satırı işlenir; eski `.xls` biçimi açık hata mesajıyla reddedilir.
+- Akış iki adımlıdır: **önizleme** yalnızca okur ve satır/sütun eşleştirmesini doğrular; **aktarma** seçilen satırları sunucuda yeniden doğrular. Aktarma anahtarı (`idempotencyKey`) aynı isteğin iki kez kayıt oluşturmasını engeller.
+- Müşteriler telefon veya e-posta ile mevcut kayıtlarla eşleştirilir; aynı plaka küresel araç kaydına bağlanır. Araç aktarımı mevcut bir müşteri gerektirir. Stok aktarımı yalnızca stok özelliği açık planlarda kullanılabilir; mevcut stok kodu/barkod satırları atlanır.
+- Yüklenen dosya sunucuda saklanmaz; yalnızca aktarım özeti (`DataImportBatches`) ve denetim kaydı tutulur. CSV şablonları ekrandan indirilebilir.
+- Excel'de Türkçe karakterler için **CSV UTF-8** veya `.xlsx` biçimini kullanın; noktalı virgül, virgül, sekme ve `|` ayırıcıları otomatik algılanır.
+
 ## İzleme ve sağlık kontrolleri
 
 - `GET /api/v1/health` yalnızca sürecin ayakta olduğunu bildirir; bağımlılık denetlemez (liveness).
@@ -176,7 +188,8 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 - Compose logları `json-file` ile 20 MB × 5 dosya döndürülür; yedek/ops cron logları logrotate ile 14 gün tutulur.
 - Minimum alarm seti: `/health/ready` 2 dakika boyunca başarısız, 5xx oranı %1 üzeri, yedek betiği başarısız, disk kullanımı %80 üzeri, TLS sertifika bitişine 14 günden az.
 - `X-Request-Id` istemci tarafından gönderilirse yanıt başlığında aynı değer döner; log korelasyonu için kullanılabilir.
-- CSP, `frame-ancestors 'none'`, `Permissions-Policy` ve genel API hız sınırı (varsayılan 300 istek/dakika/IP) etkindir; giriş/MFA uçlarında ayrıca 10 istek/dakika sınırı vardır. `X-Forwarded-*` yalnızca `FORWARDED_TRUSTED_NETWORKS` ile tanımlı proxy ağından kabul edilir; istemci IP spoofing'i engellenir.
+- CSP, `frame-ancestors 'none'`, `Permissions-Policy` ve genel API hız sınırı (varsayılan 300 istek/dakika/IP) etkindir; giriş/MFA uçlarında ayrıca 10 istek/dakika, içe aktarma uçlarında 20 istek/dakika sınırı vardır. `X-Forwarded-*` yalnızca `FORWARDED_TRUSTED_NETWORKS` ile tanımlı proxy ağından kabul edilir; istemci IP spoofing'i engellenir.
+- Üretimde oturum çerezi `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` ve `__Host-` önekiyle yazılır. Oturum ömrü role göre mutlaktır (platform sahibi 4 saat, işletme sahibi/muhasebe 8 saat, yönetici 12 saat, diğer roller 24 saat, araç sahibi portalı 7 gün); kayan yenileme kapalıdır. Parola/MFA sıfırlama `SessionStamp` ile açık oturumları ayrıca iptal eder.
 
 ## Denetim kayıtları
 
@@ -261,7 +274,10 @@ Metinler taslaktır. Yayımlamadan önce şirket bilgileri, alt veri işleyenler
 - [x] Platform yöneticisi, işletme sahibi ve yönetici hesaplarında MFA zorunlu (TOTP + kurtarma kodları).
 - [x] CSRF çift gönderim token'ı, giriş/MFA hız sınırı ve 5 denemede hesap kilidi etkin.
 - [x] Sağlık hazırlık ucu, istek logları ve `X-Request-Id` korelasyonu etkin.
-- [x] `dotnet build/test` ve `npm ci/build` için GitHub Actions CI eklendi.
+- [x] `dotnet build/test` ve `npm ci/build` için GitHub Actions CI eklendi; NuGet güvenlik açığı taraması, `npm audit` ve konteyner imaj/build kontrolleri CI'a dahil.
+- [x] Excel/CSV içe aktarma önizleme, doğrulama, mükerrer kayıt ve kiracı izolasyonu testleri geçti.
+- [x] API ve web konteynerleri root olmayan kullanıcıyla, salt okunur kök dosya sistemiyle çalışıyor.
+- [ ] Üretimde `data-init` servisi çalıştı; `data/documents` ve `data/keys` dizinleri `1654:1654` sahipliğinde ve konteyner yazma testi yapıldı.
 - [x] CSP başlığı, genel API hız sınırı ve ters proxy güvenlik başlıkları etkin.
 - [x] Merkezi log (Loki/Promtail/Grafana) ve 5 dakikalık ops-check alarm altyapısı hazır.
 - [ ] Üretimde `scripts/setup-production-ops.sh` çalıştırıldı; rclone ve webhook test edildi.

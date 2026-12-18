@@ -417,6 +417,24 @@ public sealed class PaymentWebhookEvent
     public DateTimeOffset ReceivedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
+/// <summary>
+/// One completed bulk import. The batch is tenant-scoped and keeps only aggregate
+/// counters plus the first errors, so the audit trail does not duplicate imported
+/// customer or vehicle data.
+/// </summary>
+public sealed class DataImportBatch : TenantEntity
+{
+    public string Kind { get; set; } = "";
+    public string FileName { get; set; } = "";
+    public string IdempotencyKey { get; set; } = "";
+    public int TotalRows { get; set; }
+    public int CreatedCount { get; set; }
+    public int LinkedCount { get; set; }
+    public int SkippedCount { get; set; }
+    public int FailedCount { get; set; }
+    public string? ErrorsJson { get; set; }
+}
+
 public sealed class AuditEvent
 {
     public Guid Id { get; set; } = Guid.NewGuid();

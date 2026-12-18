@@ -8,7 +8,12 @@ RUN dotnet publish src/SanayiOtoServis.Api/SanayiOtoServis.Api.csproj -c Release
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS api
 WORKDIR /app
 ENV ASPNETCORE_HTTP_PORTS=8080
-COPY --from=api-build /out .
+# Run the API as the unprivileged "app" user bundled with the .NET images.
+# The /data mounts stay writable; the rest of the root filesystem is read-only
+# in docker-compose.yml.
+COPY --chown=app:app --from=api-build /out .
+RUN mkdir -p /data/documents /data/keys && chown -R app:app /data
+USER app
 EXPOSE 8080
 ENTRYPOINT ["dotnet", "SanayiOtoServis.Api.dll"]
 
@@ -21,8 +26,10 @@ RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
-FROM nginx:stable-alpine AS web
+# The unprivileged image already runs as the "nginx" user and listens on 8080;
+# no root master process or NET_BIND_SERVICE capability is needed.
+FROM nginxinc/nginx-unprivileged:stable-alpine AS web
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
 COPY deploy/security-headers.conf /etc/nginx/security-headers.conf
 COPY --from=web-build /web/dist /usr/share/nginx/html
-EXPOSE 80
+EXPOSE 8080
