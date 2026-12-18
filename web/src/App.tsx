@@ -1,4 +1,4 @@
-import { createContext, type FormEvent, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import type { IScannerControls } from '@zxing/browser'
 import { Bell, CalendarDays, CarFront, ChartColumn, Check, ClipboardCheck, ClipboardList, CreditCard, Download, Gauge, LogOut, Menu, Moon, Package, Plus, RotateCcw, ScanLine, Search, Settings, Sun, Upload, UserRound, Users, Wallet, Wrench, X } from 'lucide-react'
 import MaintenancePanel from './features/MaintenancePanel'
@@ -6,30 +6,18 @@ import { printDeliveryReceipt } from './features/deliveryReceipt'
 import { printCashDayReport } from './features/cashDayReport'
 import GlobalSearch from './features/GlobalSearch'
 import { printIntakeReceipt, printPaymentReceipt, printQuote } from './features/serviceDocuments'
+import { API, api, csrfHeaders, downloadJsonFile, json } from './lib/api'
+import { cycleUnit, date, dateOnly, grantActive, greetingForNow, inDaysInput, isPackageUnit, localDateInput, money, partDisplayName, partMeta, partOptionLabel, planAllows, qty } from './lib/format'
+import { activityTypeLabels, appointmentWeekdays, changeFieldLabels, diagnosisOutcomeLabels, documentCategoryLabels, jobTitleLabels, planFeatureLabels, roleLabels, statusLabels, workOrderFlow, workOrderNext, workOrderStepHints } from './lib/labels'
+import { FeedbackContext, type Act, type ConfirmRequest } from './lib/feedback'
+import { ConfirmModal, CopyButton, DetailSection, Empty, FieldLabel, LoadAlert, Modal, PageHeading, StatCard, StatusBadge, StepperInput } from './components/ui'
 
-const API = import.meta.env.VITE_API_URL || '/api/v1'
 type Session = { userId: string; displayName: string; email: string; role: 'Shop' | 'Portal' | 'PlatformOwner'; tenantId?: string; membershipRole?: string; platformOwner?: boolean; supportSession?: boolean; planCode?: string; planName?: string; billingCycle?: string; planFeatures?: string[]; maxUsers?: number | null }
 type MfaState =
   | { kind: 'verify'; token: string }
   | { kind: 'setup'; token: string; secret: string; uri: string }
   | { kind: 'codes'; codes: string[]; response: any }
 type NavItem = { key: string; label: string; icon: ReactNode; group?: string }
-type Act = (work: () => Promise<any>, success?: string | ((result: any) => string | undefined)) => Promise<boolean>
-type ConfirmRequest = { title: string; body: string; confirmLabel: string; run: () => Promise<void> }
-type FeedbackContextValue = {
-  error: string
-  notice: string
-  clear: () => void
-  clearError: () => void
-  registerModal: () => () => void
-}
-const FeedbackContext = createContext<FeedbackContextValue>({
-  error: '',
-  notice: '',
-  clear: () => undefined,
-  clearError: () => undefined,
-  registerModal: () => () => undefined,
-})
 const shopNav: NavItem[] = [
   { key: 'overview', label: 'Genel bakış', icon: <Gauge />, group: 'ÇALIŞMA ALANI' },
   { key: 'orders', label: 'İş emirleri', icon: <ClipboardList /> },
@@ -53,83 +41,6 @@ const platformNav: NavItem[] = [
   { key: 'platform', label: 'İşletme yönetimi', icon: <Users />, group: 'PLATFORM' },
   { key: 'settings', label: 'Hesap & ayarlar', icon: <Settings /> },
 ]
-const statusLabels: Record<string, string> = { Received: 'Kabul edildi', Diagnosis: 'Arıza tespiti', AwaitingApproval: 'Onay bekliyor', Approved: 'Onaylandı', InProgress: 'İşlemde', QualityCheck: 'Kalite kontrolü', Completed: 'Tamamlandı', Delivered: 'Teslim edildi', Cancelled: 'İptal edildi' }
-const changeFieldLabels: Record<string, string> = { LineAdded: 'Kalem eklendi', LineUpdated: 'Kalem güncellendi', LineDeleted: 'Kalem silindi', Mileage: 'Kilometre güncellendi', CustomerComplaint: 'Müşteri şikâyeti güncellendi', DamageNotes: 'Hasar / kabul notu güncellendi', InternalNotes: 'Servis içi not güncellendi', AssignedUser: 'Usta ataması güncellendi' }
-const documentCategoryLabels: Record<string, string> = {
-  VehiclePhoto: 'Araç fotoğrafı',
-  Estimate: 'Teklif',
-  Report: 'Servis raporu',
-  Other: 'Diğer',
-  AfterServicePhoto: 'İşlem sonrası fotoğraf',
-  AfterServiceReport: 'İşlem sonrası rapor',
-  AfterServiceOther: 'İşlem sonrası belge',
-}
-const diagnosisOutcomeLabels: Record<string, string> = { Found: 'Arıza bulundu', NotFound: 'Arıza bulunamadı ama nedeni var', NoFault: 'Arıza yok' }
-const activityTypeLabels: Record<string, string> = { WorkPerformed: 'Yapılan işlem', PartReplaced: 'Değişen parça', Finding: 'Tespit', Note: 'Not', FollowUp: 'Sonraki bakım' }
-const workOrderFlow = ['Received', 'Diagnosis', 'AwaitingApproval', 'Approved', 'InProgress', 'QualityCheck', 'Completed', 'Delivered']
-const workOrderNext: Record<string, string[]> = {
-  Received: ['Diagnosis', 'Cancelled'],
-  Diagnosis: ['AwaitingApproval', 'Cancelled'],
-  AwaitingApproval: ['Cancelled'],
-  Approved: ['InProgress', 'Cancelled'],
-  InProgress: ['QualityCheck'],
-  QualityCheck: ['InProgress', 'Completed'],
-  Completed: ['Delivered'],
-}
-const workOrderStepHints: Record<string, string> = {
-  Received: 'Araç kabulü tamamlandı. Arıza tespitine geçerek kontrollere başlayın.',
-  Diagnosis: 'Arıza tespitini kaydedin. Ardından fiyatlı iş listesini müşteri onayına gönderin.',
-  AwaitingApproval: 'Müşteri onayı alınmadan işleme başlanamaz. Portal onayı veya yetkili kişinin kayıtlı onayı gerekir.',
-  Approved: 'Müşteri onayı alındı. Stok parçaları hazırsa işleme başlayın.',
-  InProgress: 'İşlem sürüyor. Yapılan işleri, değişen parçaları ve notları servis günlüğüne ekleyin.',
-  QualityCheck: 'Teslim öncesi kalite kontrol listesindeki beş maddeyi tamamlayın.',
-  Completed: 'İş tamamlandı. Araç teslim edildiğinde iş tutarı gelir kayıtlarına otomatik işlenir.',
-  Delivered: 'Araç teslim edildi ve iş emri kapatıldı.',
-  Cancelled: 'Bu iş emri iptal edildi. Gerekirse yeni bir iş emri oluşturun.',
-}
-const appointmentWeekdays = [{ value: 1, label: 'Pazartesi' }, { value: 2, label: 'Salı' }, { value: 3, label: 'Çarşamba' }, { value: 4, label: 'Perşembe' }, { value: 5, label: 'Cuma' }, { value: 6, label: 'Cumartesi' }, { value: 7, label: 'Pazar' }]
-const money = (n?: number) => new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY', maximumFractionDigits: 0 }).format(n || 0)
-const qty = (n?: number) => new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 3 }).format(Number(n) || 0)
-const isPackageUnit = (unit?: string) => /kutu|paket/i.test(unit || '')
-const partDisplayName = (part: any) => part?.size ? `${part.name} · ${part.size}` : String(part?.name || '')
-const partMeta = (part: any) => {
-  const bits: string[] = []
-  if (part?.size) bits.push(part.size)
-  if (part?.unitsPerPackage) bits.push(`1 ${part.unit || 'paket'} = ${qty(part.unitsPerPackage)} adet`)
-  return bits.join(' · ')
-}
-const partOptionLabel = (part: any, withStock = true) => {
-  const stock = withStock
-    ? ` (${qty(part.quantityOnHand)} ${part.unit || 'adet'}${part.unitsPerPackage ? ` · ${qty(Number(part.quantityOnHand) * Number(part.unitsPerPackage))} adet` : ''})`
-    : ''
-  return `${part.sku} · ${partDisplayName(part)}${stock}`
-}
-const cycleUnit = (billingCycle?: string) => billingCycle === 'Yearly' ? 'yıl' : 'ay'
-const planFeatureLabels: Record<string, string> = {
-  workOrders: 'İş emirleri', customers: 'Müşteri ve araçlar', inventory: 'Stok yönetimi', appointments: 'Randevular',
-  finance: 'Gelir ve gider', team: 'Ekip yönetimi', portal: 'Araç sahibi portalı', reports: 'Gelişmiş raporlar',
-  multiBranch: 'Çoklu şube', prioritySupport: 'Öncelikli destek',
-}
-function planAllows(session: Session, feature?: string) {
-  return !feature || !session.planFeatures || session.planFeatures.includes(feature)
-}
-const date = (value?: string) => value ? new Intl.DateTimeFormat('tr-TR', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : '—'
-const dateOnly = (value?: string) => {
-  if (!value) return '—'
-  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00`) : new Date(value)
-  return Number.isNaN(parsed.getTime()) ? value : new Intl.DateTimeFormat('tr-TR', { dateStyle: 'medium' }).format(parsed)
-}
-const grantActive = (g: any) => !g.revokedAt && (!g.expiresAt || new Date(g.expiresAt).getTime() > Date.now())
-function greetingForNow(now = new Date()) {
-  const hour = now.getHours()
-  const dayKey = Math.floor(now.getTime() / 86400000)
-  if (hour >= 5 && hour < 11) return ['Günaydın, işiniz yolunda mı?', 'Günaydın, servise hoş geldiniz.'][dayKey % 2]
-  if (hour >= 11 && hour < 17) return ['İyi günler, servisiniz nasıl gidiyor?', 'İyi günler, bugünün işlerine göz atın.'][dayKey % 2]
-  if (hour >= 17 && hour < 22) return ['İyi akşamlar, günün özetine göz atın.', 'İyi akşamlar, kapanışa hazır mısınız?'][dayKey % 2]
-  return ['İyi geceler, yarının planını hazırlayın.', 'İyi geceler, servis özetiniz burada.'][dayKey % 2]
-}
-const localDateInput = (value = new Date()) => `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`
-const inDaysInput = (days: number) => localDateInput(new Date(Date.now() + days * 86400000))
 type AvailabilitySlot = { startsAt: string; label: string; remaining: number }
 type AvailabilityDay = { date: string; isOpen: boolean; closedReason?: string | null; slotMinutes: number; capacity: number; totalSlots: number; availableSlots: number; slots: AvailabilitySlot[] }
 function useAvailability(endpoint: string | null) {
@@ -190,44 +101,6 @@ function platformLoginAvailable() {
   const host = window.location.hostname.toLowerCase()
   return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.local')
     || /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host)
-}
-
-function csrfToken() {
-  const match = document.cookie.match(/(?:^|;\s*)oto-servis-csrf=([^;]+)/)
-  return match ? decodeURIComponent(match[1]) : ''
-}
-function csrfHeaders(method = 'GET'): Record<string, string> {
-  const token = csrfToken()
-  return token && !['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase()) ? { 'X-CSRF-Token': token } : {}
-}
-async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
-  const controller = new AbortController()
-  const timeout = window.setTimeout(() => controller.abort(), 15000)
-  const signal = init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal
-  let response: Response
-  const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData
-  try { response = await fetch(`${API}${path}`, { credentials: 'include', cache: 'no-store', ...init, signal, headers: { ...(init.body && !isFormData ? { 'Content-Type': 'application/json' } : {}), ...csrfHeaders(init.method), ...init.headers } }) }
-  finally { window.clearTimeout(timeout) }
-  if (!response.ok) {
-    let message = `İstek başarısız (${response.status})`
-    let body: any = null
-    try { body = await response.json(); message = body.message || body.detail || body.title || message; if (body.traceId) message += ` (İzleme: ${body.traceId})` } catch { /* empty response */ }
-    throw Object.assign(new Error(message), { status: response.status, body })
-  }
-  if (response.status === 204) return undefined as T
-  return response.json()
-}
-const json = (value: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(value) })
-function downloadJsonFile(fileName: string, value: unknown) {
-  const blob = new Blob([JSON.stringify(value, null, 2)], { type: 'application/json;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = fileName
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 export default function App() {
@@ -536,9 +409,6 @@ function MfaSettingsCard({ required }: { required: boolean }) {
   </>
 }
 
-const roleLabels: Record<string, string> = { Owner: 'İşletme sahibi', Manager: 'Yönetici', Advisor: 'Servis danışmanı', Technician: 'Teknisyen', Accountant: 'Muhasebe' }
-const jobTitleLabels: Record<string, string> = { Intern: 'Stajyer', Apprentice: 'Çırak', Journeyman: 'Kalfa', Mechanic: 'Oto mekanik ustası', AutoElectrician: 'Oto elektrik ustası', BodyTechnician: 'Kaporta ustası', Painter: 'Boya ustası', TireTechnician: 'Lastik / ön düzen ustası', DiagnosticTechnician: 'Diagnostik ustası', PartsWarehouse: 'Depo / yedek parça sorumlusu', ServiceAdvisor: 'Servis danışmanı', ServiceManager: 'Servis yöneticisi', Accountant: 'Muhasebe personeli' }
-
 function AuthScreen({ onSession }: { onSession: (session: Session) => void }) {
   const query = new URLSearchParams(window.location.search)
   const invitedEmail = inviteKindFromUrl() ? query.get('email') || '' : ''
@@ -676,74 +546,6 @@ function AuthScreen({ onSession }: { onSession: (session: Session) => void }) {
     </div><div className="auth-legal">Devam ederek <u>Kullanım koşulları</u> ve <u>Gizlilik politikası</u>’nı kabul etmiş olursunuz.</div></div></div>
 }
 
-function FieldLabel({ children, required = false, optional }: { children: ReactNode; required?: boolean; optional?: string }) {
-  return <span className="field-label-line">{children}{required && <span className="required-mark" aria-hidden="true">*</span>}{optional && <span className="optional">{optional}</span>}</span>
-}
-function PageHeading({ eyebrow, title, description, action }: { eyebrow: string; title: string; description: string; action?: ReactNode }) {
-  return <div className="page-heading"><div><div className="eyebrow text-eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{action && <div className="heading-action">{action}</div>}</div>
-}
-function StatCard({ label, value, delta, icon, tone = 'blue' }: { label: string; value: string | number; delta?: string; icon: string; tone?: string }) {
-  return <div className="stat-card"><div className="stat-top"><span>{label}</span><div className={`stat-icon ${tone}`}>{icon}</div></div><strong>{value}</strong><div className="stat-bottom">{delta && <span className="stat-delta">{delta}</span>}<span>Bu ay</span></div></div>
-}
-function StatusBadge({ value, stockWaiting = false }: { value: string; stockWaiting?: boolean }) { return <span className="status-stack"><span className={`status-badge status-${value.toLowerCase()}`}><i />{statusLabels[value] || value}</span>{stockWaiting && <span className="stock-hold-badge">Stok bekliyor</span>}</span> }
-function StepperInput({ name, label, step, min = 0, initial = 0 }: { name: string; label: string; step: number; min?: number; initial?: number }) {
-  const [value, setValue] = useState(String(initial))
-  const change = (direction: number) => setValue(current => String(Math.max(min, (Number(current) || 0) + direction * step)))
-  return <span className="number-stepper"><input name={name} aria-label={label} required type="number" min={min} step="any" value={value} onChange={e => setValue(e.target.value)} /><span><button type="button" aria-label={`${label} artır`} onClick={() => change(1)}>▲</button><button type="button" aria-label={`${label} azalt`} onClick={() => change(-1)}>▼</button></span></span>
-}
-function Empty({ title, body }: { title: string; body: string }) { return <div className="empty"><div className="empty-icon">▤</div><b>{title}</b><p>{body}</p></div> }
-async function writeClipboard(value: string) {
-  try {
-    await navigator.clipboard.writeText(value)
-    return true
-  } catch {
-    try {
-      const area = document.createElement('textarea')
-      area.value = value
-      area.style.position = 'fixed'
-      area.style.opacity = '0'
-      document.body.appendChild(area)
-      area.select()
-      const copied = document.execCommand('copy')
-      area.remove()
-      return copied
-    } catch { return false }
-  }
-}
-function CopyButton({ value, label, copiedLabel = 'Kopyalandı ✓', className = 'button button-light' }: { value: string; label: string; copiedLabel?: string; className?: string }) {
-  const [state, setState] = useState<'idle' | 'copied' | 'error'>('idle')
-  const timer = useRef<number | null>(null)
-  useEffect(() => () => { if (timer.current) window.clearTimeout(timer.current) }, [])
-  return <button type="button" className={className} onClick={async () => {
-    const copied = await writeClipboard(value)
-    setState(copied ? 'copied' : 'error')
-    if (timer.current) window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setState('idle'), 2400)
-  }}>{state === 'copied' ? copiedLabel : state === 'error' ? 'Kopyalanamadı' : label}</button>
-}
-function ConfirmModal({ request, close }: { request: ConfirmRequest; close: () => void }) {
-  const [busy, setBusy] = useState(false)
-  return <Modal title={request.title} close={busy ? () => undefined : close}>
-    <div className="confirm-dialog">
-      <span className="confirm-icon">!</span>
-      <p>{request.body}</p>
-      <div className="modal-actions">
-        <button type="button" className="button button-light" onClick={close} disabled={busy}>Vazgeç</button>
-        <button type="button" className="button button-danger" disabled={busy} onClick={async () => {
-          setBusy(true)
-          try { await request.run() } finally { setBusy(false); close() }
-        }}>{busy ? 'İşleniyor…' : request.confirmLabel}</button>
-      </div>
-    </div>
-  </Modal>
-}
-function LoadAlert({ message, busy, retry }: { message: string; busy: boolean; retry: () => void }) {
-  if (!message && !busy) return null
-  return <div className={`load-alert ${message ? 'has-error' : ''}`} role={message ? 'alert' : 'status'}>
-    <span>{message || 'Veriler yükleniyor…'}</span>
-    {message && <button type="button" className="button button-light button-small" disabled={busy} onClick={retry}>{busy ? 'Yenileniyor…' : 'Yeniden dene'}</button>}
-  </div>
-}
 function VehicleListPanel({ vehicles, onHistory }: { vehicles: any[]; onHistory: (id: string) => void }) {
   return <div className="panel table-panel"><div className="panel-head"><div><h2>Araçlar <span className="count-pill">{vehicles.length}</span></h2><p>İzin verilmiş geçmişi açıp araç sahibi portal daveti oluşturun</p></div></div>{vehicles.length ? <div className="table-scroll"><table><thead><tr><th>ARAÇ</th><th>PLAKA</th><th>VIN</th><th></th></tr></thead><tbody>{vehicles.map(v => <tr key={`${v.id}:${v.customerId}`}><td><b>{v.make} {v.model} {v.modelYear}</b></td><td className="mono">{v.plate}{v.warranty?.active && <span className="warranty-badge" title={v.warranty.endsAt ? `Garanti: ${dateOnly(v.warranty.endsAt)} tarihine kadar` : 'Garanti: kilometre limiti geçerli'}>◈ Garanti</span>}</td><td>{v.vin || '—'}</td><td><button className="button button-light button-small" onClick={() => onHistory(v.id)}>İzinli servis geçmişi</button></td></tr>)}</tbody></table></div> : <Empty title="Kayıtlı araç yok" body="Bir müşteri adına araç kabul ettiğinizde burada listelenir." />}</div>
 }
@@ -774,36 +576,6 @@ function SharedHistoryModal({ vehicle, close }: { vehicle: any | undefined; clos
     return () => { alive = false }
   }, [vehicleId])
   return <Modal title={vehicle ? `${vehicle.plate} · paylaşılan servis geçmişi` : 'Paylaşılan servis geçmişi'} close={close} wide><div className="shared-history-modal">{loading ? <div className="empty">İzinli kayıtlar yükleniyor…</div> : error ? <div className="permission-error"><span>◈</span><div><b>{vehicle ? 'Araç geçmişi açılamadı' : 'Araç kaydı bulunamadı'}</b><p>{error}</p></div></div> : records.length ? records.map(r => <div className="shared-history-row" key={r.id}><div className="timeline-point" /><div><div className="timeline-meta"><b>{r.shop}</b><span>{date(r.servicedAt)}</span></div><p>{r.summary}</p><small>{r.mileage ? `${r.mileage.toLocaleString('tr-TR')} km` : 'Kilometre belirtilmedi'}</small>{r.documents?.map((d: any) => <a className="portal-doc-link" key={d.id} href={`/api/v1/vehicles/${vehicleId}/shared-history/${r.id}/documents/${d.id}`} target="_blank">▤ {d.fileName} · Aç</a>)}</div></div>) : <Empty title="Paylaşılan kayıt yok" body="Bu araç için servisler arası geçmiş paylaşılmamış." />}<div className="modal-actions"><button className="button button-light" onClick={close}>Kapat</button></div></div></Modal>
-}
-function ModalFeedback() {
-  const { error, notice, clear } = useContext(FeedbackContext)
-  if (!error && !notice) return null
-  return <div className={`modal-feedback ${error ? 'modal-feedback-error' : 'modal-feedback-success'}`} role={error ? 'alert' : 'status'}>
-    <span>{error ? '!' : '✓'}</span>
-    <p>{error || notice}</p>
-    <button type="button" aria-label="Bildirimi kapat" onClick={clear}>×</button>
-  </div>
-}
-function Modal({ title, close, children, wide = false, insetFeedback = false }: { title: string; close: () => void; children: ReactNode; wide?: boolean; insetFeedback?: boolean }) {
-  const { registerModal, clearError } = useContext(FeedbackContext)
-  useEffect(() => {
-    const unregister = registerModal()
-    return () => { unregister(); clearError() }
-  }, [registerModal, clearError])
-  return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) close() }}><div className={`modal ${wide ? 'modal-wide' : ''}${insetFeedback ? ' modal-inset-feedback' : ''}`} role="dialog" aria-modal="true" aria-label={title}><div className="modal-head"><div><span className="modal-eyebrow">SERVİS360</span><h3>{title}</h3></div><button className="icon-button" aria-label="Pencereyi kapat" onClick={close}>×</button></div><ModalFeedback />{children}</div></div>
-}
-function DetailSection({ title, subtitle, icon, badge, defaultOpen = false, children, className = '' }: { title: string; subtitle?: string; icon?: ReactNode; badge?: ReactNode; defaultOpen?: boolean; children: ReactNode; className?: string }) {
-  const [open, setOpen] = useState(defaultOpen)
-  useEffect(() => setOpen(defaultOpen), [defaultOpen])
-  return <details className={`detail-section ${className}`.trim()} open={open} onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary>
-      {icon && <span className="detail-section-icon" aria-hidden="true">{icon}</span>}
-      <span className="detail-section-title"><b>{title}</b>{subtitle && <small>{subtitle}</small>}</span>
-      {badge !== undefined && badge !== null && <span className="detail-section-badge">{badge}</span>}
-      <span className="detail-section-chevron" aria-hidden="true">⌄</span>
-    </summary>
-    <div className="detail-section-body">{children}</div>
-  </details>
 }
 function FilePicker({ name, accept, multiple = false, required = false, hint }: { name: string; accept?: string; multiple?: boolean; required?: boolean; hint?: string }) {
   const [files, setFiles] = useState<File[]>([])
