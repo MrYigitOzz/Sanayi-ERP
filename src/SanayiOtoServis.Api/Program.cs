@@ -150,6 +150,10 @@ builder.Services.AddRateLimiter(options =>
 builder.Services.AddHostedService<BillingWorker>();
 builder.Services.AddHostedService<EmailOutboxWorker>();
 builder.Services.AddHostedService<MaintenanceReminderWorker>();
+builder.Services.AddHostedService<AppointmentReminderWorker>();
+builder.Services.AddHostedService<SmsOutboxWorker>();
+builder.Services.AddHttpClient("sms", client => client.Timeout = TimeSpan.FromSeconds(20));
+builder.Services.AddSingleton<ISmsSender, WebhookSmsSender>();
 builder.Services.AddSingleton<IPaymentGateway, UnconfiguredPaymentGateway>();
 
 var app = builder.Build();

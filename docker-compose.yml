@@ -56,6 +56,9 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
       SMTP_ENABLE_SSL: ${SMTP_ENABLE_SSL:-true}
+      SMS_WEBHOOK_URL: ${SMS_WEBHOOK_URL:-}
+      SMS_WEBHOOK_TOKEN: ${SMS_WEBHOOK_TOKEN:-}
+      SMS_HEADER: ${SMS_HEADER:-}
       DOCUMENT_STORAGE_PATH: /data/documents
       DATA_PROTECTION_PATH: /data/keys
     volumes:

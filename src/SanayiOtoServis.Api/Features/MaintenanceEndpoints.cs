@@ -185,33 +185,45 @@ public sealed class MaintenanceReminderWorker(IServiceScopeFactory scopes, IConf
             var key = $"maintenance-reminder:{row.activity.Id}";
             var alreadyQueued = await db.EmailOutbox.IgnoreQueryFilters()
                 .AnyAsync(x => x.TenantId == row.activity.TenantId && x.IdempotencyKey == key, ct);
+            businesses.TryGetValue(row.activity.TenantId, out var business);
+            var dueParts = new List<string>();
+            if (row.activity.DueAt is DateTimeOffset dueAt) dueParts.Add($"tarih: {TimeZoneInfo.ConvertTime(dueAt, Istanbul):dd.MM.yyyy}");
+            if (row.activity.DueAtMileage is int dueKm) dueParts.Add($"kilometre: {dueKm:N0} km{(latest is int current ? $" (son kayıt: {current:N0} km)" : "")}");
+            var shopName = string.IsNullOrWhiteSpace(business?.Name) ? "Servisiniz" : business!.Name;
+            var phone = business?.Phone;
+            var values = new Dictionary<string, string?>
+            {
+                ["shop"] = shopName,
+                ["customer"] = row.CustomerName,
+                ["plate"] = row.vehicle.Plate,
+                ["summary"] = row.activity.Summary,
+                ["due"] = string.Join(" · ", dueParts),
+                ["phone"] = string.IsNullOrWhiteSpace(phone) ? shopName : phone,
+                ["phoneLine"] = string.IsNullOrWhiteSpace(phone) ? "" : $" Telefon: {phone}",
+                ["portalLine"] = string.IsNullOrWhiteSpace(origin) ? "" : $"Portal: {origin}"
+            };
             if (!alreadyQueued)
             {
-                businesses.TryGetValue(row.activity.TenantId, out var business);
-                var dueParts = new List<string>();
-                if (row.activity.DueAt is DateTimeOffset dueAt) dueParts.Add($"tarih: {TimeZoneInfo.ConvertTime(dueAt, Istanbul):dd.MM.yyyy}");
-                if (row.activity.DueAtMileage is int dueKm) dueParts.Add($"kilometre: {dueKm:N0} km{(latest is int current ? $" (son kayıt: {current:N0} km)" : "")}");
-                var body = $"""
-                    Merhaba {row.CustomerName},
-
-                    {row.vehicle.Plate} plakalı aracınız için önerilen sonraki bakım zamanı yaklaşıyor.
-
-                    Bakım notu: {row.activity.Summary}
-                    Önerilen bakım: {string.Join(" · ", dueParts)}
-
-                    Randevu oluşturmak için {business?.Name ?? "servisiniz"} ile iletişime geçebilirsiniz.{(string.IsNullOrWhiteSpace(business?.Phone) ? "" : $" Telefon: {business!.Phone}")}
-                    {(string.IsNullOrWhiteSpace(origin) ? "" : $"Portal: {origin}")}
-
-                    Bu e-posta, aracınızın servis kaydındaki bakım hatırlatması nedeniyle gönderilmiştir.
-                    """;
                 db.EmailOutbox.Add(new EmailOutbox
                 {
                     TenantId = row.activity.TenantId,
                     To = row.customer.Email!,
                     IdempotencyKey = key,
-                    Subject = $"{business?.Name ?? "Servis"} · {row.vehicle.Plate} bakım hatırlatması",
-                    Body = body
+                    Subject = NotificationTemplates.Render(NotificationTemplates.MaintenanceEmailSubject, values),
+                    Body = NotificationTemplates.Render(NotificationTemplates.MaintenanceEmailBody, values)
                 });
+            }
+            if (!string.IsNullOrWhiteSpace(row.customer.Phone))
+            {
+                var smsKey = $"maintenance-sms:{row.activity.Id}";
+                if (!await db.SmsOutbox.IgnoreQueryFilters().AnyAsync(x => x.TenantId == row.activity.TenantId && x.IdempotencyKey == smsKey, ct))
+                    db.SmsOutbox.Add(new SmsOutbox
+                    {
+                        TenantId = row.activity.TenantId,
+                        To = row.customer.Phone!,
+                        IdempotencyKey = smsKey,
+                        Body = NotificationTemplates.Render(NotificationTemplates.MaintenanceSms, values)
+                    });
             }
             row.activity.ReminderQueuedAt = now;
         }

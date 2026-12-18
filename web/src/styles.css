@@ -1420,3 +1420,39 @@ button.maintenance-row:hover{background:#fbfcfd}
 :root[data-theme="dark"] .template-line-editor{background:#1a242d;border-color:#2b3742}
 :root[data-theme="dark"] .template-line-no{background:#203b31;color:#74d3a0}
 @media(max-width:590px){.template-meta-grid{grid-template-columns:1fr}.template-line-fields{grid-template-columns:1fr 1fr}.template-line-fields .template-line-desc{grid-column:1/-1}}
+
+/* Appointment agenda actions and weekly calendar. */
+.appointment-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 14px}
+.appointment-toolbar small{font-size:10px;color:#8b96a1}
+.appointment-view-switch{flex:none}
+.agenda-card-actions{display:flex;justify-content:flex-end;margin-top:7px}
+.week-calendar-panel{margin-bottom:16px}
+.week-calendar-nav{display:flex;gap:6px;flex-wrap:wrap}
+.week-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:1px;background:#edf0f2;border-top:1px solid #edf0f2}
+.week-day{background:#fff;min-height:190px;display:flex;flex-direction:column;padding:9px 8px;min-width:0}
+.week-day.today{background:#f6fbf8}
+.week-day-head{display:flex;align-items:baseline;justify-content:space-between;padding:0 2px 8px;border-bottom:1px solid #f1f3f5;margin-bottom:7px}
+.week-day-head b{font-size:9px;color:#87939d;text-transform:uppercase;letter-spacing:.5px}
+.week-day-head span{font:700 14px Manrope;color:#394651}
+.week-day.today .week-day-head span{color:#20895d}
+.week-day-body{display:flex;flex-direction:column;gap:5px;min-width:0}
+.week-event{display:flex;flex-direction:column;gap:2px;text-align:left;border:1px solid #e5eaed;border-left:3px solid #7f8c96;border-radius:7px;background:#fafbfc;padding:6px 7px;min-width:0}
+.week-event:hover{background:#f3f7f5;border-color:#cfe0d6}
+.week-event b{font-size:9px;color:#4d70d2}
+.week-event span{font-size:9px;font-weight:600;color:#394651;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.week-event small{font-size:8px;color:#929da7;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.week-event i{font-style:normal;font-size:8px;font-weight:700;color:#21895c}
+.week-event.arrived{border-left-color:#20a56d}
+.week-event.converted{border-left-color:#5277de;background:#f5f7ff}
+.week-empty{font-size:8px;color:#b0b9c0;padding:3px}
+@media(max-width:980px){.week-calendar-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:590px){.week-calendar-grid{grid-template-columns:1fr}.week-day{min-height:auto}.appointment-toolbar small{display:none}}
+:root[data-theme="dark"] .week-calendar-grid{background:#2b3742;border-color:#2b3742}
+:root[data-theme="dark"] .week-day{background:#19232c}
+:root[data-theme="dark"] .week-day.today{background:#1c3029}
+:root[data-theme="dark"] .week-day-head{border-color:#2c3943}
+:root[data-theme="dark"] .week-day-head span{color:#e0e7eb}
+:root[data-theme="dark"] .week-event{background:#202b34;border-color:#34424d}
+:root[data-theme="dark"] .week-event span{color:#e0e7eb}
+:root[data-theme="dark"] .week-event.converted{background:#20293d;border-color:#3c4c6e}
+:root[data-theme="dark"] .appointment-toolbar small{color:#9ba8b3}

@@ -43,6 +43,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<PaymentAttempt> PaymentAttempts => Set<PaymentAttempt>();
     public DbSet<EmailOutbox> EmailOutbox => Set<EmailOutbox>();
+    public DbSet<SmsOutbox> SmsOutbox => Set<SmsOutbox>();
     public DbSet<PaymentWebhookEvent> PaymentWebhookEvents => Set<PaymentWebhookEvent>();
     public DbSet<DataImportBatch> DataImportBatches => Set<DataImportBatch>();
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
@@ -82,6 +83,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
         b.Entity<Payment>().HasIndex(x => new { x.TenantId, x.InvoiceId }).IsUnique();
         b.Entity<PaymentAttempt>().HasIndex(x => new { x.TenantId, x.PaymentId, x.AttemptNumber }).IsUnique();
         b.Entity<EmailOutbox>().HasIndex(x => new { x.TenantId, x.IdempotencyKey }).IsUnique();
+        b.Entity<SmsOutbox>().HasIndex(x => new { x.TenantId, x.IdempotencyKey }).IsUnique();
         b.Entity<PaymentWebhookEvent>().HasIndex(x => x.EventId).IsUnique();
         b.Entity<HistoryGrant>().HasIndex(x => new { x.VehicleId, x.OwnerUserId, x.ShopTenantId });
         b.Entity<WorkOrderDocument>().HasIndex(x => new { x.TenantId, x.WorkOrderId, x.CreatedAt });

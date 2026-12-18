@@ -1008,6 +1008,8 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
   const [vehicles, setVehicles] = useState<any[]>([])
   const [parts, setParts] = useState<any[]>([])
   const [appointments, setAppointments] = useState<any[]>([])
+  const [appointmentView, setAppointmentView] = useState<'agenda' | 'week'>('agenda')
+  const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date()))
   const [followUps, setFollowUps] = useState<any[]>([])
   const [quickPlate, setQuickPlate] = useState('')
   const [quickBusy, setQuickBusy] = useState(false)
@@ -1176,6 +1178,14 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
     setSelectedOrder({ ...detail, documents })
     void load()
   }
+  const handleAppointment = async (appointment: any) => {
+    if (appointment.workOrderId) { await openOrder(appointment.workOrderId); return }
+    await act(async () => {
+      const created = await api<any>(`/appointments/${appointment.id}/convert-to-work-order`, { method: 'POST' })
+      await load()
+      if (created?.id) await openOrder(created.id)
+    }, 'Randevu iş emrine dönüştürüldü.')
+  }
   const visibleOrders = statusFilter ? orders.filter(order => order.status === statusFilter) : orders
   const now = Date.now()
   const isUpcomingAppointment = (appointment: any) => new Date(appointment.startsAt).getTime() >= now && appointment.status !== 'Cancelled' && appointment.status !== 'NoShow'
@@ -1273,10 +1283,19 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
       <div className="appointment-overview-card"><span className="appointment-overview-icon"><ClipboardCheck size={18} /></span><div><small>Sıradaki randevu</small><b>{nextAppointment ? `${new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short' }).format(new Date(nextAppointment.startsAt))} · ${new Intl.DateTimeFormat('tr-TR', { hour: '2-digit', minute: '2-digit' }).format(new Date(nextAppointment.startsAt))}` : 'Henüz planlanmadı'}</b></div></div>
     </div>
     <div className="inline-note"><span>i</span> Randevu talepleri servis kapasitesine göre otomatik onaylanır. Seçilen gün veya saat doluysa sistem talebi reddeder ve en yakın uygun saatleri önerir.</div>
-    <div className="appointment-layout">
+    <div className="appointment-toolbar">
+      <div className="segmented appointment-view-switch" role="tablist" aria-label="Randevu görünümü">
+        <button type="button" role="tab" aria-selected={appointmentView === 'agenda'} className={appointmentView === 'agenda' ? 'selected' : ''} onClick={() => setAppointmentView('agenda')}>Ajanda</button>
+        <button type="button" role="tab" aria-selected={appointmentView === 'week'} className={appointmentView === 'week' ? 'selected' : ''} onClick={() => setAppointmentView('week')}>Haftalık takvim</button>
+      </div>
+      <small>Randevu kartından iş emrini tek adımda açın.</small>
+    </div>
+    {appointmentView === 'week'
+      ? <AppointmentWeekCalendar rows={appointments} weekStart={weekStart} onShiftWeek={days => setWeekStart(current => { const next = new Date(current); next.setDate(next.getDate() + days); return next })} onToday={() => setWeekStart(startOfWeek(new Date()))} onAction={appointment => void handleAppointment(appointment)} />
+      : <div className="appointment-layout">
       <section className="panel appointment-panel appointment-agenda-panel">
         <div className="panel-head"><div><h2>Yaklaşan randevular <span className="count-pill">{upcomingAppointments.length}</span></h2><p>Güne göre planlanmış araç kabulleri</p></div><button className="button button-light" onClick={() => void load()}>↻ Yenile</button></div>
-        <AppointmentAgenda rows={upcomingAppointments} vehicles={vehicles} onNew={() => setModal('appointment')} />
+        <AppointmentAgenda rows={upcomingAppointments} vehicles={vehicles} onNew={() => setModal('appointment')} onAction={appointment => void handleAppointment(appointment)} />
       </section>
       <aside className="panel appointment-side-card">
         <span className="appointment-side-icon"><Settings size={18} /></span>
@@ -1285,7 +1304,7 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
         <div className="appointment-side-tip"><CalendarDays size={15} /><span>Randevular kapasiteye göre otomatik onaylanır; çakışan talepler en yakın uygun saate yönlendirilir.</span></div>
         {['Owner', 'Manager'].includes(session.membershipRole || '') && <button type="button" className="button button-light button-wide" onClick={() => setModal('appointment-settings')}>Ayarları düzenle</button>}
       </aside>
-    </div>
+    </div>}
     <div className="panel table-panel appointment-panel appointment-panel-past"><div className="panel-head"><div><h2>Geçmiş randevular <span className="count-pill">{pastAppointments.length}</span></h2><p>Zamanı geçen, gelinmeyen veya iptal edilen kayıtlar</p></div></div><AppointmentTable rows={pastAppointments} vehicles={vehicles} emptyTitle="Geçmiş randevu yok" emptyBody="Zamanı geçen randevular burada arşivlenir." /></div>
     {modal === 'appointment' && <AppointmentModal close={() => setModal('')} customers={customers} vehicles={vehicles} onSubmit={async payload => { const saved = await act(() => api('/appointments', json(payload)), 'Randevu oluşturuldu.'); if (saved) { setModal(''); await load() } return saved }} />}
     {modal === 'appointment-settings' && <AppointmentSettingsModal close={() => setModal('')} act={act} />}
@@ -2278,7 +2297,7 @@ function appointmentDayLabel(value: Date) {
   if (value.toDateString() === tomorrow.toDateString()) return 'Yarın'
   return new Intl.DateTimeFormat('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' }).format(value)
 }
-function AppointmentAgenda({ rows, vehicles, onNew }: { rows: any[]; vehicles: any[]; onNew: () => void }) {
+function AppointmentAgenda({ rows, vehicles, onNew, onAction }: { rows: any[]; vehicles: any[]; onNew: () => void; onAction: (appointment: any) => void }) {
   if (!rows.length) return <div className="appointment-empty"><span className="appointment-empty-icon"><CalendarDays size={19} /></span><b>Yaklaşan randevu yok</b><small>Yeni bir randevu oluşturarak servis takvimini planlamaya başlayın.</small><button type="button" className="button button-light button-small" onClick={onNew}>＋ Randevu oluştur</button></div>
   const groups: { key: string; label: string; rows: any[] }[] = []
   rows.forEach(row => {
@@ -2292,15 +2311,60 @@ function AppointmentAgenda({ rows, vehicles, onNew }: { rows: any[]; vehicles: a
     <div className="agenda-day-head"><b>{group.label}</b><small>{group.rows.length} randevu</small></div>
     {group.rows.map(appointment => {
       const startsAt = new Date(appointment.startsAt)
-      const plate = vehicles.find(vehicle => vehicle.id === appointment.vehicleId)?.plate
-      const statusLabel = appointment.status === 'Arrived' ? 'Araç geldi' : appointment.status === 'Completed' ? 'Tamamlandı' : 'Onaylandı'
+      const plate = appointment.plate || vehicles.find(vehicle => vehicle.id === appointment.vehicleId)?.plate
+      const statusLabel = appointment.workOrderId ? 'İş emri açıldı' : appointment.status === 'Arrived' ? 'Araç geldi' : appointment.status === 'Completed' ? 'Tamamlandı' : 'Onaylandı'
       return <div className="agenda-card" key={appointment.id}>
         <div className="agenda-time">{new Intl.DateTimeFormat('tr-TR', { hour: '2-digit', minute: '2-digit' }).format(startsAt)}</div>
-        <div className="agenda-card-main"><div className="agenda-card-top"><b>{appointment.customer}</b><span className={`agenda-status${appointment.status === 'Arrived' || appointment.status === 'Completed' ? ' arrived' : ''}`}>{statusLabel}</span></div><div className="agenda-card-meta">{plate && <span className="agenda-plate">{plate}</span>}<span>{appointment.reason}</span>{appointment.phone && <span>· {appointment.phone}</span>}</div></div>
+        <div className="agenda-card-main"><div className="agenda-card-top"><b>{appointment.customer}</b><span className={`agenda-status${appointment.workOrderId || appointment.status === 'Arrived' || appointment.status === 'Completed' ? ' arrived' : ''}`}>{statusLabel}</span></div><div className="agenda-card-meta">{plate && <span className="agenda-plate">{plate}</span>}<span>{appointment.reason}</span>{appointment.phone && <span>· {appointment.phone}</span>}</div><div className="agenda-card-actions"><button type="button" className="button button-light button-small" onClick={() => onAction(appointment)}>{appointment.workOrderId ? 'İş emrini aç' : 'İş emri aç'}</button></div></div>
       </div>
     })}
   </section>)}</div>
 }
+const startOfWeek = (value: Date) => {
+  const day = new Date(value)
+  const offset = (day.getDay() + 6) % 7
+  day.setDate(day.getDate() - offset)
+  day.setHours(0, 0, 0, 0)
+  return day
+}
+
+function AppointmentWeekCalendar({ rows, weekStart, onShiftWeek, onToday, onAction }: { rows: any[]; weekStart: Date; onShiftWeek: (days: number) => void; onToday: () => void; onAction: (appointment: any) => void }) {
+  const days = Array.from({ length: 7 }, (_, index) => { const day = new Date(weekStart); day.setDate(day.getDate() + index); return day })
+  const dayKey = (value: Date) => `${value.getFullYear()}-${value.getMonth()}-${value.getDate()}`
+  const today = new Date()
+  const grouped = new Map<string, any[]>()
+  rows.forEach(row => {
+    const key = dayKey(new Date(row.startsAt))
+    grouped.set(key, [...(grouped.get(key) || []), row])
+  })
+  const weekLabel = `${new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short' }).format(days[0])} – ${new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' }).format(days[6])}`
+  return <section className="panel week-calendar-panel">
+    <div className="panel-head">
+      <div><h2>Haftalık takvim</h2><p>{weekLabel} · randevular güne göre</p></div>
+      <div className="week-calendar-nav">
+        <button type="button" className="button button-light button-small" onClick={() => onShiftWeek(-7)} aria-label="Önceki hafta">←</button>
+        <button type="button" className="button button-light button-small" onClick={onToday}>Bu hafta</button>
+        <button type="button" className="button button-light button-small" onClick={() => onShiftWeek(7)} aria-label="Sonraki hafta">→</button>
+      </div>
+    </div>
+    <div className="week-calendar-grid">{days.map(day => {
+      const dayRows = (grouped.get(dayKey(day)) || []).sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime())
+      return <div className={`week-day${day.toDateString() === today.toDateString() ? ' today' : ''}`} key={dayKey(day)}>
+        <div className="week-day-head"><b>{new Intl.DateTimeFormat('tr-TR', { weekday: 'short' }).format(day)}</b><span>{day.getDate()}</span></div>
+        <div className="week-day-body">{dayRows.length ? dayRows.map(row => {
+          const startsAt = new Date(row.startsAt)
+          return <button type="button" key={row.id} className={`week-event${row.workOrderId ? ' converted' : row.status === 'Arrived' ? ' arrived' : ''}`} onClick={() => onAction(row)} title={`${row.customer} · ${row.reason || ''}`}>
+            <b>{new Intl.DateTimeFormat('tr-TR', { hour: '2-digit', minute: '2-digit' }).format(startsAt)}</b>
+            <span>{row.customer}</span>
+            <small>{[row.plate, row.reason].filter(Boolean).join(' · ')}</small>
+            {row.workOrderId && <i>İş emri açık</i>}
+          </button>
+        }) : <small className="week-empty">Randevu yok</small>}</div>
+      </div>
+    })}</div>
+  </section>
+}
+
 function AppointmentModal({ close, customers, vehicles, onSubmit }: { close: () => void; customers: any[]; vehicles: any[]; onSubmit: (payload: any) => Promise<boolean> }) {
   const [customerId, setCustomerId] = useState('')
   const [vehicleId, setVehicleId] = useState('')

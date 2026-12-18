@@ -299,6 +299,8 @@ public sealed class Appointment : TenantEntity
     public DateTimeOffset StartsAt { get; set; }
     public string? Reason { get; set; }
     public string Status { get; set; } = "Scheduled";
+    /// <summary>Set when the appointment is accepted and turned into a work order.</summary>
+    public Guid? WorkOrderId { get; set; }
 }
 
 public sealed class InventoryPart : TenantEntity
@@ -424,6 +426,22 @@ public sealed class EmailOutbox : TenantEntity
 {
     public string To { get; set; } = "";
     public string Subject { get; set; } = "";
+    public string Body { get; set; } = "";
+    public string IdempotencyKey { get; set; } = "";
+    public string Status { get; set; } = "Queued";
+    public DateTimeOffset? SentAt { get; set; }
+    public int Attempts { get; set; }
+    public string? LastError { get; set; }
+    public DateTimeOffset? NextAttemptAt { get; set; }
+}
+
+/// <summary>
+/// Queued SMS messages. Delivery is handled by <see cref="Features.SmsOutboxWorker"/> through the
+/// configured provider webhook; without a webhook the rows wait here, exactly like e-mail.
+/// </summary>
+public sealed class SmsOutbox : TenantEntity
+{
+    public string To { get; set; } = "";
     public string Body { get; set; } = "";
     public string IdempotencyKey { get; set; } = "";
     public string Status { get; set; } = "Queued";

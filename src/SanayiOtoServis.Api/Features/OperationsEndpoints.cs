@@ -196,7 +196,10 @@ public static class OperationsEndpoints
             var q = db.Appointments.AsNoTracking();
             if (from.HasValue) q = q.Where(x => x.StartsAt >= LocalStart(from.Value));
             if (to.HasValue) q = q.Where(x => x.StartsAt < LocalStart(to.Value.AddDays(1)));
-            return Results.Ok(await q.OrderBy(x => x.StartsAt).Join(db.Customers, a => a.CustomerId, c => c.Id, (a, c) => new { a.Id, a.CustomerId, customer = c.CompanyName ?? (c.LastName == "" ? c.FirstName : c.FirstName + " " + c.LastName), c.Phone, a.VehicleId, a.StartsAt, a.Reason, a.Status }).Take(200).ToListAsync());
+            return Results.Ok(await q.OrderBy(x => x.StartsAt)
+                .Join(db.Customers, a => a.CustomerId, c => c.Id, (a, c) => new { a.Id, a.CustomerId, customer = c.CompanyName ?? (c.LastName == "" ? c.FirstName : c.FirstName + " " + c.LastName), c.Phone, a.VehicleId, a.StartsAt, a.Reason, a.Status, a.WorkOrderId })
+                .Join(db.Vehicles, a => a.VehicleId, v => v.Id, (a, v) => new { a.Id, a.CustomerId, a.customer, a.Phone, a.VehicleId, v.Plate, a.StartsAt, a.Reason, a.Status, a.WorkOrderId })
+                .Take(200).ToListAsync());
         });
 
         shop.MapGet("/appointments/availability", async (DateOnly date, Guid? vehicleId, AppDbContext db, TenantScope scope) =>
@@ -265,6 +268,55 @@ public static class OperationsEndpoints
             appointment.Status = request.Status;
             await db.SaveChangesAsync();
             return Results.Ok(new { appointment.Id, appointment.Status });
+        });
+
+        // Accepting an appointment opens the actual work order, so the shop does not re-enter
+        // the same customer and vehicle in the intake form. Repeating the call returns the
+        // already linked order instead of creating a duplicate.
+        shop.MapPost("/appointments/{id:guid}/convert-to-work-order", async (Guid id, AppDbContext db, TenantScope scope) =>
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+            var appointment = await db.Appointments.SingleOrDefaultAsync(x => x.Id == id);
+            if (appointment is null) return Results.NotFound();
+            if (appointment.WorkOrderId is Guid existingId)
+            {
+                var existing = await db.WorkOrders.AsNoTracking().SingleOrDefaultAsync(x => x.Id == existingId);
+                await tx.RollbackAsync();
+                return existing is null
+                    ? Results.Conflict(new { message = "Randevuya bağlı iş emri bulunamadı." })
+                    : Results.Ok(new { id = existing.Id, number = existing.Number, duplicate = true });
+            }
+            if (appointment.Status is "Cancelled" or "NoShow")
+                return Results.Conflict(new { message = "İptal edilen veya gelinmeyen randevu iş emrine dönüştürülemez." });
+            if (!await db.CustomerVehicles.AnyAsync(x => x.CustomerId == appointment.CustomerId && x.VehicleId == appointment.VehicleId))
+                return Results.BadRequest(new { message = "Randevudaki müşteri ve araç eşleşmesi artık kayıtlı değil." });
+
+            var subscription = await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
+            var singleUserPlan = SubscriptionPlans.MaxUsersFor(subscription?.PlanCode) == 1
+                || await db.Memberships.CountAsync(x => x.IsActive) == 1;
+            var count = await db.WorkOrders.CountAsync();
+            var order = new WorkOrder
+            {
+                Number = $"IS-{DateTime.UtcNow:yyMMdd}-{count + 1:0000}",
+                CustomerId = appointment.CustomerId,
+                VehicleId = appointment.VehicleId,
+                AssignedUserId = singleUserPlan ? scope.UserId : null,
+                CustomerComplaint = string.IsNullOrWhiteSpace(appointment.Reason) ? "Randevu ile kabul" : appointment.Reason.Trim()
+            };
+            db.WorkOrders.Add(order);
+            db.WorkOrderStatusChanges.Add(new WorkOrderStatusChange { WorkOrderId = order.Id, ToStatus = WorkOrderStatus.Received, Note = "Randevudan iş emri oluşturuldu." });
+            var localStart = TimeZoneInfo.ConvertTime(appointment.StartsAt, TimeZoneInfo.FindSystemTimeZoneById("Europe/Istanbul"));
+            db.AuditEvents.Add(new AuditEvent
+            {
+                TenantId = scope.TenantId, UserId = scope.UserId, EntityType = "WorkOrder", EntityId = order.Id,
+                FieldName = "Status", AfterValue = WorkOrderStatus.Received.ToString(),
+                Reason = $"Randevu {localStart:dd.MM.yyyy HH:mm} iş emrine dönüştürüldü."
+            });
+            appointment.WorkOrderId = order.Id;
+            appointment.Status = "Arrived";
+            await db.SaveChangesAsync();
+            await tx.CommitAsync();
+            return Results.Created($"/api/v1/work-orders/{order.Id}", new { id = order.Id, order.Number, appointmentId = appointment.Id, duplicate = false });
         });
 
         shop.MapGet("/cash-entries", async (DateOnly? from, DateOnly? to, AppDbContext db) =>
