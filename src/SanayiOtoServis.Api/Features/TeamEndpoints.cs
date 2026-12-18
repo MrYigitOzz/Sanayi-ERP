@@ -12,11 +12,12 @@ public static class TeamEndpoints
     {
         var shop = api.MapGroup("").RequireAuthorization("Shop");
         shop.MapGet("/team/technicians", async (AppDbContext db) => Results.Ok(await db.Memberships.AsNoTracking().Where(x => x.IsActive && x.Role == "Technician")
-            .Join(db.Users.AsNoTracking(), m => m.UserId, u => u.Id, (m, u) => new TechnicianOptionDto(u.Id, u.DisplayName))
-            .OrderBy(x => x.DisplayName).ToListAsync()));
+            .Join(db.Users.AsNoTracking(), m => m.UserId, u => u.Id, (m, u) => new { User = u })
+            .OrderBy(x => x.User.DisplayName).Select(x => new TechnicianOptionDto(x.User.Id, x.User.DisplayName)).ToListAsync()));
         shop.MapGet("/team", async (AppDbContext db) => Results.Ok(await db.Memberships.AsNoTracking().Where(x => x.IsActive)
-            .Join(db.Users.AsNoTracking(), m => m.UserId, u => u.Id, (m, u) => new TeamMemberDto(u.Id, u.DisplayName, u.Email, m.Role, m.CreatedAt))
-            .OrderBy(x => x.Role).ThenBy(x => x.DisplayName).ToListAsync())).RequireAuthorization("Manager");
+            .Join(db.Users.AsNoTracking(), m => m.UserId, u => u.Id, (m, u) => new { Membership = m, User = u })
+            .OrderBy(x => x.Membership.Role).ThenBy(x => x.User.DisplayName)
+            .Select(x => new TeamMemberDto(x.User.Id, x.User.DisplayName, x.User.Email, x.Membership.Role, x.Membership.CreatedAt)).ToListAsync())).RequireAuthorization("Manager");
 
         shop.MapPost("/team/invites", async (TeamInviteRequest request, AppDbContext db) =>
         {

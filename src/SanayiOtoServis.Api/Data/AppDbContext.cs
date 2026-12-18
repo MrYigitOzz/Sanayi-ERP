@@ -49,6 +49,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
         b.Entity<VehiclePlateHistory>().HasIndex(x => new { x.Plate, x.ValidTo }).IsUnique().HasFilter("\"ValidTo\" IS NULL");
         b.Entity<PortalInvite>().HasIndex(x => x.TokenHash).IsUnique();
         b.Entity<WorkOrder>().HasIndex(x => new { x.TenantId, x.Number }).IsUnique();
+        b.Entity<WorkOrder>().HasIndex(x => new { x.TenantId, x.IntakeIdempotencyKey }).IsUnique().HasFilter("\"IntakeIdempotencyKey\" IS NOT NULL");
         b.Entity<WorkOrderQualityCheckItem>().HasIndex(x => new { x.TenantId, x.WorkOrderId, x.Code }).IsUnique();
         b.Entity<WorkOrderQualityCheckItem>().HasOne<WorkOrder>().WithMany().HasForeignKey(x => x.WorkOrderId).OnDelete(DeleteBehavior.Cascade);
         b.Entity<InventoryPart>().HasIndex(x => new { x.TenantId, x.Sku }).IsUnique();

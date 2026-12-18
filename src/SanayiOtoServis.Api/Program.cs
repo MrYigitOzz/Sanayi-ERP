@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -57,9 +58,19 @@ builder.Services.AddSingleton<IPaymentGateway, UnconfiguredPaymentGateway>();
 var app = builder.Build();
 app.UseExceptionHandler(error => error.Run(async context =>
 {
-    context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+    var exception = context.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
+    var badRequest = exception is BadHttpRequestException { StatusCode: >= 400 and < 500 };
+    var status = badRequest ? ((BadHttpRequestException)exception!).StatusCode : StatusCodes.Status500InternalServerError;
+    var traceId = System.Diagnostics.Activity.Current?.Id ?? context.TraceIdentifier;
+    context.Response.StatusCode = status;
     context.Response.ContentType = "application/problem+json";
-    await context.Response.WriteAsJsonAsync(new { title = "Beklenmeyen sunucu hatası", status = 500 });
+    await context.Response.WriteAsJsonAsync(new
+    {
+        title = badRequest ? "İstek biçimi geçersiz" : "Beklenmeyen sunucu hatası",
+        detail = badRequest ? "Gönderilen JSON veya enum değeri geçersiz. Form bilgilerini kontrol edip tekrar deneyin." : "İşlem tamamlanamadı. Destek ekibine izleme kimliğini iletebilirsiniz.",
+        status,
+        traceId
+    });
 }));
 app.Use(async (context, next) =>
 {

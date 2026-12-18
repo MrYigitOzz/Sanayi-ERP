@@ -158,7 +158,7 @@ public static class OperationsEndpoints
         {
             if (request.StartsAt <= DateTimeOffset.UtcNow || string.IsNullOrWhiteSpace(request.Reason)) return Results.BadRequest(new { message = "Gelecekte bir randevu zamanı ve açıklama gerekli." });
             if (!await db.CustomerVehicles.AnyAsync(x => x.CustomerId == request.CustomerId && x.VehicleId == request.VehicleId)) return Results.BadRequest(new { message = "Müşteri ile araç eşleşmiyor." });
-            var appointment = new Appointment { CustomerId = request.CustomerId, VehicleId = request.VehicleId, StartsAt = request.StartsAt, Reason = request.Reason.Trim() };
+            var appointment = new Appointment { CustomerId = request.CustomerId, VehicleId = request.VehicleId, StartsAt = request.StartsAt.ToUniversalTime(), Reason = request.Reason.Trim() };
             db.Appointments.Add(appointment);
             await db.SaveChangesAsync();
             return Results.Created($"/api/v1/appointments/{appointment.Id}", new { appointment.Id, appointment.StartsAt, appointment.Status });

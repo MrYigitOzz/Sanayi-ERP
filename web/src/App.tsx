@@ -36,7 +36,7 @@ async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
   finally { window.clearTimeout(timeout) }
   if (!response.ok) {
     let message = `İstek başarısız (${response.status})`
-    try { const body = await response.json(); message = body.message || body.detail || body.title || message } catch { /* empty response */ }
+    try { const body = await response.json(); message = body.message || body.detail || body.title || message; if (body.traceId) message += ` (İzleme: ${body.traceId})` } catch { /* empty response */ }
     throw Object.assign(new Error(message), { status: response.status })
   }
   if (response.status === 204) return undefined as T
@@ -226,13 +226,43 @@ function StatCard({ label, value, delta, icon, tone = 'blue' }: { label: string;
 }
 function StatusBadge({ value }: { value: string }) { return <span className={`status-badge status-${value.toLowerCase()}`}><i />{statusLabels[value] || value}</span> }
 function Empty({ title, body }: { title: string; body: string }) { return <div className="empty"><div className="empty-icon">▤</div><b>{title}</b><p>{body}</p></div> }
+function LoadAlert({ message, busy, retry }: { message: string; busy: boolean; retry: () => void }) {
+  if (!message && !busy) return null
+  return <div className={`load-alert ${message ? 'has-error' : ''}`} role={message ? 'alert' : 'status'}>
+    <span>{message || 'Veriler yükleniyor…'}</span>
+    {message && <button type="button" className="button button-light button-small" disabled={busy} onClick={retry}>{busy ? 'Yenileniyor…' : 'Yeniden dene'}</button>}
+  </div>
+}
 function VehicleListPanel({ vehicles, onHistory }: { vehicles: any[]; onHistory: (id: string) => void }) {
   return <div className="panel table-panel"><div className="panel-head"><div><h2>Araçlar <span className="count-pill">{vehicles.length}</span></h2><p>İzin verilmiş geçmişi açıp araç sahibi portal daveti oluşturun</p></div></div>{vehicles.length ? <div className="table-scroll"><table><thead><tr><th>ARAÇ</th><th>PLAKA</th><th>VIN</th><th></th></tr></thead><tbody>{vehicles.map(v => <tr key={`${v.id}:${v.customerId}`}><td><b>{v.make} {v.model} {v.modelYear}</b></td><td className="mono">{v.plate}</td><td>{v.vin || '—'}</td><td><button className="button button-light button-small" onClick={() => onHistory(v.id)}>İzinli servis geçmişi</button></td></tr>)}</tbody></table></div> : <Empty title="Kayıtlı araç yok" body="Bir müşteri adına araç kabul ettiğinizde burada listelenir." />}</div>
 }
-function SharedHistoryModal({ vehicle, close }: { vehicle: any; close: () => void }) {
+function SharedHistoryModal({ vehicle, close }: { vehicle: any | undefined; close: () => void }) {
   const [records, setRecords] = useState<any[]>([]); const [error, setError] = useState(''); const [loading, setLoading] = useState(true)
-  useEffect(() => { let alive = true; (async () => { try { const rows = await api<any[]>(`/vehicles/${vehicle.id}/shared-history`); const withDocs = await Promise.all(rows.map(async r => { if (!r.documentsShared) return { ...r, documents: [] }; try { return { ...r, documents: await api(`/vehicles/${vehicle.id}/shared-history/${r.id}/documents`) } } catch { return { ...r, documents: [] } } })); if (alive) setRecords(withDocs) } catch (e) { if (alive) setError(e instanceof Error ? e.message : 'Araç sahibi erişim izni vermemiş olabilir.') } finally { if (alive) setLoading(false) } })(); return () => { alive = false } }, [vehicle.id])
-  return <Modal title={`${vehicle.plate} · paylaşılan servis geçmişi`} close={close} wide><div className="shared-history-modal">{loading ? <div className="empty">İzinli kayıtlar yükleniyor…</div> : error ? <div className="permission-error"><span>◈</span><div><b>Bu araç için geçerli erişim izni yok</b><p>Araç sahibi, portalındaki “Erişim izinleri” bölümünden bu servise araç geçmişi izni vermelidir. Plaka araması başka servis kayıtlarını açmaz.</p></div></div> : records.length ? records.map(r => <div className="shared-history-row" key={r.id}><div className="timeline-point" /><div><div className="timeline-meta"><b>{r.shop}</b><span>{date(r.servicedAt)}</span></div><p>{r.summary}</p><small>{r.mileage ? `${r.mileage.toLocaleString('tr-TR')} km` : 'Kilometre belirtilmedi'}</small>{r.documents?.map((d: any) => <a className="portal-doc-link" key={d.id} href={`/api/v1/vehicles/${vehicle.id}/shared-history/${r.id}/documents/${d.id}`} target="_blank">▤ {d.fileName} · Aç</a>)}</div></div>) : <Empty title="Paylaşılan kayıt yok" body="Bu araç için servisler arası geçmiş paylaşılmamış." />}<div className="modal-actions"><button className="button button-light" onClick={close}>Kapat</button></div></div></Modal>
+  const vehicleId = vehicle?.id as string | undefined
+  useEffect(() => {
+    let alive = true
+    if (!vehicleId) { setError('Araç kaydı bulunamadı. Araç listesini yenileyip tekrar deneyin.'); setLoading(false); return () => { alive = false } }
+    setLoading(true); setError('')
+    void (async () => {
+      try {
+        const rows = await api<any[]>(`/vehicles/${vehicleId}/shared-history`)
+        const withDocs = await Promise.all(rows.map(async r => {
+          if (!r.documentsShared) return { ...r, documents: [] }
+          try { return { ...r, documents: await api(`/vehicles/${vehicleId}/shared-history/${r.id}/documents`) } }
+          catch { return { ...r, documents: [] } }
+        }))
+        if (alive) setRecords(withDocs)
+      } catch (e) {
+        if (!alive) return
+        const status = (e as { status?: number }).status
+        setError(status === 403 || status === 404
+          ? 'Bu araç için geçerli servis geçmişi izni bulunmuyor. Araç sahibi portalından izin vermelidir.'
+          : e instanceof Error ? e.message : 'Servis geçmişi yüklenemedi.')
+      } finally { if (alive) setLoading(false) }
+    })()
+    return () => { alive = false }
+  }, [vehicleId])
+  return <Modal title={vehicle ? `${vehicle.plate} · paylaşılan servis geçmişi` : 'Paylaşılan servis geçmişi'} close={close} wide><div className="shared-history-modal">{loading ? <div className="empty">İzinli kayıtlar yükleniyor…</div> : error ? <div className="permission-error"><span>◈</span><div><b>{vehicle ? 'Araç geçmişi açılamadı' : 'Araç kaydı bulunamadı'}</b><p>{error}</p></div></div> : records.length ? records.map(r => <div className="shared-history-row" key={r.id}><div className="timeline-point" /><div><div className="timeline-meta"><b>{r.shop}</b><span>{date(r.servicedAt)}</span></div><p>{r.summary}</p><small>{r.mileage ? `${r.mileage.toLocaleString('tr-TR')} km` : 'Kilometre belirtilmedi'}</small>{r.documents?.map((d: any) => <a className="portal-doc-link" key={d.id} href={`/api/v1/vehicles/${vehicleId}/shared-history/${r.id}/documents/${d.id}`} target="_blank">▤ {d.fileName} · Aç</a>)}</div></div>) : <Empty title="Paylaşılan kayıt yok" body="Bu araç için servisler arası geçmiş paylaşılmamış." />}<div className="modal-actions"><button className="button button-light" onClick={close}>Kapat</button></div></div></Modal>
 }
 function Modal({ title, close, children, wide = false }: { title: string; close: () => void; children: ReactNode; wide?: boolean }) {
   return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) close() }}><div className={`modal ${wide ? 'modal-wide' : ''}`}><div className="modal-head"><div><span className="modal-eyebrow">SERVİS360</span><h3>{title}</h3></div><button className="icon-button" onClick={close}>×</button></div>{children}</div></div>
@@ -252,43 +282,90 @@ function ShopPage({ view, refreshKey, act, session }: { view: string; refreshKey
   const [modal, setModal] = useState('')
   const [selectedOrder, setSelectedOrder] = useState<any>(null)
   const [search, setSearch] = useState('')
+  const [loadError, setLoadError] = useState('')
+  const [loadingData, setLoadingData] = useState(false)
+  const intakeUploads = useRef(new Map<string, { orderId: string; uploadedFiles: Set<string> }>())
   const canFinance = ['Owner', 'Manager', 'Accountant'].includes(session.membershipRole || '')
 
   const load = useCallback(async () => {
+    setLoadingData(true)
+    setLoadError('')
     try {
-      if (view === 'overview') { const [d, w, c, v, p, t] = await Promise.all([api('/dashboard'), api('/work-orders'), api('/customers'), api('/vehicles'), api(canFinance ? '/inventory' : '/inventory/catalog'), api('/team/technicians')]); setDashboard(d); setOrders(w); setParts(p); setCustomers(c); setVehicles(v); setTeam(t) }
-      if (view === 'orders') { const [w, c, v, p, t] = await Promise.all([api(`/work-orders${search ? `?q=${encodeURIComponent(search)}` : ''}`), api('/customers'), api('/vehicles'), api(canFinance ? '/inventory' : '/inventory/catalog'), api('/team/technicians')]); setOrders(w); setCustomers(c); setVehicles(v); setParts(p); setTeam(t) }
-      if (view === 'customers') { const [c, v] = await Promise.all([api('/customers'), api('/vehicles')]); setCustomers(c); setVehicles(v) }
-      if (view === 'inventory') setParts(await api(`/inventory${search ? `?q=${encodeURIComponent(search)}` : ''}`))
-      if (view === 'appointments') { const [a, c, v] = await Promise.all([api('/appointments'), api('/customers'), api('/vehicles')]); setAppointments(a); setCustomers(c); setVehicles(v) }
-      if (view === 'finance') setCash(await api('/cash-entries'))
-      if (view === 'billing') setBilling(await api('/billing'))
-      if (view === 'team') setTeam(await api('/team'))
-    } catch { /* page-level errors are surfaced on user actions */ }
+      const failures: string[] = []
+      const record = <T,>(result: PromiseSettledResult<T>, label: string, set: (value: T) => void) => {
+        if (result.status === 'fulfilled') set(result.value)
+        else failures.push(label)
+      }
+      if (view === 'overview') {
+        const results = await Promise.allSettled([api('/dashboard'), api('/work-orders'), api('/customers'), api('/vehicles'), api(canFinance ? '/inventory' : '/inventory/catalog'), api('/team/technicians')])
+        record(results[0], 'Ana sayfa özeti yüklenemedi.', setDashboard); record(results[1], 'İş emirleri yüklenemedi.', setOrders)
+        record(results[2], 'Müşteriler yüklenemedi.', setCustomers); record(results[3], 'Araçlar yüklenemedi.', setVehicles)
+        record(results[4], 'Parça listesi yüklenemedi.', setParts); record(results[5], 'Usta listesi yüklenemedi; diğer kayıtlar kullanılabilir.', setTeam)
+      }
+      if (view === 'orders') {
+        const results = await Promise.allSettled([api(`/work-orders${search ? `?q=${encodeURIComponent(search)}` : ''}`), api('/customers'), api('/vehicles'), api(canFinance ? '/inventory' : '/inventory/catalog'), api('/team/technicians')])
+        record(results[0], 'İş emirleri yüklenemedi.', setOrders); record(results[1], 'Müşteriler yüklenemedi.', setCustomers)
+        record(results[2], 'Araçlar yüklenemedi.', setVehicles); record(results[3], 'Parça listesi yüklenemedi.', setParts)
+        record(results[4], 'Usta listesi yüklenemedi; müşteri ve araç kayıtları kullanılabilir.', setTeam)
+      }
+      if (view === 'customers') {
+        const results = await Promise.allSettled([api('/customers'), api('/vehicles')])
+        record(results[0], 'Müşteri listesi yüklenemedi.', setCustomers); record(results[1], 'Araç listesi yüklenemedi.', setVehicles)
+      }
+      if (view === 'inventory') record(await Promise.allSettled([api(`/inventory${search ? `?q=${encodeURIComponent(search)}` : ''}`)]).then(x => x[0]), 'Stok listesi yüklenemedi.', setParts)
+      if (view === 'appointments') {
+        const results = await Promise.allSettled([api('/appointments'), api('/customers'), api('/vehicles')])
+        record(results[0], 'Randevular yüklenemedi.', setAppointments); record(results[1], 'Müşteriler yüklenemedi.', setCustomers); record(results[2], 'Araçlar yüklenemedi.', setVehicles)
+      }
+      if (view === 'finance') record(await Promise.allSettled([api('/cash-entries')]).then(x => x[0]), 'Gelir ve gider kayıtları yüklenemedi.', setCash)
+      if (view === 'billing') record(await Promise.allSettled([api('/billing')]).then(x => x[0]), 'Abonelik bilgisi yüklenemedi.', setBilling)
+      if (view === 'team') record(await Promise.allSettled([api('/team')]).then(x => x[0]), 'Ekip bilgileri yüklenemedi.', setTeam)
+      setLoadError(failures.join(' '))
+    } finally { setLoadingData(false) }
   }, [view, search, canFinance])
   useEffect(() => { void load() }, [load, refreshKey])
 
-  const createOrder = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault(); const f = new FormData(e.currentTarget); let customerId = String(f.get('customerId') || '')
-    if (f.get('customerMode') === 'new') {
-      const c = await api<any>('/customers', json({ name: f.get('customerName'), phone: f.get('phone'), email: f.get('email'), notes: '' })); customerId = c.id
-    }
+  const createOrder = async (e: FormEvent<HTMLFormElement>, idempotencyKey: string) => {
+    e.preventDefault()
+    const f = new FormData(e.currentTarget)
+    const isNewCustomer = f.get('customerMode') === 'new'
+    const isNewVehicle = f.get('vehicleMode') === 'new'
+    let customerId = String(f.get('customerId') || '')
     let vehicleId = String(f.get('vehicleId') || '')
-    if (f.get('vehicleMode') === 'new') {
-      const v = await api<any>('/vehicles', json({ customerId, plate: f.get('plate'), vin: f.get('vin') || null, make: f.get('make'), model: f.get('model'), modelYear: f.get('modelYear') ? Number(f.get('modelYear')) : null }))
-      vehicleId = v.id
-    } else {
+    if (!isNewCustomer && isNewVehicle) {
+      if (!customers.some(c => c.id === customerId)) throw new Error('Kayıtlı müşteri seçin veya yeni müşteri bilgilerini girin.')
+    }
+    if (!isNewVehicle) {
       const selected = vehicles.find(v => v.id === vehicleId)
       if (!selected) throw new Error('Kayıtlı araç seçilmelidir.')
       customerId = selected.customerId
     }
-    const created = await api<any>('/work-orders', json({ customerId, vehicleId, assignedUserId: f.get('assignedUserId') || null, mileage: f.get('mileage') ? Number(f.get('mileage')) : null, customerComplaint: f.get('complaint'), damageNotes: f.get('damage'), internalNotes: f.get('internalNotes'), lines: [{ type: f.get('lineType'), description: f.get('lineDescription'), quantity: Number(f.get('quantity') || 1), unitPrice: Number(f.get('unitPrice') || 0), partId: f.get('lineType') === 'Part' ? f.get('partId') || null : null }] }))
+    const request = {
+      customerId: isNewCustomer ? null : customerId,
+      vehicleId: isNewVehicle ? null : vehicleId,
+      newCustomer: isNewCustomer ? { name: f.get('customerName'), phone: f.get('phone'), email: f.get('email'), notes: '' } : null,
+      newVehicle: isNewVehicle ? { plate: f.get('plate'), vin: f.get('vin') || null, make: f.get('make'), model: f.get('model'), modelYear: f.get('modelYear') ? Number(f.get('modelYear')) : null } : null,
+      assignedUserId: f.get('assignedUserId') || null,
+      mileage: f.get('mileage') ? Number(f.get('mileage')) : null,
+      customerComplaint: f.get('complaint'), damageNotes: f.get('damage'), internalNotes: f.get('internalNotes'),
+      lines: [{ type: f.get('lineType'), description: f.get('lineDescription'), quantity: Number(f.get('quantity') || 1), unitPrice: Number(f.get('unitPrice') || 0), partId: f.get('lineType') === 'Part' ? f.get('partId') || null : null }]
+    }
+    const created = await api<any>('/work-orders', { ...json(request), headers: { 'Idempotency-Key': idempotencyKey } })
+    let uploadState = intakeUploads.current.get(idempotencyKey)
+    if (!uploadState || uploadState.orderId !== created.id) {
+      uploadState = { orderId: created.id, uploadedFiles: new Set<string>() }
+      intakeUploads.current.set(idempotencyKey, uploadState)
+    }
     const photos = f.getAll('intakePhotos').filter((x): x is File => x instanceof File && x.size > 0)
     for (const file of photos) {
+      const fileKey = `${file.name}:${file.size}:${file.lastModified}`
+      if (uploadState.uploadedFiles.has(fileKey)) continue
       const query = new URLSearchParams({ fileName: file.name, category: 'VehiclePhoto', sharedWithOwner: 'false' })
       const response = await fetch(`${API}/work-orders/${created.id}/documents?${query}`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': file.type }, body: file })
       if (!response.ok) throw new Error(`İş emri açıldı ancak ${file.name} fotoğrafı yüklenemedi.`)
+      uploadState.uploadedFiles.add(fileKey)
     }
+    intakeUploads.current.delete(idempotencyKey)
     setModal('')
   }
   const openOrder = async (id: string) => { try { const [detail, documents] = await Promise.all([api(`/work-orders/${id}`), api(`/work-orders/${id}/documents`)]); setSelectedOrder({ ...detail, documents }); setModal('order') } catch (e) { alert(e instanceof Error ? e.message : 'İş emri açılamadı') } }
@@ -296,11 +373,12 @@ function ShopPage({ view, refreshKey, act, session }: { view: string; refreshKey
 
   if (view === 'overview') return <>
     <PageHeading eyebrow={new Intl.DateTimeFormat('tr-TR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date()).toLocaleUpperCase('tr-TR')} title="Günaydın, işiniz yolunda mı?" description="Servisinizde bugün olup bitenlere hızlıca göz atın." action={<button className="button button-primary" onClick={() => setModal('new-order')}><b>＋</b> Yeni iş emri</button>} />
+    <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="stats-grid"><StatCard label="Açık iş emri" value={dashboard?.openOrders ?? '—'} delta="Servisteki araçlar" icon="▤" tone="blue" /><StatCard label="Onay bekliyor" value={dashboard?.awaitingApproval ?? '—'} delta="Müşteri yanıtı gerekli" icon="◷" tone="amber" /><StatCard label="Bugün tamamlanan" value={dashboard?.completedToday ?? '—'} delta="Teslime hazır" icon="✓" tone="green" /><StatCard label="Bu ay tahsilat" value={dashboard?.monthIncome == null ? '—' : money(dashboard.monthIncome)} delta="Kayıtlı gelir" icon="₺" tone="purple" /></div>
     <div className="dashboard-grid"><div className="panel orders-panel"><div className="panel-head"><div><h2>Son iş emirleri</h2><p>Servis akışındaki güncel işler</p></div><button className="text-button" onClick={() => window.location.hash = '#orders'}>Tümünü gör <span>→</span></button></div><OrderTable orders={orders.slice(0, 6)} onOpen={id => void openOrder(id)} compact /><div className="panel-foot"><span>{orders.length} kayıt gösteriliyor</span><button className="text-button" onClick={() => setModal('new-order')}>＋ İş emri oluştur</button></div></div>
       <div className="panel side-panel"><div className="panel-head"><div><h2>Yaklaşan randevular</h2><p>Bugün ve sıradaki servisler</p></div><button className="more-button">···</button></div>{dashboard?.nextAppointments?.length ? <div className="appointment-mini-list">{dashboard.nextAppointments.map((a: any) => <div className="appointment-mini" key={a.id}><div className="date-chip"><b>{new Date(a.startsAt).getDate()}</b><small>{new Intl.DateTimeFormat('tr-TR', { month: 'short' }).format(new Date(a.startsAt))}</small></div><div><b>{a.name}</b><small>{date(a.startsAt).split(' ').at(-1)} · {a.reason}</small></div><span className="mini-arrow">›</span></div>)}</div> : <Empty title="Yaklaşan randevu yok" body="Yeni randevular burada görünecek." />}<button className="button button-light button-wide" onClick={() => window.location.hash = '#appointments'}>Randevu takvimine git <span>→</span></button></div></div>
     <div className="panel quick-panel"><div className="panel-head"><div><h2>Hızlı işlemler</h2><p>Sık kullanılan servis adımları</p></div></div><div className="quick-actions"><button onClick={() => setModal('new-order')}><span className="quick-icon quick-blue"><CarFront size={19} /></span><b>Hızlı araç kabulü</b><small>Plaka, şikâyet ve fotoğraf ekleyin</small></button><button onClick={() => setModal('new-customer')}><span className="quick-icon quick-green"><UserRound size={18} /></span><b>Müşteri ekle</b><small>Müşteri ve araç kartı oluşturun</small></button>{canFinance && <button onClick={() => setModal('receipt')}><span className="quick-icon quick-purple"><Package size={18} /></span><b>Mal kabulü</b><small>Barkodla stok girişini hızlandırın</small></button>}<button onClick={() => setModal('new-appointment')}><span className="quick-icon quick-orange"><CalendarDays size={18} /></span><b>Randevu planla</b><small>Servis takvimini düzenleyin</small></button></div></div>
-    {modal === 'new-order' && <QuickIntakeModal close={() => setModal('')} customers={customers} vehicles={vehicles} parts={parts} technicians={team.filter(x => x.role === 'Technician')} onSubmit={e => void act(() => createOrder(e), 'Araç kabulü ve iş emri oluşturuldu.')} />}
+    {modal === 'new-order' && <QuickIntakeModal close={() => setModal('')} customers={customers} vehicles={vehicles} parts={parts} technicians={team.filter(x => x.role === 'Technician')} onSubmit={async (e, key) => { let succeeded = false; await act(async () => { await createOrder(e, key); succeeded = true }, 'Araç kabulü ve iş emri oluşturuldu.'); return succeeded }} />}
     {modal === 'new-customer' && <CustomerModal close={() => setModal('')} onSubmit={async payload => { await act(() => api('/customers', json(payload)), 'Müşteri kaydedildi.'); setModal('') }} />}
     {modal === 'new-part' && <PartCardModal close={() => setModal('')} onSubmit={async payload => { await api('/inventory', json(payload)); await act(async () => undefined, 'Stok kartı oluşturuldu.'); setModal('') }} />}
     {modal === 'receipt' && <StockReceiptModal parts={parts} close={() => setModal('')} onSubmit={async payload => { await api('/inventory/receipts', json(payload)); await act(async () => undefined, 'Mal kabulü kaydedildi; stok hareketleri işlendi.'); setModal('') }} />}
@@ -309,24 +387,27 @@ function ShopPage({ view, refreshKey, act, session }: { view: string; refreshKey
 
   if (view === 'orders') return <>
     <PageHeading eyebrow="SERVİS OPERASYONU" title="İş emirleri" description="Araç kabulünden teslimata kadar tüm servis işlerini yönetin." action={<button className="button button-primary" onClick={() => setModal('new-order')}>＋ Yeni iş emri</button>} />
+    <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="toolbar"><div className="search-box"><span>⌕</span><input value={search} onChange={e => setSearch(e.target.value)} placeholder="İş emri, plaka veya müşteri ara" /></div><button className="button button-light" onClick={() => void load()}>↻ Yenile</button><button className="button button-light">Durum <span>⌄</span></button></div>
     <div className="panel table-panel"><div className="panel-head"><div><h2>Tüm işler <span className="count-pill">{orders.length}</span></h2><p>En son güncellenenler üstte</p></div></div><OrderTable orders={orders} onOpen={id => void openOrder(id)} /></div>
-    {modal === 'new-order' && <QuickIntakeModal close={() => setModal('')} customers={customers} vehicles={vehicles} parts={parts} technicians={team.filter(x => x.role === 'Technician')} onSubmit={e => void act(() => createOrder(e), 'Araç kabulü ve iş emri oluşturuldu.')} />}
+    {modal === 'new-order' && <QuickIntakeModal close={() => setModal('')} customers={customers} vehicles={vehicles} parts={parts} technicians={team.filter(x => x.role === 'Technician')} onSubmit={async (e, key) => { let succeeded = false; await act(async () => { await createOrder(e, key); succeeded = true }, 'Araç kabulü ve iş emri oluşturuldu.'); return succeeded }} />}
     {modal === 'order' && selectedOrder && <OrderDetailModal order={selectedOrder} close={() => setModal('')} changeStatus={changeStatus} act={act} />}
   </>
 
   if (view === 'customers') return <>
     <PageHeading eyebrow="MÜŞTERİ & ARAÇ KAYITLARI" title="Müşteri ve araçlar" description="Müşteri ilişkilerinizi ve servis verdiğiniz araçları tek yerde tutun." action={<button className="button button-primary" onClick={() => setModal('customer')}>＋ Müşteri ekle</button>} />
+    <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="toolbar"><div className="search-box"><span>⌕</span><input value={search} onChange={e => setSearch(e.target.value)} placeholder="İsim, telefon veya plaka ara" /></div><span className="toolbar-count">{customers.length} müşteri · {vehicles.length} araç</span></div>
     <div className="panel table-panel"><div className="panel-head"><div><h2>Müşteri listesi <span className="count-pill">{customers.length}</span></h2><p>Servisinizde kayıtlı müşteriler</p></div></div>{customers.length ? <div className="table-scroll"><table><thead><tr><th>MÜŞTERİ</th><th>TELEFON</th><th>E-POSTA</th><th>KAYITLI ARAÇLAR</th><th>İŞLEM</th></tr></thead><tbody>{customers.filter(c => !search || `${c.name} ${c.phone} ${c.email}`.toLowerCase().includes(search.toLowerCase())).map(c => <tr key={c.id}><td><div className="person-cell"><div className="person-avatar">{c.name.slice(0, 1)}</div><b>{c.name}</b></div></td><td>{c.phone || '—'}</td><td>{c.email || '—'}</td><td>{vehicles.filter(v => v.customerId === c.id).map(v => v.plate).slice(0, 2).join(', ') || '—'}</td><td><button className="button button-light button-small" onClick={() => setModal(`invite:${c.id}`)}>Portal daveti</button></td></tr>)}</tbody></table></div> : <Empty title="Henüz müşteri kaydı yok" body="İlk müşterinizi ekleyerek servis akışını başlatın." />}</div>
     <VehicleListPanel vehicles={vehicles.filter(v => !search || `${v.plate} ${v.vin} ${v.make} ${v.model}`.toLowerCase().includes(search.toLowerCase()))} onHistory={id => setModal(`history:${id}`)} />
     {modal === 'customer' && <CustomerModal close={() => setModal('')} onSubmit={async payload => { await act(() => api('/customers', json(payload)), 'Müşteri kaydedildi.'); setModal('') }} />}
     {modal.startsWith('invite:') && <PortalInviteModal customer={customers.find(c => c.id === modal.slice(7))} vehicles={vehicles.filter(v => v.customerId === modal.slice(7))} close={() => setModal('')} act={act} />}
-    {modal.startsWith('history:') && <SharedHistoryModal vehicle={vehicles.find(v => v.id === modal.slice(7))} close={() => setModal('')} />}
+    {modal.startsWith('history:') && <SharedHistoryModal vehicle={vehicles.find(v => v.id === modal.slice('history:'.length))} close={() => setModal('')} />}
   </>
 
   if (view === 'inventory') return <>
     <PageHeading eyebrow="PARÇA & DEPO" title="Stok yönetimi" description="Parça kartlarını, stok seviyelerini ve hareketleri izleyin." action={<div className="heading-actions"><button className="button button-light" onClick={() => setModal('receipt')}><ScanLine size={17} /> Mal kabulü</button><button className="button button-primary" onClick={() => setModal('part')}><Plus size={17} /> Parça ekle</button></div>} />
+    <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="stats-grid stats-three"><StatCard label="Toplam parça kartı" value={parts.length} icon="▧" tone="blue" /><StatCard label="Kritik stok" value={parts.filter(p => p.quantityOnHand <= p.reorderLevel).length} icon="◷" tone="amber" /><StatCard label="Depo değeri" value={money(parts.reduce((sum, p) => sum + p.quantityOnHand * p.costPrice, 0))} icon="₺" tone="purple" /></div>
     <div className="toolbar"><div className="search-box"><Search size={17} /><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Parça adı, stok kodu veya barkod" /></div><button className="button button-light" onClick={() => void load()}>Yenile</button></div>
     <div className="panel table-panel"><div className="panel-head"><div><h2>Parça listesi</h2><p>Stok miktarı, barkod ve fiyat bilgisi</p></div></div>{parts.length ? <div className="table-scroll"><table><thead><tr><th>STOK KODU</th><th>BARKOD</th><th>PARÇA</th><th>STOK</th><th>ALIŞ</th><th>SATIŞ</th><th>DURUM</th><th></th></tr></thead><tbody>{parts.map(p => <tr key={p.id}><td className="mono">{p.sku}</td><td className="mono">{p.barcode || '—'}</td><td><b>{p.name}</b></td><td>{p.quantityOnHand} {p.unit}</td><td>{money(p.costPrice)}</td><td>{money(p.salePrice)}</td><td><span className={`stock-state ${p.quantityOnHand <= p.reorderLevel ? 'stock-low' : 'stock-ok'}`}><i />{p.quantityOnHand <= p.reorderLevel ? 'Stok az' : 'Stokta'}</span></td><td><button className="row-more" onClick={() => setModal(`adjust:${p.id}`)}>···</button></td></tr>)}</tbody></table></div> : <Empty title="Stok kartı bulunamadı" body="İlk parçanızı ekleyerek stok takibine başlayın." />}</div>
@@ -337,12 +418,14 @@ function ShopPage({ view, refreshKey, act, session }: { view: string; refreshKey
 
   if (view === 'appointments') return <>
     <PageHeading eyebrow="SERVİS TAKVİMİ" title="Randevular" description="Araç kabullerini planlayın ve servis yoğunluğunu görün." action={<button className="button button-primary" onClick={() => setModal('appointment')}>＋ Randevu oluştur</button>} />
+    <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="panel table-panel"><div className="panel-head"><div><h2>Randevu listesi <span className="count-pill">{appointments.length}</span></h2><p>Planlanan araç kabulleri</p></div><button className="button button-light" onClick={() => void load()}>↻ Yenile</button></div>{appointments.length ? <div className="table-scroll"><table><thead><tr><th>TARİH & SAAT</th><th>MÜŞTERİ</th><th>ARAÇ</th><th>AÇIKLAMA</th><th>DURUM</th></tr></thead><tbody>{appointments.map(a => <tr key={a.id}><td><b>{date(a.startsAt)}</b></td><td>{a.customer}</td><td>{vehicles.find(v => v.id === a.vehicleId)?.plate || '—'}</td><td>{a.reason}</td><td><span className="stock-state stock-ok"><i />{a.status}</span></td></tr>)}</tbody></table></div> : <Empty title="Takvim boş görünüyor" body="Yeni bir randevu ekleyerek planlamaya başlayın." />}</div>
     {modal === 'appointment' && <AppointmentModal close={() => setModal('')} customers={customers} vehicles={vehicles} onSubmit={async payload => { await act(() => api('/appointments', json(payload)), 'Randevu oluşturuldu.'); setModal('') }} />}
   </>
 
   if (view === 'finance') return <>
     <PageHeading eyebrow="GÜNLÜK KASA" title="Gelir ve gider" description="Operasyonel tahsilat ve harcamalarınızı basitçe takip edin." action={<button className="button button-primary" onClick={() => setModal('cash')}>＋ Kayıt ekle</button>} />
+    <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="stats-grid stats-three"><StatCard label="Toplam tahsilat" value={money(cash.filter(c => c.type === 'Income').reduce((a, b) => a + b.amount, 0))} icon="↗" tone="green" /><StatCard label="Toplam gider" value={money(cash.filter(c => c.type === 'Expense').reduce((a, b) => a + b.amount, 0))} icon="↙" tone="amber" /><StatCard label="Net hareket" value={money(cash.reduce((a, b) => a + (b.type === 'Income' ? b.amount : -b.amount), 0))} icon="₺" tone="blue" /></div>
     <div className="panel table-panel"><div className="panel-head"><div><h2>Kasa hareketleri</h2><p>Servis operasyonu kayıtları</p></div></div>{cash.length ? <div className="table-scroll"><table><thead><tr><th>TARİH</th><th>TÜR</th><th>KATEGORİ</th><th>AÇIKLAMA</th><th>TUTAR</th></tr></thead><tbody>{cash.map(c => <tr key={c.id}><td>{c.entryDate}</td><td><span className={`cash-kind ${c.type === 'Income' ? 'cash-in' : 'cash-out'}`}>{c.type === 'Income' ? 'Gelir' : 'Gider'}</span></td><td>{c.category}</td><td>{c.description}</td><td className="amount-cell">{c.type === 'Expense' ? '−' : '+'}{money(c.amount)}</td></tr>)}</tbody></table></div> : <Empty title="Henüz kasa kaydı yok" body="Tahsilat ve giderlerinizi kaydettiğinizde burada listelenir." />}</div>
     {modal === 'cash' && <CashModal close={() => setModal('')} onSubmit={async payload => { await act(() => api('/cash-entries', json(payload)), 'Kasa kaydı eklendi.'); setModal('') }} />}
@@ -350,12 +433,14 @@ function ShopPage({ view, refreshKey, act, session }: { view: string; refreshKey
 
   if (view === 'billing') return <>
     <PageHeading eyebrow="İŞLETME HESABI" title="Abonelik ve faturalar" description="Deneme sürenizi, yenileme gününüzü ve SaaS faturalarınızı takip edin." />
+    <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="billing-banner"><div className="billing-symbol">₺</div><div><small>ABONELİK DURUMU</small><h2>{billing?.status === 'Trial' ? '30 günlük deneme sürüyor' : billing?.status === 'Active' ? 'Aboneliğiniz aktif' : billing?.status === 'ReadOnly' ? 'Ödeme gerekiyor' : 'Ödeme bekleniyor'}</h2><p>Yenileme günü her ayın 5’i · Hatırlatma ayın 1’inde · 3 gün ek süre</p></div><div className="billing-price"><strong>{money(billing?.monthlyPrice)}</strong><small>/ ay · {billing?.currency || 'TRY'}</small></div></div>
     <div className="billing-cards"><div className="panel billing-info"><span className="subtle-label">DENEME DÖNEMİ</span><h3>{date(billing?.trialEndsAt)}</h3><p>İlk 30 gün ücretsiz. Deneme 5’inden önce biterse, deneme bitişinden sonraki 5’ine kadar olan süre ilk faturada orantılı hesaplanır.</p><div className="info-line"><span>İlk hatırlatma</span><b>Ayın 1’i veya deneme bitiş günü</b></div><div className="info-line"><span>Ödeme sonrası</span><b>Ödeme doğrulanınca anında erişim</b></div></div><div className="panel invoice-panel"><div className="panel-head"><div><h2>Abonelik faturaları</h2><p>SaaS aboneliğiniz için oluşturulan kayıtlar</p></div><span className="count-pill">{billing?.invoices?.length || 0}</span></div>{billing?.invoices?.length ? <div className="invoice-list">{billing.invoices.map((i: any) => <div className="invoice-row" key={i.id}><div className="invoice-file">▤</div><div className="invoice-copy"><b>{i.number}</b><small>{date(i.issuedAt).split(' ').slice(0, 3).join(' ')}</small></div><b>{money(i.amount)}</b><span className={`invoice-status ${i.status === 'Paid' ? 'paid' : 'open'}`}>{i.status === 'Paid' ? 'Ödendi' : i.status === 'Void' ? 'İptal' : 'Açık'}</span>{i.checkoutUrl && <a className="button button-primary button-small" href={i.checkoutUrl}>Öde</a>}</div>)}</div> : <Empty title="Henüz fatura oluşmadı" body="Deneme dönemi sonrasında abonelik faturaları burada listelenecek." />}</div></div>
     <div className="inline-note"><span>i</span> Resmî e-Fatura/e-Arşiv sağlayıcısı ve kesim kuralları muhasebeciyle doğrulanana kadar bu ekran SaaS abonelik kayıtlarını gösterir. Servis müşterilerine kesilen belgelerden ayrıdır.</div>
   </>
   if (view === 'team') return <>
     <PageHeading eyebrow="İŞLETME ERİŞİMİ" title="Ekip yönetimi" description="Her çalışana ayrı hesap verin; rolü gerektiğinde değiştirin veya erişimi kapatın." action={<button className="button button-primary" onClick={() => setModal('team-invite')}>＋ Ekip üyesi davet et</button>} />
+    <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="privacy-banner"><div className="privacy-icon">♙</div><div><b>Her çalışan kendi hesabını kullanır</b><p>Yönetici ve muhasebe izinleri ayrıdır. Bir çalışanın üyeliğini kaldırdığınızda sonraki isteğinde erişimi kapanır.</p></div></div>
     <div className="panel table-panel"><div className="panel-head"><div><h2>Aktif ekip üyeleri <span className="count-pill">{team.length}</span></h2><p>İşletme hesabına erişebilen kullanıcılar</p></div></div>{team.length ? <div className="table-scroll"><table><thead><tr><th>ÇALIŞAN</th><th>E-POSTA</th><th>ROL</th><th>EKİBE KATILMA</th><th></th></tr></thead><tbody>{team.map(m => <tr key={m.userId}><td><div className="person-cell"><div className="person-avatar">{m.displayName.slice(0, 1)}</div><b>{m.displayName}</b></div></td><td>{m.email}</td><td><span className={`role-chip role-${m.role.toLowerCase()}`}>{({ Owner: 'İşletme sahibi', Manager: 'Yönetici', Advisor: 'Servis danışmanı', Technician: 'Teknisyen', Accountant: 'Muhasebe' } as Record<string, string>)[m.role] || m.role}</span></td><td>{date(m.joinedAt)}</td><td>{m.role !== 'Owner' && m.userId !== session.userId && <button className="button button-danger-small" onClick={() => void act(() => api(`/team/${m.userId}`, { method: 'DELETE' }), 'Ekip erişimi kaldırıldı.')}>Erişimi kaldır</button>}</td></tr>)}</tbody></table></div> : <Empty title="Henüz ekip üyesi yok" body="İlk çalışan davetinizi oluşturarak ekibinizi kurun." />}</div>
     {modal === 'team-invite' && <Modal title="Ekip üyesi davet et" close={() => { setModal(''); setTeamInvite(null) }}><form className="modal-form" onSubmit={async e => { e.preventDefault(); const f = new FormData(e.currentTarget); let result: any; await act(async () => { result = await api('/team/invites', json({ email: f.get('email'), role: f.get('role') })) }, 'Ekip daveti oluşturuldu.'); if (result) setTeamInvite(result) }}><label>E-posta<input name="email" type="email" required placeholder="calisan@servis.com" /></label><label>Rol<select name="role"><option value="Advisor">Servis danışmanı</option><option value="Technician">Teknisyen</option><option value="Accountant">Muhasebe</option><option value="Manager">Yönetici</option></select></label>{teamInvite && <div className="invite-result"><b>Davet kodu hazır · {teamInvite.email}</b><small>{teamInvite.role} · Son kullanım {date(teamInvite.expiresAt)}</small><code>{teamInvite.token}</code><a href={`/?teamInvite=${encodeURIComponent(teamInvite.token)}&email=${encodeURIComponent(teamInvite.email)}`} target="_blank">Davet bağlantısını aç ↗</a><button type="button" className="button button-light" onClick={() => void navigator.clipboard?.writeText(`${window.location.origin}/?teamInvite=${encodeURIComponent(teamInvite.token)}&email=${encodeURIComponent(teamInvite.email)}`)}>Bağlantıyı kopyala</button></div>}<div className="modal-actions"><button type="button" className="button button-light" onClick={() => { setModal(''); setTeamInvite(null) }}>Kapat</button><button className="button button-primary">Davet kodu oluştur</button></div></form></Modal>}
@@ -381,24 +466,50 @@ function NewOrderModal({ close, customers, parts, onSubmit }: { close: () => voi
     <div className="modal-actions"><button type="button" className="button button-light" onClick={close}>Vazgeç</button><button className="button button-primary">İş emri oluştur <span>→</span></button></div>
   </form></Modal>
 }
-function QuickIntakeModal({ close, customers, vehicles, parts, technicians, onSubmit }: { close: () => void; customers: any[]; vehicles: any[]; parts: any[]; technicians: any[]; onSubmit: (e: FormEvent<HTMLFormElement>) => void }) {
+function QuickIntakeModal({ close, customers, vehicles, parts, technicians, onSubmit }: { close: () => void; customers: any[]; vehicles: any[]; parts: any[]; technicians: any[]; onSubmit: (e: FormEvent<HTMLFormElement>, idempotencyKey: string) => Promise<boolean> }) {
   const [customerMode, setCustomerMode] = useState<'existing' | 'new'>('existing')
   const [vehicleMode, setVehicleMode] = useState<'existing' | 'new'>('new')
   const [customerId, setCustomerId] = useState('')
   const [customerSearch, setCustomerSearch] = useState('')
   const [vehicleSearch, setVehicleSearch] = useState('')
+  const [newPhone, setNewPhone] = useState('')
+  const [newEmail, setNewEmail] = useState('')
   const [lineType, setLineType] = useState('Labor')
   const [complaint, setComplaint] = useState('')
   const [lineDescription, setLineDescription] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [submitError, setSubmitError] = useState('')
+  const submission = useRef({ signature: '', key: '' })
   const customerVehicles = vehicles.filter(v => v.customerId === customerId && (!vehicleSearch || `${v.plate} ${v.vin} ${v.make} ${v.model}`.toLowerCase().includes(vehicleSearch.toLowerCase())))
   const filteredCustomers = customers.filter(c => !customerSearch || `${c.name} ${c.phone} ${c.email}`.toLowerCase().includes(customerSearch.toLowerCase()))
+  const normalizedPhone = newPhone.replace(/\D/g, '')
+  const normalizedEmail = newEmail.trim().toLowerCase()
+  const possibleDuplicates = customerMode === 'new' ? customers.filter(c =>
+    (normalizedPhone.length >= 7 && String(c.phone || '').replace(/\D/g, '') === normalizedPhone) ||
+    (normalizedEmail.includes('@') && String(c.email || '').trim().toLowerCase() === normalizedEmail)
+  ) : []
+  const submitForm = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (busy) return
+    setSubmitError('')
+    const fields: string[] = []
+    new FormData(e.currentTarget).forEach((value, name) => fields.push(`${name}:${value instanceof File ? `${value.name}:${value.size}:${value.lastModified}` : String(value)}`))
+    const signature = JSON.stringify(fields)
+    if (submission.current.signature !== signature) submission.current = { signature, key: crypto.randomUUID() }
+    setBusy(true)
+    try {
+      const succeeded = await onSubmit(e, submission.current.key)
+      if (!succeeded) setSubmitError('Kayıt tamamlanamadı. Bilgileri kontrol edip tekrar deneyin; formunuz korunuyor.')
+    } catch (error) { setSubmitError(error instanceof Error ? error.message : 'Kayıt tamamlanamadı. Formunuz korunuyor.') }
+    finally { setBusy(false) }
+  }
   const presets = [['Periyodik bakım', 'Periyodik bakım talebi', 'Periyodik bakım işçiliği'], ['Arıza tespiti', 'Arıza tespiti talebi', 'Arıza tespit işçiliği'], ['Fren', 'Fren sistemi kontrolü / onarımı', 'Fren sistemi işçiliği'], ['Lastik', 'Lastik ve basınç kontrolü', 'Lastik işçiliği']]
-  return <Modal title="Hızlı araç kabulü" close={close} wide><form className="modal-form intake-form" onSubmit={onSubmit}>
+  return <Modal title="Hızlı araç kabulü" close={close} wide><form className="modal-form intake-form" onSubmit={e => void submitForm(e)}>
     <input type="hidden" name="customerMode" value={customerMode} /><input type="hidden" name="vehicleMode" value={vehicleMode} />
     <div className="intake-steps"><span className="step-active">1 <b>Müşteri & araç</b></span><i /><span className="step-active">2 <b>Kabul bilgileri</b></span><i /><span className="step-active">3 <b>İş emri</b></span></div>
     <div className="form-section-title"><span>01</span><div><b>Müşteri ve araç</b><small>Plaka, VIN veya telefonla hızlıca bulun</small></div></div>
     <div className="segmented"><button type="button" className={customerMode === 'existing' ? 'selected' : ''} onClick={() => { setCustomerMode('existing'); setVehicleMode('new') }}>Kayıtlı müşteri</button><button type="button" className={customerMode === 'new' ? 'selected' : ''} onClick={() => { setCustomerMode('new'); setVehicleMode('new'); setCustomerId('') }}>Yeni müşteri</button></div>
-    {customerMode === 'existing' ? <><label>Müşteri ara<input value={customerSearch} onChange={e => setCustomerSearch(e.target.value)} placeholder="Ad veya telefon numarası" /></label><label>Müşteri<select name="customerId" required value={customerId} onChange={e => setCustomerId(e.target.value)}><option value="">Müşteri seçin</option>{filteredCustomers.map(c => <option key={c.id} value={c.id}>{c.name} · {c.phone || 'telefon yok'}</option>)}</select></label></> : <div className="form-grid"><label>Ad soyad<input name="customerName" required placeholder="Müşteri adı" /></label><label>Telefon<input name="phone" placeholder="05xx xxx xx xx" /></label><label>E-posta<input name="email" type="email" placeholder="ornek@servis.com" /></label></div>}
+    {customerMode === 'existing' ? <><label>Müşteri ara<input value={customerSearch} onChange={e => setCustomerSearch(e.target.value)} placeholder="Ad veya telefon numarası" /></label><label>Müşteri<select name="customerId" required value={customerId} onChange={e => setCustomerId(e.target.value)}><option value="">Müşteri seçin</option>{filteredCustomers.map(c => <option key={c.id} value={c.id}>{c.name} · {c.phone || 'telefon yok'}</option>)}</select></label></> : <><div className="form-grid"><label>Ad soyad<input name="customerName" required placeholder="Müşteri adı" /></label><label>Telefon<input name="phone" value={newPhone} onChange={e => setNewPhone(e.target.value)} placeholder="05xx xxx xx xx" /></label><label>E-posta<input name="email" type="email" value={newEmail} onChange={e => setNewEmail(e.target.value)} placeholder="ornek@servis.com" /></label></div>{possibleDuplicates.length > 0 && <div className="duplicate-suggestions" role="status"><b>Benzer müşteri kayıtları bulundu</b><small>Aynı telefon veya e-posta kullanılıyor. İsterseniz mevcut kaydı seçin; hiçbir kayıt otomatik birleştirilmez.</small>{possibleDuplicates.map(c => <button type="button" key={c.id} className="button button-light button-small" onClick={() => { setCustomerId(c.id); setCustomerSearch(''); setCustomerMode('existing'); setVehicleMode('new') }}>{c.name}{c.phone ? ` · ${c.phone}` : ''} — mevcut müşteriyi kullan</button>)}</div>}</>}
     {customerMode === 'existing' && <><div className="segmented"><button type="button" className={vehicleMode === 'existing' ? 'selected' : ''} disabled={!customerVehicles.length} onClick={() => setVehicleMode('existing')}>Kayıtlı araç</button><button type="button" className={vehicleMode === 'new' ? 'selected' : ''} onClick={() => setVehicleMode('new')}>Yeni araç</button></div>{vehicleMode === 'existing' && <><label>Araç ara<input value={vehicleSearch} onChange={e => setVehicleSearch(e.target.value)} placeholder="Plaka veya şasi numarası" /></label><label>Araç<select name="vehicleId" required defaultValue=""><option value="">Araç seçin</option>{customerVehicles.map(v => <option key={v.id} value={v.id}>{v.plate} · {v.make} {v.model} {v.vin ? `· ${v.vin}` : ''}</option>)}</select></label></>}</>}
     {vehicleMode === 'new' && <div className="form-grid"><label>Plaka<input name="plate" required placeholder="34 ABC 123" /></label><label>Şasi no (VIN)<input name="vin" placeholder="İsteğe bağlı" /></label><label>Marka<input name="make" placeholder="Örn. Renault" /></label><label>Model<input name="model" placeholder="Örn. Clio" /></label><label>Model yılı<input name="modelYear" type="number" min="1950" max="2035" placeholder="2022" /></label></div>}
     <label>Kilometre<input name="mileage" type="number" min="0" placeholder="128500" /></label>
@@ -407,7 +518,8 @@ function QuickIntakeModal({ close, customers, vehicles, parts, technicians, onSu
     <div className="form-grid"><label className="span-two">Müşteri şikâyeti<input name="complaint" value={complaint} onChange={e => setComplaint(e.target.value)} placeholder="Araç kabulünde aktarılan şikâyet" /></label><label className="span-two">Hasar / kabul notu<input name="damage" placeholder="Görülen hasar ve teslim alınan eşyalar" /></label><label className="span-two">Servis içi not <span className="optional">Müşteriye gösterilmez</span><input name="internalNotes" placeholder="Usta veya servis ekibi için" /></label><label className="span-two">İlk durum fotoğrafları<input name="intakePhotos" type="file" accept="image/jpeg,image/png,image/webp" multiple /><small>Fotoğraflar başlangıçta servis içinde kalır; araç sahibiyle paylaşım daha sonra seçilir.</small></label></div>
     <div className="form-section-title section-gap"><span>03</span><div><b>İş emri ve sorumlu usta</b><small>İlk teklif satırını ve atamayı kontrol edin</small></div></div>
     <div className="form-grid"><label>Usta ataması<select name="assignedUserId" defaultValue=""><option value="">Henüz atanmadı</option>{technicians.map(t => <option key={t.userId} value={t.userId}>{t.displayName}</option>)}</select></label><label>İşlem türü<select name="lineType" value={lineType} onChange={e => setLineType(e.target.value)}><option value="Labor">İşçilik</option><option value="Part">Parça</option></select></label>{lineType === 'Part' && <label>Stoktan parça<select name="partId" defaultValue=""><option value="">Parça seçin</option>{parts.map(p => <option key={p.id} value={p.id}>{p.sku} · {p.name} ({p.quantityOnHand})</option>)}</select></label>}<label className="span-two">İlk iş kalemi<input name="lineDescription" value={lineDescription} onChange={e => setLineDescription(e.target.value)} required placeholder="Örn. Periyodik bakım işçiliği" /></label><label>Miktar<input name="quantity" required type="number" min="0.001" step="0.001" defaultValue="1" /></label><label>Birim fiyat (₺)<input name="unitPrice" required type="number" min="0" step="0.01" defaultValue="0" /></label></div>
-    <div className="modal-actions"><button type="button" className="button button-light" onClick={close}>Vazgeç</button><button className="button button-primary"><CarFront size={17} /> Kabulü tamamla ve iş emri aç</button></div>
+    {submitError && <div className="form-error" role="alert">{submitError}</div>}
+    <div className="modal-actions"><button type="button" className="button button-light" disabled={busy} onClick={close}>Vazgeç</button><button className="button button-primary" disabled={busy}><CarFront size={17} /> {busy ? 'Kaydediliyor…' : 'Kabulü tamamla ve iş emri aç'}</button></div>
   </form></Modal>
 }
 

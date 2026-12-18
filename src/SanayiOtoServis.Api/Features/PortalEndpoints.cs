@@ -162,7 +162,7 @@ public static class PortalEndpoints
             var customer = await db.Customers.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.TenantId == business.Id && x.Email != null && x.Email.ToLower() == email);
             if (customer is null || !await db.CustomerVehicles.IgnoreQueryFilters().AnyAsync(x => x.TenantId == business.Id && x.CustomerId == customer.Id && x.VehicleId == request.VehicleId))
                 return Results.BadRequest(new { message = "Bu servis müşterisi olarak hesabınız doğrulanamadı. Servisten portal daveti isteyin." });
-            var appointment = new Appointment { TenantId = business.Id, CustomerId = customer.Id, VehicleId = request.VehicleId, StartsAt = request.StartsAt, Reason = request.Reason.Trim() };
+            var appointment = new Appointment { TenantId = business.Id, CustomerId = customer.Id, VehicleId = request.VehicleId, StartsAt = request.StartsAt.ToUniversalTime(), Reason = request.Reason.Trim() };
             db.Appointments.Add(appointment);
             await db.SaveChangesAsync();
             return Results.Created($"/api/v1/appointments/{appointment.Id}", new { appointment.Id, appointment.StartsAt, appointment.Status });

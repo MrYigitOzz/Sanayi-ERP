@@ -106,6 +106,8 @@ public enum WorkLineType { Labor, Part }
 public sealed class WorkOrder : TenantEntity
 {
     public string Number { get; set; } = "";
+    public string? IntakeIdempotencyKey { get; set; }
+    public string? IntakePayloadHash { get; set; }
     public Guid CustomerId { get; set; }
     public Guid VehicleId { get; set; }
     public Guid? AssignedUserId { get; set; }
