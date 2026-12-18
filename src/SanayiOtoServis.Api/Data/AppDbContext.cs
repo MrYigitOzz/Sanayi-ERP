@@ -9,6 +9,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
 
     public DbSet<Business> Businesses => Set<Business>();
     public DbSet<UserAccount> Users => Set<UserAccount>();
+    public DbSet<AccountPasswordSecret> AccountPasswordSecrets => Set<AccountPasswordSecret>();
     public DbSet<Membership> Memberships => Set<Membership>();
     public DbSet<TeamInvite> TeamInvites => Set<TeamInvite>();
     public DbSet<Customer> Customers => Set<Customer>();
@@ -45,6 +46,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
     protected override void OnModelCreating(ModelBuilder b)
     {
         b.Entity<UserAccount>().HasIndex(x => x.Email).IsUnique();
+        b.Entity<AccountPasswordSecret>().HasIndex(x => x.UserId).IsUnique();
         b.Entity<Business>().HasIndex(x => x.Slug).IsUnique();
         b.Entity<Membership>().HasIndex(x => new { x.TenantId, x.UserId }).IsUnique();
         b.Entity<TeamInvite>().HasIndex(x => x.TokenHash).IsUnique();
@@ -99,6 +101,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
         b.Entity<StockMovement>().Property(x => x.QuantityDelta).HasPrecision(14, 3);
         b.Entity<StockReceiptLine>().Property(x => x.Quantity).HasPrecision(14, 3);
         b.Entity<CashEntry>().Property(x => x.Amount).HasPrecision(14, 2);
+        b.Entity<CashEntry>().HasIndex(x => new { x.TenantId, x.SourceKey }).IsUnique().HasFilter("\"SourceKey\" IS NOT NULL");
+        b.Entity<WorkOrderActivity>().Property(x => x.Quantity).HasPrecision(14, 3);
         b.Entity<BillingPeriod>().Property(x => x.Amount).HasPrecision(14, 2);
         b.Entity<Invoice>().Property(x => x.Amount).HasPrecision(14, 2);
         b.Entity<Payment>().Property(x => x.Amount).HasPrecision(14, 2);

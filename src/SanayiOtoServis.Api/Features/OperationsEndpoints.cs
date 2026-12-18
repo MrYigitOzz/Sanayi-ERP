@@ -154,11 +154,52 @@ public static class OperationsEndpoints
             return Results.Ok(await q.OrderBy(x => x.StartsAt).Join(db.Customers, a => a.CustomerId, c => c.Id, (a, c) => new { a.Id, a.CustomerId, customer = c.CompanyName ?? (c.LastName == "" ? c.FirstName : c.FirstName + " " + c.LastName), c.Phone, a.VehicleId, a.StartsAt, a.Reason, a.Status }).Take(200).ToListAsync());
         });
 
-        shop.MapPost("/appointments", async (AppointmentRequest request, AppDbContext db) =>
+        shop.MapGet("/appointments/availability", async (DateOnly date, Guid? vehicleId, AppDbContext db, TenantScope scope) =>
+        {
+            var business = await db.Businesses.AsNoTracking().SingleOrDefaultAsync(x => x.Id == scope.TenantId);
+            if (business is null) return Results.NotFound();
+            return Results.Ok(await AppointmentAvailability.GetDayAsync(db, business.Id, business, date, vehicleId));
+        });
+
+        shop.MapGet("/appointments/settings", async (AppDbContext db, TenantScope scope) =>
+        {
+            var business = await db.Businesses.AsNoTracking().SingleOrDefaultAsync(x => x.Id == scope.TenantId);
+            return business is null ? Results.NotFound() : Results.Ok(new AppointmentSettingsDto(
+                business.AppointmentOpenTime, business.AppointmentCloseTime, business.AppointmentSlotMinutes,
+                business.AppointmentCapacityPerSlot, business.AppointmentWorkingDays));
+        }).RequireAuthorization("Manager");
+
+        shop.MapPut("/appointments/settings", async (AppointmentSettingsRequest request, AppDbContext db, TenantScope scope) =>
+        {
+            if (!TimeOnly.TryParseExact(request.OpenTime?.Trim(), ["HH:mm", "H:mm"], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var open) ||
+                !TimeOnly.TryParseExact(request.CloseTime?.Trim(), ["HH:mm", "H:mm"], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var close))
+                return Results.BadRequest(new { message = "Açılış ve kapanış saatleri SS:dd biçiminde olmalı." });
+            if (close <= open) return Results.BadRequest(new { message = "Kapanış saati açılıştan sonra olmalı." });
+            if (request.SlotMinutes is < 15 or > 240) return Results.BadRequest(new { message = "Randevu aralığı 15–240 dakika arasında olmalı." });
+            if (request.CapacityPerSlot is < 1 or > 20) return Results.BadRequest(new { message = "Aynı saatte kapasite 1–20 arasında olmalı." });
+            var days = request.WorkingDays.Where(x => x is >= 1 and <= 7).Distinct().OrderBy(x => x).ToList();
+            if (days.Count == 0) return Results.BadRequest(new { message = "En az bir çalışma günü seçin." });
+            var business = await db.Businesses.SingleOrDefaultAsync(x => x.Id == scope.TenantId);
+            if (business is null) return Results.NotFound();
+            business.AppointmentOpenTime = open.ToString("HH:mm");
+            business.AppointmentCloseTime = close.ToString("HH:mm");
+            business.AppointmentSlotMinutes = request.SlotMinutes;
+            business.AppointmentCapacityPerSlot = request.CapacityPerSlot;
+            business.AppointmentWorkingDays = string.Join(",", days);
+            await db.SaveChangesAsync();
+            return Results.Ok(new AppointmentSettingsDto(business.AppointmentOpenTime, business.AppointmentCloseTime, business.AppointmentSlotMinutes, business.AppointmentCapacityPerSlot, business.AppointmentWorkingDays));
+        }).RequireAuthorization("Manager");
+
+        shop.MapPost("/appointments", async (AppointmentRequest request, AppDbContext db, TenantScope scope) =>
         {
             if (request.StartsAt <= DateTimeOffset.UtcNow || string.IsNullOrWhiteSpace(request.Reason)) return Results.BadRequest(new { message = "Gelecekte bir randevu zamanı ve açıklama gerekli." });
             if (!await db.CustomerVehicles.AnyAsync(x => x.CustomerId == request.CustomerId && x.VehicleId == request.VehicleId)) return Results.BadRequest(new { message = "Müşteri ile araç eşleşmiyor." });
-            var appointment = new Appointment { CustomerId = request.CustomerId, VehicleId = request.VehicleId, StartsAt = request.StartsAt.ToUniversalTime(), Reason = request.Reason.Trim() };
+            var business = await db.Businesses.SingleOrDefaultAsync(x => x.Id == scope.TenantId);
+            if (business is null) return Results.NotFound();
+            var check = await AppointmentAvailability.CheckAsync(db, business.Id, business, request.StartsAt, request.VehicleId);
+            if (!check.Available)
+                return Results.Conflict(new { code = "appointment_slot_full", message = AppointmentAvailability.AlternativeMessage(check.Alternatives), alternatives = check.Alternatives });
+            var appointment = new Appointment { CustomerId = request.CustomerId, VehicleId = request.VehicleId, StartsAt = check.Slot!.StartsAt, Reason = request.Reason.Trim() };
             db.Appointments.Add(appointment);
             await db.SaveChangesAsync();
             return Results.Created($"/api/v1/appointments/{appointment.Id}", new { appointment.Id, appointment.StartsAt, appointment.Status });
@@ -169,6 +210,13 @@ public static class OperationsEndpoints
             if (request.Status is not ("Scheduled" or "Arrived" or "Cancelled" or "NoShow")) return Results.BadRequest(new { message = "Randevu durumu geçersiz." });
             var appointment = await db.Appointments.SingleOrDefaultAsync(x => x.Id == id);
             if (appointment is null) return Results.NotFound();
+            if (request.Status == "Scheduled" && appointment.Status != "Scheduled")
+            {
+                var business = await db.Businesses.SingleOrDefaultAsync(x => x.Id == appointment.TenantId);
+                if (business is null) return Results.NotFound();
+                var check = await AppointmentAvailability.CheckAsync(db, business.Id, business, appointment.StartsAt, appointment.VehicleId);
+                if (!check.Available) return Results.Conflict(new { code = "appointment_slot_full", message = AppointmentAvailability.AlternativeMessage(check.Alternatives), alternatives = check.Alternatives });
+            }
             appointment.Status = request.Status;
             await db.SaveChangesAsync();
             return Results.Ok(new { appointment.Id, appointment.Status });
@@ -179,7 +227,23 @@ public static class OperationsEndpoints
             var q = db.CashEntries.AsNoTracking();
             if (from.HasValue) q = q.Where(x => x.EntryDate >= from.Value);
             if (to.HasValue) q = q.Where(x => x.EntryDate <= to.Value);
-            return Results.Ok(await q.OrderByDescending(x => x.EntryDate).Take(250).ToListAsync());
+            var rows = await q.OrderByDescending(x => x.EntryDate).ThenByDescending(x => x.CreatedAt).Take(250).ToListAsync();
+            var orderIds = rows.Where(x => x.WorkOrderId.HasValue).Select(x => x.WorkOrderId!.Value).Distinct().ToList();
+            var orders = await (from workOrder in db.WorkOrders.AsNoTracking()
+                                join customer in db.Customers.AsNoTracking() on workOrder.CustomerId equals customer.Id
+                                join vehicle in db.Vehicles.AsNoTracking() on workOrder.VehicleId equals vehicle.Id
+                                where orderIds.Contains(workOrder.Id)
+                                select new { workOrder.Id, workOrder.Number, customer = customer.CompanyName ?? (customer.LastName == "" ? customer.FirstName : customer.FirstName + " " + customer.LastName), vehicle.Plate }).ToListAsync();
+            return Results.Ok(rows.Select(x =>
+            {
+                var related = orders.FirstOrDefault(o => o.Id == x.WorkOrderId);
+                return new
+                {
+                    x.Id, x.Type, x.Category, x.Description, x.Amount, x.EntryDate, x.WorkOrderId, x.SourceKey,
+                    workOrderNumber = related?.Number, customerName = related?.customer, vehiclePlate = related?.Plate,
+                    automatic = x.SourceKey is not null
+                };
+            }));
         }).RequireAuthorization("Finance");
 
         shop.MapPost("/cash-entries", async (CashEntryRequest request, AppDbContext db) =>
@@ -222,7 +286,7 @@ public static class OperationsEndpoints
                 var attempt = payment is null ? null : attempts.FirstOrDefault(x => x.PaymentId == payment.Id);
                 return new { invoice.Id, invoice.Number, invoice.Amount, invoice.Currency, invoice.status, invoice.IssuedAt, invoice.DueAt, paymentStatus = payment?.Status.ToString(), checkoutUrl = attempt?.CheckoutUrl };
             }).ToList();
-            return Results.Ok(new { subscription.Status, subscription.MonthlyPrice, subscription.Currency, subscription.TrialStartsAt, subscription.TrialEndsAt, renewalDay = 5, graceDays = 3, invoices });
+            return Results.Ok(new { subscription.Status, subscription.PlanCode, planName = SubscriptionPlans.NameOf(subscription.PlanCode), subscription.BaseMonthlyPrice, subscription.MonthlyPrice, subscription.Currency, subscription.TrialStartsAt, subscription.TrialEndsAt, renewalDay = 5, graceDays = 3, invoices });
         }).RequireAuthorization("Finance");
 
         shop.MapPost("/billing/invoices/{invoiceId:guid}/checkout", async (Guid invoiceId, AppDbContext db, IPaymentGateway gateway, CancellationToken ct) =>
@@ -275,4 +339,6 @@ public sealed record StockReceiptRequest(string IdempotencyKey, List<StockReceip
 public sealed record StockReceiptLineRequest(Guid PartId, decimal Quantity);
 public sealed record AppointmentRequest(Guid CustomerId, Guid VehicleId, DateTimeOffset StartsAt, string Reason);
 public sealed record AppointmentStatusRequest(string Status);
+public sealed record AppointmentSettingsDto(string OpenTime, string CloseTime, int SlotMinutes, int CapacityPerSlot, string WorkingDays);
+public sealed record AppointmentSettingsRequest(string OpenTime, string CloseTime, int SlotMinutes, int CapacityPerSlot, List<int> WorkingDays);
 public sealed record CashEntryRequest(string Type, string Category, string Description, decimal Amount, DateOnly? EntryDate, Guid? WorkOrderId);

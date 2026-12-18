@@ -1,8 +1,20 @@
 # Servis360 — Sanayi Oto Servis ERP
 
-Bağımsız sanayi oto servisleri için tenant izolasyonlu, çevrim içi SaaS başlangıç ürünü. Servis paneli ve araç sahibi portalı aynı ASP.NET Core API'yi kullanır; portal yanıtları ayrı ve kısıtlı DTO'lardan oluşur.
+Bağımsız sanayi oto servisleri için tenant izolasyonlu, çevrim içi SaaS. Servis paneli ve araç sahibi portalı aynı ASP.NET Core API'yi kullanır; portal yanıtları ayrı ve kısıtlı DTO'lardan oluşur.
 
-## Başlatma
+## Öne çıkanlar
+
+- İşletme, ekip/rol, müşteri ve araç kayıtları; plaka geçmişi ve VIN zorunluluğu olmadan kalıcı araç kimliği.
+- İş emri, işçilik/parça satırları, onay, kalite kontrolü, teslim ve otomatik gelir kaydı.
+- Randevu müsaitliği, kapasite kontrollü portal randevusu ve dolu saatlerde alternatif öneriler.
+- Stok kartı, depo hareketi, mal kabul ve iş emrinde parça kullanımında atomik stok düşümü.
+- Portal daveti, araç sahibi hesabı, güncel servis iş emri, paylaşılan servis geçmişi ve süreli/geri alınabilir erişim izni.
+- Plaka ile hızlı kabul; araç sahibine 7 gün geçerli, tek kullanımlık sahiplenme bağlantısı.
+- Platform sahibi tarafından işletme/hesap açma; şifreli parola kasası, parola görüntüleme, sıfırlama ve denetim kayıtlı destek girişi.
+- Abonelik denemesi, fatura/ödeme denemeleri, imzalı webhook ve gecikme sonrası salt okunur erişim.
+- PWA: telefona/tablete kurulabilir, çevrimdışı uygulama kabuğu; API yanıtları önbelleğe alınmaz.
+
+## Yerel geliştirme
 
 Docker Desktop veya Docker Engine ile proje kökünde:
 
@@ -13,57 +25,166 @@ docker compose up --build
 
 - Web: `http://localhost:8081`
 - API sağlık kontrolü: `http://localhost:8080/api/v1/health`
-- Geliştirme modu doğrudan: `dotnet run --project src/SanayiOtoServis.Api`
+- API doğrudan: `dotnet run --project src/SanayiOtoServis.Api`
 - Web geliştirme sunucusu: `cd web; npm install; npm run dev` (API `localhost:8080` adresinde olmalı)
 - Yerel yedek: `.\scripts\backup.ps1` (PostgreSQL dump'ı, özel belgeler ve veri koruma anahtarlarını birlikte alır).
 
-Yeni işletme hesabı e-posta, işletme kısa adı ve en az 12 karakterli parolayla açılır. 30 günlük deneme başlangıcı işletme kaydıyla başlar.
+Yerel `.env` dosyasında `ASPNETCORE_ENVIRONMENT=Development` bırakılabilir. Telefonla aynı ağdan test edecekseniz `WEB_BIND=0.0.0.0` ayarlayın; varsayılan olarak web portu yalnızca `127.0.0.1` üzerinde dinlenir.
 
-`.env.example` yerel geliştirme içindir. Üretime geçerken `POSTGRES_PASSWORD` ve `PAYMENT_WEBHOOK_SECRET` için güçlü sırlar belirleyin, `ASPNETCORE_ENVIRONMENT=Production` ve gerçek `CLIENT_ORIGIN` kullanın, TLS'i reverse proxy'de zorunlu kılın; API portu yalnızca localhost'a bağlanır.
+> Genel `/register` ucu kapalıdır. Yeni işletme ve çalışan hesapları yalnızca platform sahibi tarafından açılır. Araç sahibi portalı ve ekip üyeliği yalnızca tek kullanımlık davet bağlantısıyla açılabilir.
 
-## V1 kapsamı
+## Üretim kurulumu (VPS / Docker)
 
-- İşletme kaydı, çalışan hesabı için üyelik/rol temeli, HTTP-only oturum çerezi ve her istekte sunucu tarafı tenant kapsamı.
-- Müşteri/araç kartları; plaka geçmişi ve VIN zorunluluğu olmadan kalıcı araç kimliği.
-- İş emri, işçilik/parça satırları, onay ve durum geçmişi. `Tamamlandı` ile `Teslim edildi` ayrı durumlardır.
-- Parça kartı, depo hareketi ve iş emri `İşlemde` durumuna geçerken atomik, yinelenmeye karşı korumalı stok düşümü.
-- Randevu, basit kasa kaydı, operasyon raporu ve düşük stok görünümü.
-- Portal daveti, araç sahibi hesabı, güncel servis iş emri, paylaşılan servis geçmişi ve kapsamı/süresi geri alınabilen servis erişim izni.
-- Abonelik deneme süresi, her ayın 5'i yenileme, ilk kısmi dönem orantısı, ayın 1'i ve deneme bitiş hatırlatmaları, fatura/ödeme denemesi kayıtları, imzalı webhook ve gecikme sonrası salt okunur erişim.
-- E-posta hatırlatmaları transactional outbox'a alınır ve SMTP ortam değişkenleri sağlanırsa gönderilir.
-- İş emri/araç fotoğrafları PDF/JPEG/PNG/WebP olarak, uygulama web kökü dışında 10 MB sınırıyla tutulur; TLS aktarım güvenliği ve özel disk yolu kullanılır.
-- Ekip üyeleri tek kullanımlı davetle ayrı hesap açar. Owner/Manager ekip yönetir; finans kayıtları ve abonelik Owner/Manager/Accountant rolüyle sınırlandırılır.
-- Docker ile API + React web + PostgreSQL yerel dağıtımı.
+### 1. Sunucu ve DNS
 
-## Güvenlik ve gizlilik
+- Ubuntu 24.04 LTS benzeri bir VPS, en az 2 vCPU / 4 GB RAM / 40 GB SSD önerilir.
+- Docker Engine ve Compose plugin kurun.
+- Alan adını (örn. `erp.example.com`) sunucunun genel IP'sine yönlendirin; 80 ve 443 portlarını açın.
+- PostgreSQL portunu internete açmayın. Compose yalnızca `127.0.0.1:5433` dinler.
 
-- Tenant tabloları EF Core global sorgu filtresi ile etkin işletmeye göre daraltılır. Yazarken tenant uyuşmazlığı reddedilir.
-- Portalda araç sahipliği doğrulanmış davetle başlar. Portal geçmişi yalnızca araç sahibinin araçları için yayımlanmış özetleri döndürür; servis içi notlar, maliyetler ve başka müşteri bilgileri DTO'lara dahil edilmez.
-- Bir servis, başka işletmelerin geçmişini ancak etkin araç sahibi izni varsa görebilir. İzin belirli servise, araca ve bitiş tarihine bağlıdır; iptal anında erişimi kapanır.
-- Hassas erişim çapraz tenant `IgnoreQueryFilters` sorgularında ayrıca açık tenant, sahiplik, ilişki ve izin kontrolleri yapılır.
-- Üretimde çerezler Secure/HttpOnly/SameSite=Lax olur. TLS, reverse proxy önünde zorunludur. Gizli anahtarları `.env`'de tutup depoya göndermeyin.
+### 2. Sırlar ve ortam
+
+```bash
+cp .env.example .env
+nano .env
+chmod 600 .env
+```
+
+Mutlaka değiştirin:
+
+```dotenv
+POSTGRES_PASSWORD=<uzun-rastgele-sır>
+ASPNETCORE_ENVIRONMENT=Production
+CLIENT_ORIGIN=https://erp.example.com
+PLATFORM_OWNER_EMAIL=owner@example.com
+PLATFORM_OWNER_PASSWORD=<en-az-12-karakter-benzersiz-parola>
+PLATFORM_LOGIN_LOCAL_ONLY=true
+WEB_BIND=127.0.0.1
+WEB_PORT=8081
+```
+
+- `CLIENT_ORIGIN` tam HTTPS adresi olmalıdır; birden fazla origin virgülle ayrılır.
+- Üretimde çerezler `Secure` olur. HTTPS olmadan giriş çalışmaz.
+- `PLATFORM_OWNER_*` yalnızca ilk platform sahibini oluşturur. Hesap oluştuktan sonra `PLATFORM_OWNER_PASSWORD` satırını `.env`'den kaldırıp `docker compose up -d` ile yeniden başlatabilirsiniz; mevcut hesabın parolası değişmez.
+- `PLATFORM_LOGIN_LOCAL_ONLY=true` platform yöneticisi girişini yalnızca loopback ve özel ağ adreslerine kısıtlar. Varsayılan olarak açık bırakın.
+- `.env` dosyasını asla depoya eklemeyin.
+
+### 3. Servisi başlatma
+
+```bash
+docker compose up -d --build
+docker compose ps
+curl -fsS http://127.0.0.1:8081/api/v1/health
+```
+
+API açılışta şemayı `EnsureCreated` + idempotent migration adımlarıyla hazırlar ve platform sahibini oluşturur. İlk açılış loglarını izleyin:
+
+```bash
+docker compose logs -f api
+```
+
+### 4. HTTPS
+
+Host üzerinde Nginx + Certbot ile TLS sonlandırma önerilir:
+
+```bash
+sudo apt install nginx certbot python3-certbot-nginx
+sudo cp deploy/host-nginx-https.conf.example /etc/nginx/sites-available/servis360
+sudo ln -s /etc/nginx/sites-available/servis360 /etc/nginx/sites-enabled/servis360
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d erp.example.com
+```
+
+Örnek dosyadaki `erp.example.com` ve sertifika yollarını kendi alan adınıza göre düzenleyin. Certbot sonrası HTTP otomatik HTTPS'e yönlenir. `deploy/nginx.conf` konteyner içi HTTP sunucusudur; TLS sonlandırmayı host Nginx yapar. Alternatif olarak Caddy/Traefik kullanabilirsiniz; `X-Forwarded-Proto` başlığını mutlaka iletin.
+
+### 5. İlk giriş ve işletme açma
+
+1. Platform yöneticisi girişi yayınlanan alan adında görünmez; API de bu girişi yalnızca loopback/özel ağdan kabul eder. İlk kurulumu sunucunun kendisinden veya ofis ağından yapın.
+2. Uzaktan ilk kurulum gerekiyorsa `.env` içinde geçici olarak `PLATFORM_LOGIN_LOCAL_ONLY=false` ve `VITE_SHOW_PLATFORM_LOGIN=true` ayarlayıp `docker compose up -d --build` çalıştırın. Kurulum bitince iki değeri de kaldırıp yeniden başlatın.
+3. Giriş ekranında **Platform yöneticisi girişi** bağlantısını seçin.
+4. `PLATFORM_OWNER_EMAIL` / `PLATFORM_OWNER_PASSWORD` ile girin.
+5. **İşletme oluştur** ile servis hesabını ve sahip hesabını açın; planı seçip liste fiyatı üzerinden özel indirim uygulayın.
+6. Üretilen geçici parolayı kopyalayıp işletme sahibine güvenli bir kanaldan iletin.
+7. Gerekirse işletme satırından kullanıcı ekleyin, parolayı yeniden görüntüleyin veya sıfırlayın.
+8. Destek için **Destek girişi** kullanılabilir; bu işlem denetim kaydına yazılır. Destek oturumundan çıkış yaptığınızda önceki platform veya ekip hesabınıza dönersiniz.
+
+### 6. Güncelleme
+
+```bash
+# Önce yedek alın
+docker compose exec -T db pg_dump -U oto_servis oto_servis | gzip > backup-$(date +%F-%H%M).sql.gz
+tar -czf data-$(date +%F-%H%M).tar.gz data/documents data/keys
+
+docker compose build --pull
+docker compose up -d
+docker compose logs -f api
+curl -fsS https://erp.example.com/api/v1/health
+```
+
+Migration'lar idempotenttir; yine de her sürüm öncesi yedek ve staging geri yükleme testi yapın.
+
+### 7. Yedekleme ve geri yükleme
+
+- Veritabanı: günlük `pg_dump`; saklama süresi ve şifreleme politikası belirleyin.
+- `data/documents`: servis belgeleri ve araç fotoğrafları.
+- `data/keys`: ASP.NET Data Protection anahtar halkası. **Bu dizin kaybolursa kasada saklanan parolalar okunamaz** (sıfırlama gerekir) ve açık oturumlar geçersiz olur. Veritabanıyla birlikte yedekleyin.
+- Geri yükleme sonrası giriş, belge indirme, portal sahiplenme ve platform parola görüntülemeyi test edin.
+
+### 8. Mobil / PWA
+
+- HTTPS zorunludur; telefonda tarayıcı menüsünden **Ana ekrana ekle** ile kurulabilir.
+- Servis çalışanı kamera ile barkod tarama kullanabilir; Nginx `Permissions-Policy` ayarında `camera=(self)` açıktır.
+- Servis çalışanı alanında kamera erişimi yalnızca kullanıcı izniyle ve HTTPS altında çalışır.
+- Çevrimdışıyken yalnızca uygulama kabuğu açılır; iş emri/stok işlemleri için bağlantı gerekir. API yanıtları service worker tarafından önbelleğe alınmaz.
+
+## Hesap ve parola modeli
+
+- Genel kayıt kapalıdır; hesaplar platform sahibi tarafından açılır.
+- Parolalar ASP.NET `PasswordHasher` ile hash'lenir. Ayrıca destek amacıyla şifreli `AccountPasswordSecret` kasası tutulur; kasa ASP.NET Data Protection anahtarlarıyla şifrelenir.
+- Parola görüntüleme ve sıfırlama platform panelinden yapılır ve `AuditEvent` olarak kaydedilir.
+- Sıfırlama `SessionStamp` değerini yeniler; kullanıcının açık oturumları sonraki istekte kapanır.
+- Platform sahibi başka bir platform sahibinin parolasını göremez/sıfırlayamaz.
+- Parolalar hiçbir zaman log'a, tarayıcı `localStorage`'ına veya API yanıtı dışındaki bir yere yazılmaz. Geçici parolayı kopyaladıktan sonra güvenli kanaldan iletin.
+
+## Araç sahibi veri kontrolü
+
+- Servis, plaka/VIN ile anında iş emri açabilir; araç sahibi henüz hesap açmamış olabilir.
+- İş emri detayından veya hızlı kabul sonucundan 7 gün geçerli, tek kullanımlık sahiplenme bağlantısı üretilir.
+- Bağlantı e-posta ile sınırlandırılabilir. Araç sahibi yeni hesap açabilir veya mevcut hesabıyla giriş yapıp aracı hesabına bağlayabilir.
+- Sahiplenme sonrası araç, portalda görünür; servis geçmişi için 1/7/30/90 gün veya süresiz paylaşım izni verilebilir, belge paylaşımı ayrıca seçilir.
+- Servis içi notlar, maliyetler ve diğer müşterilerin bilgileri portal DTO'larına dahil edilmez.
 
 ## Yapılandırma
 
 | Değişken | Açıklama |
 | --- | --- |
-| `POSTGRES_PASSWORD` | PostgreSQL parolası; örnek yerel parola yalnızca geliştirme içindir. |
-| `BILLING_MONTHLY_PRICE_TRY` | Yeni aboneliklerde baz alınan aylık paket ücreti. Pilot fiyatı görüşmelerle belirlenmelidir. |
-| `PAYMENT_WEBHOOK_SECRET` | HMAC-SHA256 webhook imzası için sağlayıcı sırrı. Sağlayıcıya özgü checkout adaptörü `IPaymentGateway` üzerinden eklenmelidir. |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_ENABLE_SSL` | Hatırlatma/outbox e-postaları için SMTP. SMTP tanımlanmadıysa hatırlatmalar gönderilmeden kuyrukta kalır. |
-| `DOCUMENT_STORAGE_PATH`, `DATA_PROTECTION_PATH` | Özel dosyalar ve oturum çerezi anahtar halkası için kalıcı, uygulama dışı disk dizinleri. Compose yerel `./data` dizinlerini bağlar; bu dizinleri veritabanı yedeğiyle birlikte yedekleyin. |
-| `CLIENT_ORIGIN` | API'ye izin verilen tarayıcı origin'i; reverse proxy aynı origin kullanır. |
+| `POSTGRES_PASSWORD` | PostgreSQL parolası; üretimde güçlü ve benzersiz olmalı. |
+| `ASPNETCORE_ENVIRONMENT` | Üretimde `Production`; `Secure` çerez ve hata ayrıntısı davranışını etkiler. |
+| `CLIENT_ORIGIN` | API'ye izinli tarayıcı origin'i; HTTPS adresi, virgülle çoklu değer. |
+| `PLATFORM_OWNER_EMAIL`, `PLATFORM_OWNER_PASSWORD` | İlk platform sahibi hesabının açılışta oluşturulması. İkisi birlikte gerekir. |
+| `PLATFORM_LOGIN_LOCAL_ONLY` | `true` iken platform yöneticisi girişi yalnızca loopback/özel ağdan kabul edilir. Varsayılan `true`; yalnızca ek bir erişim kapısı varsa kapatın. |
+| `VITE_SHOW_PLATFORM_LOGIN` | Web derlemesinde platform giriş bağlantısını zorla gösterir (`true`) veya gizler (`false`). Boş bırakılırsa yalnızca localhost/özel IP üzerinde görünür. |
+| `WEB_BIND`, `WEB_PORT`, `API_PORT` | Yerel port yayınları. Üretimde web'i `127.0.0.1` üzerinde bırakıp TLS proxy kullanın. |
+| `PAYMENT_WEBHOOK_SECRET` | HMAC-SHA256 webhook imzası için sağlayıcı sırrı. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_ENABLE_SSL` | Davet/hatırlatma e-postaları. Tanımlanmazsa iletiler outbox'ta bekler. |
+| `DOCUMENT_STORAGE_PATH`, `DATA_PROTECTION_PATH` | Özel belgeler ve anahtar halkası için kalıcı disk dizinleri. Compose `./data` altını bağlar. |
 
-`BILLING_MONTHLY_PRICE_TRY=0` iken deneme sonrasında abonelik otomatik ücret üretmez; fiyatı belirleyip `.env`'e yazmadan gerçek ücretli pilot başlatmayın. Ödeme sağlayıcısı bağlı değilken fatura kaydı oluşur, checkout isteği açıkça 503 döner ve başarısız tahsilat webhook'u/üç günlük salt okunur kuralı çalışır.
+Abonelik aylık ücreti işletme oluşturulurken seçilen planın liste fiyatı ve varsa özel indirimle belirlenir. Aylık ücreti 0 olan kayıtlarda deneme sonrasında otomatik ücret üretilmez. Ödeme sağlayıcısı bağlı değilken checkout ucu 503 döner; fatura ve ödeme denemesi kayıtları oluşur.
 
-Ödeme sağlayıcısı ve resmî e-Fatura/e-Arşiv kesim entegrasyonu sağlayıcı/muhasebeci doğrulamasına bırakılmıştır. Varsayılan ödeme adaptörü tahsilat başlatmaz; fatura ve ödeme denemesi kayıtlarını açar, webhook uç noktası hazırdır. Üretimde ücretli abonelik açmadan önce sağlayıcı adaptörü, fiyat ve resmî fatura akışı tamamlanmalıdır.
+## Veritabanı ve ölçekleme notları
 
-## Veritabanı, dosya ve işletim notları
+- Şema, `EnsureCreated` sonrasında `Data/Migrations` altındaki idempotent SQL migration'larıyla güncellenir. Gerçek müşteri verisi öncesi staging'de migration ve geri yükleme provası yapın.
+- Uygulama tek API örneği ve yerel disk storage için tasarlanmıştır. Yatay ölçeklemede `IDocumentStorage` için object storage adaptörü, paylaşılan Data Protection anahtar deposu ve oturum/rate-limit için dağıtık altyapı gerekir.
+- `docker compose down -v` veritabanı hacmini siler; yedek almadan çalıştırmayın.
+- Tam muhasebe, e-Fatura/e-Arşiv, çevrim dışı eşitleme, WhatsApp destek kanalı, yapay zekâ arıza analizi ve tedarikçi pazaryeri kapsam dışıdır.
 
-İlk çalıştırmada API boş veritabanı için `EnsureCreated` kullanır. Bu, geliştirme/pilot başlangıç şemasını kurar; mevcut şemayı sürümleyip güncellemez. Gerçek müşteri verisiyle uzun ömürlü üretime geçmeden önce EF Core migration'ları ve kontrollü migration release adımı eklenmelidir. `docker compose down -v` veritabanı hacmini siler; yedek alınmadan çalıştırmayın.
+## Kabul öncesi kontrol listesi
 
-Yedek dosyalarını erişimi kısıtlı yerde saklayın; üretime çıkmadan önce database dump'ını ayrı bir PostgreSQL'e, dosyaları ve anahtarları da beraberine alarak staging ortamına geri yükleyip oturum ve belge erişimini doğrulayın. Bu geri yükleme çalıştırması yapılmadı.
-
-Dosya storage'ı bugün kalıcı yerel disk adaptörüdür; yatay ölçekli üretim için aynı `IDocumentStorage` arayüzüne özel object storage adaptörü takılmalıdır. Tam muhasebe, e-Fatura/e-Arşiv, çevrim dışı eşitleme, yerel mobil/masaüstü uygulamaları, yapay zekâ arıza analizi ve tedarikçi pazaryeri V1'e dahil değildir.
-
-KVKK/sözleşme incelemesi tamamlanmadan gerçek araç sahibi verisiyle servisler arası geçmiş pilotu başlatmayın. Hedef pilot doğrulaması: 3–5 servis, 50 servis ziyareti, zorunlu alanlarda %90 tamlık ve en az 5 servisler arası izinli geçmiş kullanımı.
+- [ ] HTTPS ve `CLIENT_ORIGIN` doğru; HTTP otomatik HTTPS'e yönleniyor.
+- [ ] Güçlü PostgreSQL parolası; DB portu internete kapalı.
+- [ ] Platform sahibi girişi ve işletme açma test edildi.
+- [ ] Parola görüntüleme/sıfırlama ve destek girişi denetim kaydında görünüyor.
+- [ ] Plaka ile hızlı kabul → sahiplenme bağlantısı → portal hesabı → servis geçmişi akışı test edildi.
+- [ ] `data/keys` ve `data/documents` yedeği alınıyor; geri yükleme provası yapıldı.
+- [ ] Mobil kurulum ve kamera/barkod tarama HTTPS altında test edildi.
+- [ ] KVKK/sözleşme metinleri ve gerçek veriyle pilot onayı tamamlandı.

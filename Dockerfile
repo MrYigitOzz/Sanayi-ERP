@@ -14,6 +14,8 @@ ENTRYPOINT ["dotnet", "SanayiOtoServis.Api.dll"]
 
 FROM node:24-alpine AS web-build
 WORKDIR /web
+ARG VITE_SHOW_PLATFORM_LOGIN=
+ENV VITE_SHOW_PLATFORM_LOGIN=$VITE_SHOW_PLATFORM_LOGIN
 COPY web/package*.json ./
 RUN npm ci --no-audit --no-fund
 COPY web/ ./

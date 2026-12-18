@@ -23,6 +23,11 @@ public sealed class Business
     public string? PostalCode { get; set; }
     public string? Phone { get; set; }
     public string TimeZone { get; set; } = "Europe/Istanbul";
+    public string AppointmentOpenTime { get; set; } = "09:00";
+    public string AppointmentCloseTime { get; set; } = "18:00";
+    public int AppointmentSlotMinutes { get; set; } = 30;
+    public int AppointmentCapacityPerSlot { get; set; } = 2;
+    public string AppointmentWorkingDays { get; set; } = "1,2,3,4,5,6";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
@@ -33,10 +38,23 @@ public sealed class UserAccount
     public string PasswordHash { get; set; } = "";
     public string FirstName { get; set; } = "";
     public string LastName { get; set; } = "";
+    public bool IsPlatformOwner { get; set; }
+    public string SessionStamp { get; set; } = Guid.NewGuid().ToString("N");
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
     [NotMapped]
     public string DisplayName => $"{FirstName} {LastName}".Trim();
+}
+
+public sealed class AccountPasswordSecret
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid UserId { get; set; }
+    public string ProtectedPassword { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public Guid? CreatedByUserId { get; set; }
+    public Guid? UpdatedByUserId { get; set; }
 }
 
 public sealed class Membership : TenantEntity
@@ -170,6 +188,8 @@ public sealed class WorkOrderActivity : TenantEntity
     public bool ShareWithOwner { get; set; }
     public int? DueAtMileage { get; set; }
     public DateTimeOffset? DueAt { get; set; }
+    public Guid? PartId { get; set; }
+    public decimal Quantity { get; set; } = 1;
 }
 
 public sealed class VehicleMileageReading : TenantEntity
@@ -287,6 +307,7 @@ public sealed class CashEntry : TenantEntity
     public decimal Amount { get; set; }
     public DateOnly EntryDate { get; set; } = DateOnly.FromDateTime(DateTime.UtcNow);
     public Guid? WorkOrderId { get; set; }
+    public string? SourceKey { get; set; }
 }
 
 public enum SubscriptionStatus { Trial, Active, PastDue, ReadOnly, Cancelled }
@@ -295,6 +316,8 @@ public enum PaymentStatus { Pending, Succeeded, Failed, Refunded }
 
 public sealed class Subscription : TenantEntity
 {
+    public string PlanCode { get; set; } = "starter";
+    public decimal BaseMonthlyPrice { get; set; }
     public decimal MonthlyPrice { get; set; }
     public string Currency { get; set; } = "TRY";
     public SubscriptionStatus Status { get; set; } = SubscriptionStatus.Trial;

@@ -14,3 +14,9 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { failed: bool
 }
 
 createRoot(document.getElementById('root')!).render(<React.StrictMode><AppErrorBoundary><App /></AppErrorBoundary></React.StrictMode>)
+
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('/sw.js').catch(error => console.warn('Servis çalışanı kaydedilemedi', error))
+  })
+}

@@ -4,6 +4,7 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using SanayiOtoServis.Api.Data;
@@ -18,12 +19,18 @@ var connectionString = builder.Configuration.GetConnectionString("Main")
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<TenantScope>();
 builder.Services.AddSingleton<IDocumentStorage, LocalPrivateDocumentStorage>();
+builder.Services.AddSingleton<PasswordVaultService>();
 var dataProtectionPath = builder.Configuration["DATA_PROTECTION_PATH"];
-if (!string.IsNullOrWhiteSpace(dataProtectionPath))
+if (string.IsNullOrWhiteSpace(dataProtectionPath))
+    dataProtectionPath = Path.Combine(builder.Environment.ContentRootPath, ".data-protection-keys");
+Directory.CreateDirectory(dataProtectionPath);
+builder.Services.AddDataProtection().PersistKeysToFileSystem(new DirectoryInfo(dataProtectionPath)).SetApplicationName("SanayiOtoServis");
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
-    Directory.CreateDirectory(dataProtectionPath);
-    builder.Services.AddDataProtection().PersistKeysToFileSystem(new DirectoryInfo(dataProtectionPath)).SetApplicationName("SanayiOtoServis");
-}
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Clear();
+});
 builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connectionString));
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddAuthentication("app-cookie").AddCookie("app-cookie", options =>
@@ -36,11 +43,24 @@ builder.Services.AddAuthentication("app-cookie").AddCookie("app-cookie", options
     options.SlidingExpiration = true;
     options.Events.OnRedirectToLogin = context => { context.Response.StatusCode = StatusCodes.Status401Unauthorized; return Task.CompletedTask; };
     options.Events.OnRedirectToAccessDenied = context => { context.Response.StatusCode = StatusCodes.Status403Forbidden; return Task.CompletedTask; };
+}).AddCookie("support-return", options =>
+{
+    // Keeps the platform operator's own principal while a support session is active so that
+    // logging out of the support session restores the previous account instead of the login screen.
+    options.Cookie.Name = "oto-servis-support-return";
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SameSite = SameSiteMode.Lax;
+    options.Cookie.SecurePolicy = builder.Environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+    options.ExpireTimeSpan = TimeSpan.FromHours(12);
+    options.SlidingExpiration = false;
+    options.Events.OnRedirectToLogin = context => { context.Response.StatusCode = StatusCodes.Status401Unauthorized; return Task.CompletedTask; };
+    options.Events.OnRedirectToAccessDenied = context => { context.Response.StatusCode = StatusCodes.Status403Forbidden; return Task.CompletedTask; };
 });
 builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("Shop", policy => policy.RequireAuthenticatedUser().RequireClaim("app_role", "Shop").RequireClaim("tenant_id"));
     options.AddPolicy("Portal", policy => policy.RequireAuthenticatedUser().RequireClaim("app_role", "Portal"));
+    options.AddPolicy("PlatformOwner", policy => policy.RequireAuthenticatedUser().RequireClaim("platform_owner", "true"));
     options.AddPolicy("Manager", policy => policy.RequireAuthenticatedUser().RequireAssertion(context => context.User.HasClaim("app_role", "Shop") && context.User.FindFirst("membership_role")?.Value is "Owner" or "Manager"));
     options.AddPolicy("Finance", policy => policy.RequireAuthenticatedUser().RequireAssertion(context => context.User.HasClaim("app_role", "Shop") && context.User.FindFirst("membership_role")?.Value is "Owner" or "Manager" or "Accountant"));
 });
@@ -57,6 +77,7 @@ builder.Services.AddHostedService<EmailOutboxWorker>();
 builder.Services.AddSingleton<IPaymentGateway, UnconfiguredPaymentGateway>();
 
 var app = builder.Build();
+app.UseForwardedHeaders();
 app.UseExceptionHandler(error => error.Run(async context =>
 {
     var exception = context.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
@@ -103,16 +124,31 @@ app.Use(async (context, next) =>
     tenant.TenantId = Guid.TryParse(tenantClaim, out var tenantId) ? tenantId : null;
     var userClaim = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
     tenant.UserId = Guid.TryParse(userClaim, out var userId) ? userId : null;
-    if (context.User.FindFirstValue("app_role") == "Shop" && !context.Request.Path.StartsWithSegments("/api/v1/auth") && tenant.TenantId is Guid activeTenant && tenant.UserId is Guid activeUser)
+
+    if (!context.Request.Path.StartsWithSegments("/api/v1/auth") && tenant.UserId is Guid activeUser)
     {
         var db = context.RequestServices.GetRequiredService<AppDbContext>();
-        var member = await db.Memberships.IgnoreQueryFilters().AnyAsync(x => x.TenantId == activeTenant && x.UserId == activeUser && x.IsActive, context.RequestAborted);
-        if (!member)
+        var stamp = context.User.FindFirstValue("session_stamp");
+        var sessionValid = !string.IsNullOrWhiteSpace(stamp) && await db.Users.AsNoTracking()
+            .AnyAsync(x => x.Id == activeUser && x.SessionStamp == stamp, context.RequestAborted);
+        if (!sessionValid)
         {
             await context.SignOutAsync("app-cookie");
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            await context.Response.WriteAsJsonAsync(new { message = "İşletme üyeliğiniz kaldırılmış veya devre dışı bırakılmış." }, context.RequestAborted);
+            await context.Response.WriteAsJsonAsync(new { message = "Oturumunuzun süresi doldu. Lütfen yeniden giriş yapın." }, context.RequestAborted);
             return;
+        }
+
+        if (context.User.FindFirstValue("app_role") == "Shop" && tenant.TenantId is Guid activeTenant)
+        {
+            var member = await db.Memberships.IgnoreQueryFilters().AnyAsync(x => x.TenantId == activeTenant && x.UserId == activeUser && x.IsActive, context.RequestAborted);
+            if (!member)
+            {
+                await context.SignOutAsync("app-cookie");
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(new { message = "İşletme üyeliğiniz kaldırılmış veya devre dışı bırakılmış." }, context.RequestAborted);
+                return;
+            }
         }
     }
     await next();
@@ -155,7 +191,9 @@ api.MapGet("/me", (HttpContext context) => Results.Ok(new
     email = context.User.FindFirstValue(ClaimTypes.Email),
     role = context.User.FindFirstValue("app_role"),
     tenantId = context.User.FindFirstValue("tenant_id"),
-    membershipRole = context.User.FindFirstValue("membership_role")
+    membershipRole = context.User.FindFirstValue("membership_role"),
+    platformOwner = context.User.HasClaim("platform_owner", "true"),
+    supportSession = context.User.HasClaim(x => x.Type == "support_actor_id")
 })).RequireAuthorization();
 api.MapAuthEndpoints();
 api.MapWorkshopEndpoints();
@@ -163,6 +201,7 @@ api.MapOperationsEndpoints();
 api.MapTeamEndpoints();
 api.MapPortalEndpoints();
 api.MapProfileEndpoints();
+api.MapPlatformEndpoints();
 PaymentWebhookEndpoints.Map(api);
 
 await using (var scope = app.Services.CreateAsyncScope())
@@ -170,6 +209,7 @@ await using (var scope = app.Services.CreateAsyncScope())
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await db.Database.EnsureCreatedAsync();
     await db.Database.MigrateAsync();
+    await PlatformOwnerSeeder.SeedAsync(scope.ServiceProvider, app.Configuration, app.Logger);
 }
 
 app.Run();

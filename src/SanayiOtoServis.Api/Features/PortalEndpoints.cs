@@ -153,6 +153,28 @@ public static class PortalEndpoints
                                      select new { grant.Id, grant.VehicleId, vehicle.Plate, shop = business.Name, business.Slug, grant.GrantedAt, grant.ExpiresAt, grant.RevokedAt, grant.IncludeDocuments }).ToListAsync());
         });
 
+        portal.MapPost("/claims", async (PortalClaimRequest request, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.Token)) return Results.BadRequest(new { message = "Bağlantı kodu gerekli." });
+            var userId = UserId(user);
+            var account = await db.Users.SingleAsync(x => x.Id == userId);
+            var invite = await db.PortalInvites.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.TokenHash == AuthEndpoints.HashToken(request.Token.Trim()));
+            if (invite is null) return Results.BadRequest(new { message = "Bağlantı geçersiz veya süresi dolmuş." });
+            var error = await AuthEndpoints.RedeemPortalInviteAsync(db, invite, account, account.Email);
+            if (error is not null) return Results.Conflict(new { message = error });
+            await db.SaveChangesAsync();
+            var vehicle = await db.Vehicles.AsNoTracking().SingleOrDefaultAsync(x => x.Id == invite.VehicleId);
+            var business = await db.Businesses.AsNoTracking().SingleOrDefaultAsync(x => x.Id == invite.TenantId);
+            return Results.Ok(new
+            {
+                invite.VehicleId,
+                invite.TenantId,
+                plate = vehicle?.Plate,
+                shop = business?.Name,
+                message = "Araç hesabınıza bağlandı. Servis geçmişinizi görüntüleyebilirsiniz."
+            });
+        });
+
         portal.MapPost("/history-grants", async (HistoryGrantRequest request, ClaimsPrincipal user, AppDbContext db) =>
         {
             var userId = UserId(user);
@@ -176,6 +198,15 @@ public static class PortalEndpoints
             return Results.NoContent();
         });
 
+        portal.MapGet("/shops/{slug}/availability", async (string slug, DateOnly date, Guid? vehicleId, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var business = await db.Businesses.AsNoTracking().SingleOrDefaultAsync(x => x.Slug == AuthEndpoints.NormalizeSlug(slug));
+            if (business is null) return Results.NotFound(new { message = "Servis bulunamadı." });
+            if (vehicleId.HasValue && !await db.VehicleOwnerships.AnyAsync(x => x.VehicleId == vehicleId.Value && x.UserId == UserId(user) && x.ValidTo == null))
+                return Results.Forbid();
+            return Results.Ok(await AppointmentAvailability.GetDayAsync(db, business.Id, business, date, vehicleId));
+        });
+
         portal.MapPost("/appointments", async (PortalAppointmentRequest request, ClaimsPrincipal user, AppDbContext db) =>
         {
             var userId = UserId(user);
@@ -187,10 +218,13 @@ public static class PortalEndpoints
             var customer = await db.Customers.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.TenantId == business.Id && x.Email != null && x.Email.ToLower() == email);
             if (customer is null || !await db.CustomerVehicles.IgnoreQueryFilters().AnyAsync(x => x.TenantId == business.Id && x.CustomerId == customer.Id && x.VehicleId == request.VehicleId))
                 return Results.BadRequest(new { message = "Bu servis müşterisi olarak hesabınız doğrulanamadı. Servisten portal daveti isteyin." });
-            var appointment = new Appointment { TenantId = business.Id, CustomerId = customer.Id, VehicleId = request.VehicleId, StartsAt = request.StartsAt.ToUniversalTime(), Reason = request.Reason.Trim() };
+            var check = await AppointmentAvailability.CheckAsync(db, business.Id, business, request.StartsAt, request.VehicleId);
+            if (!check.Available)
+                return Results.Conflict(new { code = "appointment_slot_full", message = AppointmentAvailability.AlternativeMessage(check.Alternatives), alternatives = check.Alternatives });
+            var appointment = new Appointment { TenantId = business.Id, CustomerId = customer.Id, VehicleId = request.VehicleId, StartsAt = check.Slot!.StartsAt, Reason = request.Reason.Trim(), Status = "Scheduled" };
             db.Appointments.Add(appointment);
             await db.SaveChangesAsync();
-            return Results.Created($"/api/v1/appointments/{appointment.Id}", new { appointment.Id, appointment.StartsAt, appointment.Status });
+            return Results.Created($"/api/v1/appointments/{appointment.Id}", new { appointment.Id, appointment.StartsAt, appointment.Status, accepted = true, message = "Randevunuz servis müsaitliğine göre onaylandı." });
         });
 
         portal.MapGet("/appointments", async (ClaimsPrincipal user, AppDbContext db) =>
@@ -232,6 +266,7 @@ public static class PortalEndpoints
     private static Guid UserId(ClaimsPrincipal user) => Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
 }
 
+public sealed record PortalClaimRequest(string Token);
 public sealed record HistoryGrantRequest(Guid VehicleId, string ShopSlug, DateTimeOffset? ExpiresAt, bool IncludeDocuments = false);
 public sealed record PortalAppointmentRequest(Guid VehicleId, string ShopSlug, DateTimeOffset StartsAt, string Reason);
 public sealed record WorkOrderApprovalRequest(bool Approved, string? Note);

@@ -28,11 +28,12 @@ public static class ProfileEndpoints
             var business = await db.Businesses.AsNoTracking().Where(x => x.Id == tenantId)
                 .Select(x => new { x.Name, x.Slug, x.Phone, x.City, x.District, x.AddressLine, x.PostalCode }).SingleOrDefaultAsync(ct);
             if (business is null) return Results.NotFound();
-            var subscription = await db.Subscriptions.AsNoTracking().Where(x => x.TenantId == tenantId).OrderByDescending(x => x.CreatedAt)
-                .Select(x => new { status = x.Status.ToString(), x.MonthlyPrice, x.Currency, x.TrialEndsAt }).FirstOrDefaultAsync(ct);
+            var subscription = await db.Subscriptions.AsNoTracking().Where(x => x.TenantId == tenantId).OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(ct);
             return Results.Ok(new AccountProfileDto(profile.Id, profile.FirstName, profile.LastName, displayName, profile.Email, "Shop", membershipRole,
                 business.Name, business.Slug, business.Phone, business.City, business.District, business.AddressLine, business.PostalCode,
-                subscription?.status, subscription is null ? null : new AccountSubscriptionDto(subscription.status, subscription.MonthlyPrice, subscription.Currency, subscription.TrialEndsAt)));
+                subscription?.Status.ToString(), subscription is null ? null : new AccountSubscriptionDto(
+                    subscription.Status.ToString(), subscription.MonthlyPrice, subscription.Currency, subscription.TrialEndsAt,
+                    subscription.PlanCode, SubscriptionPlans.NameOf(subscription.PlanCode), subscription.BaseMonthlyPrice)));
         });
 
         account.MapPatch("/profile", async (AccountProfileUpdateRequest request, ClaimsPrincipal user, AppDbContext db, TenantScope scope, CancellationToken ct) =>
@@ -110,6 +111,6 @@ public static class ProfileEndpoints
 public sealed record AccountProfileDto(Guid UserId, string FirstName, string LastName, string DisplayName, string Email, string AppRole, string? MembershipRole,
     string? BusinessName, string? BusinessSlug, string? BusinessPhone, string? BusinessCity, string? BusinessDistrict, string? BusinessAddress, string? BusinessPostalCode,
     string? SubscriptionStatus, AccountSubscriptionDto? Subscription);
-public sealed record AccountSubscriptionDto(string Status, decimal MonthlyPrice, string Currency, DateTimeOffset TrialEndsAt);
+public sealed record AccountSubscriptionDto(string Status, decimal MonthlyPrice, string Currency, DateTimeOffset TrialEndsAt, string PlanCode = "starter", string? PlanName = null, decimal BaseMonthlyPrice = 0);
 public sealed record AccountProfileUpdateRequest(string? FirstName, string? LastName, string? BusinessName, string? Phone,
     string? BusinessCity, string? BusinessDistrict, string? BusinessAddress, string? BusinessPostalCode);

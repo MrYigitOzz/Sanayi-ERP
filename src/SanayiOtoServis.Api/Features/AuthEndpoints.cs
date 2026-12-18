@@ -1,7 +1,8 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
-using System.Globalization;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -18,63 +19,40 @@ public static class AuthEndpoints
     {
         var group = api.MapGroup("/auth");
 
-        group.MapPost("/register", async (RegisterRequest request, AppDbContext db, HttpContext http, IConfiguration configuration) =>
+        // Public self-service registration is intentionally closed. Accounts are provisioned by the
+        // platform owner (or by an existing tenant owner through a team invite).
+        group.MapPost("/register", () => Results.Json(new
         {
-            var email = NormalizeEmail(request.Email);
-            var firstName = request.FirstName?.Trim();
-            var lastName = request.LastName?.Trim();
-            var businessName = request.BusinessName?.Trim();
-            var city = request.BusinessCity?.Trim();
-            var district = request.BusinessDistrict?.Trim();
-            var addressLine = request.BusinessAddress?.Trim();
-            if (!IsValidEmail(email) || (request.Password?.Length ?? 0) < 12 || string.IsNullOrWhiteSpace(firstName) || string.IsNullOrWhiteSpace(lastName)
-                || string.IsNullOrWhiteSpace(businessName) || string.IsNullOrWhiteSpace(city) || string.IsNullOrWhiteSpace(district) || string.IsNullOrWhiteSpace(addressLine))
-                return Results.ValidationProblem(new Dictionary<string, string[]> { ["request"] = ["Geçerli e-posta, en az 12 karakterli parola, ad, soyad, işletme adı ve il/ilçe/açık adres gerekli."] });
-            if (firstName.Length > 80 || lastName.Length > 80 || businessName.Length > 160 || city.Length > 80 || district.Length > 80 || addressLine.Length > 300 || (request.BusinessPostalCode?.Trim().Length ?? 0) > 10)
-                return Results.ValidationProblem(new Dictionary<string, string[]> { ["request"] = ["Ad ve soyad en fazla 80, işletme adı 160, il/ilçe 80, açık adres 300, posta kodu 10 karakter olabilir."] });
+            message = "Hesap oluşturma kapatıldı. İşletme hesabınızı platform yöneticisinden talep edin."
+        }, statusCode: StatusCodes.Status403Forbidden)).RequireRateLimiting("auth");
 
-            var slug = NormalizeSlug(request.Slug ?? businessName);
-            if (string.IsNullOrWhiteSpace(slug)) return Results.BadRequest(new { message = "İşletme kısa adı geçersiz." });
-            if (await db.Users.AnyAsync(x => x.Email == email) || await db.Businesses.AnyAsync(x => x.Slug == slug))
-                return Results.Conflict(new { message = "E-posta veya işletme kısa adı zaten kullanılıyor." });
-
-            var now = DateTimeOffset.UtcNow;
-            var business = new Business
-            {
-                Name = businessName, Slug = slug, City = city, District = district, AddressLine = addressLine,
-                PostalCode = string.IsNullOrWhiteSpace(request.BusinessPostalCode) ? null : request.BusinessPostalCode.Trim(),
-                Phone = request.Phone?.Trim()
-            };
-            var user = new UserAccount { Email = email, FirstName = firstName, LastName = lastName };
-            user.PasswordHash = Hasher.HashPassword(user, request.Password!);
-            db.Businesses.Add(business);
-            db.Users.Add(user);
-            db.Memberships.Add(new Membership { TenantId = business.Id, UserId = user.Id, Role = "Owner" });
-            var configuredPrice = decimal.TryParse(configuration["BILLING_MONTHLY_PRICE_TRY"], NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedPrice) && parsedPrice >= 0 ? parsedPrice : 0m;
-            db.Subscriptions.Add(new Subscription { TenantId = business.Id, TrialStartsAt = now, TrialEndsAt = now.AddDays(30), MonthlyPrice = configuredPrice, Status = SubscriptionStatus.Trial });
-            await db.SaveChangesAsync();
-            await SignIn(http, user, "Shop", business.Id, "Owner");
-            return Results.Created("/api/v1/me", new
-            {
-                userId = user.Id, displayName = user.DisplayName, firstName = user.FirstName, lastName = user.LastName,
-                businessId = business.Id, businessName = business.Name, businessSlug = slug,
-                businessCity = business.City, businessDistrict = business.District, businessAddress = business.AddressLine,
-                role = "Owner", trialEndsAt = now.AddDays(30)
-            });
-        }).RequireRateLimiting("auth");
-
-        group.MapPost("/login", async (LoginRequest request, AppDbContext db, HttpContext http) =>
+        group.MapPost("/login", async (LoginRequest request, AppDbContext db, HttpContext http, IConfiguration configuration) =>
         {
             var email = NormalizeEmail(request.Email);
             var user = await db.Users.SingleOrDefaultAsync(x => x.Email == email);
             if (user is null || Hasher.VerifyHashedPassword(user, user.PasswordHash, request.Password) == PasswordVerificationResult.Failed)
                 return Results.Unauthorized();
 
-            if (string.Equals(request.Mode, "portal", StringComparison.OrdinalIgnoreCase))
+            var platformMode = string.Equals(request.Mode, "platform", StringComparison.OrdinalIgnoreCase);
+            var portalMode = string.Equals(request.Mode, "portal", StringComparison.OrdinalIgnoreCase);
+
+            if (platformMode || (user.IsPlatformOwner && !portalMode && string.IsNullOrWhiteSpace(request.TenantSlug)))
+            {
+                if (!user.IsPlatformOwner) return Results.Unauthorized();
+                if (!IsPlatformLoginAllowed(http, configuration))
+                    return Results.Json(new { message = "Platform yöneticisi girişi yalnızca yerel ağdan yapılabilir." }, statusCode: StatusCodes.Status403Forbidden);
+                await SignIn(http, user, "PlatformOwner", null, platformOwner: true);
+                return Results.Ok(new
+                {
+                    userId = user.Id, user.DisplayName, user.Email, role = "PlatformOwner", platformOwner = true
+                });
+            }
+
+            if (portalMode)
             {
                 if (!await db.VehicleOwnerships.AnyAsync(x => x.UserId == user.Id && x.ValidTo == null)) return Results.Unauthorized();
                 await SignIn(http, user, "Portal", null);
-                return Results.Ok(new { userId = user.Id, user.DisplayName, role = "Portal" });
+                return Results.Ok(new { userId = user.Id, user.DisplayName, user.Email, role = "Portal", platformOwner = false });
             }
 
             var slug = NormalizeSlug(request.TenantSlug ?? "");
@@ -84,29 +62,62 @@ public static class AuthEndpoints
                 .SingleOrDefaultAsync(x => x.b.Slug == slug);
             if (membership is null) return Results.Unauthorized();
             await SignIn(http, user, "Shop", membership.m.TenantId, membership.m.Role);
-            return Results.Ok(new { userId = user.Id, user.DisplayName, businessName = membership.b.Name, businessSlug = membership.b.Slug, role = membership.m.Role });
+            return Results.Ok(new { userId = user.Id, user.DisplayName, user.Email, businessName = membership.b.Name, businessSlug = membership.b.Slug, role = membership.m.Role, platformOwner = user.IsPlatformOwner });
         }).RequireRateLimiting("auth");
 
         group.MapPost("/portal-register", async (PortalRegisterRequest request, AppDbContext db, HttpContext http) =>
         {
+            var email = NormalizeEmail(request.Email);
             var firstName = request.FirstName?.Trim();
             var lastName = request.LastName?.Trim();
-            if ((request.Password?.Length ?? 0) < 12 || !IsValidEmail(NormalizeEmail(request.Email)) || string.IsNullOrWhiteSpace(request.InviteToken) || string.IsNullOrWhiteSpace(firstName) || string.IsNullOrWhiteSpace(lastName))
+            if ((request.Password?.Length ?? 0) < 12 || !IsValidEmail(email) || string.IsNullOrWhiteSpace(request.InviteToken) || string.IsNullOrWhiteSpace(firstName) || string.IsNullOrWhiteSpace(lastName))
                 return Results.BadRequest(new { message = "Geçerli e-posta, ad, soyad, davet kodu ve en az 12 karakterli parola gerekli." });
-            var tokenHash = HashToken(request.InviteToken);
-            var invite = await db.PortalInvites.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.TokenHash == tokenHash);
-            if (invite is null || invite.RedeemedAt != null || invite.ExpiresAt <= DateTimeOffset.UtcNow || invite.Email != NormalizeEmail(request.Email))
-                return Results.BadRequest(new { message = "Davet bağlantısı geçersiz, süresi dolmuş veya e-posta ile eşleşmiyor." });
-            if (await db.Users.AnyAsync(x => x.Email == invite.Email)) return Results.Conflict(new { message = "Bu e-posta ile bir hesap zaten var. Portal girişi yapın." });
+            if (firstName.Length > 80 || lastName.Length > 80)
+                return Results.BadRequest(new { message = "Ad ve soyad en fazla 80 karakter olabilir." });
 
-            var user = new UserAccount { Email = invite.Email, FirstName = firstName, LastName = lastName };
+            var invite = await db.PortalInvites.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.TokenHash == HashToken(request.InviteToken));
+            if (invite is null || invite.RedeemedAt != null || invite.ExpiresAt <= DateTimeOffset.UtcNow)
+                return Results.BadRequest(new { message = "Davet bağlantısı geçersiz veya süresi dolmuş." });
+            if (!string.IsNullOrWhiteSpace(invite.Email) && invite.Email != email)
+                return Results.BadRequest(new { message = "Davet bağlantısı farklı bir e-posta adresi için oluşturulmuş." });
+            if (await db.Users.AnyAsync(x => x.Email == email))
+                return Results.Conflict(new { code = "account_exists", message = "Bu e-posta ile bir hesap zaten var. Giriş yapıp aynı bağlantıyı kullanarak aracı hesabınıza bağlayabilirsiniz." });
+
+            var user = new UserAccount { Email = email, FirstName = firstName, LastName = lastName };
             user.PasswordHash = Hasher.HashPassword(user, request.Password!);
             db.Users.Add(user);
-            db.VehicleOwnerships.Add(new VehicleOwnership { VehicleId = invite.VehicleId, UserId = user.Id, VerificationSource = "VerifiedShopInvite" });
-            invite.RedeemedAt = DateTimeOffset.UtcNow;
+
+            var claimError = await RedeemPortalInviteAsync(db, invite, user, email);
+            if (claimError is not null) return Results.Conflict(new { message = claimError });
+
             await db.SaveChangesAsync();
             await SignIn(http, user, "Portal", null);
             return Results.Created("/api/v1/me", new { userId = user.Id, displayName = user.DisplayName, firstName = user.FirstName, lastName = user.LastName, role = "Portal" });
+        }).RequireRateLimiting("auth");
+
+        // Existing accounts (for example a workshop employee who is also a vehicle owner) can claim
+        // a vehicle with their current credentials. Portal login alone cannot start this flow because
+        // an active vehicle ownership is required after sign-in.
+        group.MapPost("/portal-claim", async (PortalClaimLoginRequest request, AppDbContext db, HttpContext http) =>
+        {
+            var email = NormalizeEmail(request.Email);
+            if (!IsValidEmail(email) || string.IsNullOrWhiteSpace(request.Password) || string.IsNullOrWhiteSpace(request.InviteToken))
+                return Results.BadRequest(new { message = "Geçerli e-posta, parola ve bağlantı kodu gerekli." });
+
+            var user = await db.Users.SingleOrDefaultAsync(x => x.Email == email);
+            if (user is null || Hasher.VerifyHashedPassword(user, user.PasswordHash, request.Password) == PasswordVerificationResult.Failed)
+                return Results.Unauthorized();
+
+            var invite = await db.PortalInvites.IgnoreQueryFilters()
+                .SingleOrDefaultAsync(x => x.TokenHash == HashToken(request.InviteToken.Trim()));
+            if (invite is null) return Results.BadRequest(new { message = "Bağlantı geçersiz veya süresi dolmuş." });
+
+            var error = await RedeemPortalInviteAsync(db, invite, user, email);
+            if (error is not null) return Results.Conflict(new { message = error });
+
+            await db.SaveChangesAsync();
+            await SignIn(http, user, "Portal", null);
+            return Results.Ok(new { userId = user.Id, user.DisplayName, user.Email, role = "Portal", platformOwner = user.IsPlatformOwner });
         }).RequireRateLimiting("auth");
 
         group.MapPost("/team-register", async (TeamRegisterRequest request, AppDbContext db, HttpContext http) =>
@@ -130,22 +141,105 @@ public static class AuthEndpoints
             return Results.Created("/api/v1/me", new { userId = user.Id, displayName = user.DisplayName, firstName = user.FirstName, lastName = user.LastName, role = invite.Role, jobTitle = invite.JobTitle });
         }).RequireRateLimiting("auth");
 
-        group.MapPost("/logout", async (HttpContext http) => { await http.SignOutAsync(); return Results.NoContent(); });
+        group.MapPost("/logout", async (HttpContext http) =>
+        {
+            if (http.User.HasClaim(x => x.Type == "support_actor_id"))
+            {
+                var restored = await http.AuthenticateAsync("support-return");
+                if (restored.Succeeded && restored.Principal?.FindFirstValue(ClaimTypes.NameIdentifier) is not null)
+                {
+                    await http.SignOutAsync("support-return");
+                    await http.SignInAsync("app-cookie", restored.Principal);
+                    return Results.Ok(new { supportReturn = true, redirect = "/" });
+                }
+            }
+            await http.SignOutAsync("app-cookie");
+            await http.SignOutAsync("support-return");
+            return Results.NoContent();
+        });
         return group;
     }
 
-    public static async Task SignIn(HttpContext http, UserAccount user, string role, Guid? tenantId, string membershipRole = "")
+    /// <summary>
+    /// Links a vehicle to a portal user through a shop-created invite. Invites created for a known
+    /// e-mail are bound to that address; claim links created for plate-first intake have no e-mail
+    /// and adopt the e-mail of the first owner who redeems them.
+    /// </summary>
+    public static async Task<string?> RedeemPortalInviteAsync(AppDbContext db, PortalInvite invite, UserAccount user, string email)
+    {
+        if (invite.RedeemedAt != null)
+        {
+            var alreadyOwned = await db.VehicleOwnerships.AnyAsync(x => x.VehicleId == invite.VehicleId && x.UserId == user.Id && x.ValidTo == null);
+            return alreadyOwned ? null : "Bu bağlantı daha önce kullanılmış.";
+        }
+        if (invite.ExpiresAt <= DateTimeOffset.UtcNow) return "Bu bağlantının süresi dolmuş.";
+        if (!string.IsNullOrWhiteSpace(invite.Email) && invite.Email != email) return "Bağlantı farklı bir e-posta adresi için oluşturulmuş.";
+
+        var customer = await db.Customers.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.TenantId == invite.TenantId && x.Id == invite.CustomerId);
+        if (customer is null) return "Servis kaydı bulunamadı.";
+        if (!string.IsNullOrWhiteSpace(customer.Email) && customer.Email.Trim().ToLowerInvariant() != email)
+            return "Bu araç serviste farklı bir e-posta ile kayıtlı. Lütfen servisle iletişime geçin.";
+        var linked = await db.CustomerVehicles.IgnoreQueryFilters().AnyAsync(x => x.TenantId == invite.TenantId && x.CustomerId == invite.CustomerId && x.VehicleId == invite.VehicleId);
+        if (!linked) return "Araç bu servis müşterisine bağlı değil.";
+        if (!await db.Vehicles.AnyAsync(x => x.Id == invite.VehicleId)) return "Araç kaydı bulunamadı.";
+
+        if (string.IsNullOrWhiteSpace(customer.Email)) customer.Email = email;
+        if (!await db.VehicleOwnerships.AnyAsync(x => x.VehicleId == invite.VehicleId && x.UserId == user.Id && x.ValidTo == null))
+            db.VehicleOwnerships.Add(new VehicleOwnership { VehicleId = invite.VehicleId, UserId = user.Id, VerificationSource = "VerifiedShopInvite" });
+        invite.RedeemedAt = DateTimeOffset.UtcNow;
+        db.AuditEvents.Add(new AuditEvent
+        {
+            TenantId = invite.TenantId,
+            UserId = user.Id,
+            EntityType = "Vehicle",
+            EntityId = invite.VehicleId,
+            FieldName = "OwnerClaim",
+            AfterValue = email,
+            Reason = "Araç sahibi davet bağlantısıyla aracı ve servis geçmişini sahiplendi."
+        });
+        return null;
+    }
+
+    public static async Task SignIn(HttpContext http, UserAccount user, string role, Guid? tenantId, string membershipRole = "", bool platformOwner = false, Guid? supportActorId = null, bool clearSupportReturn = true)
     {
         var claims = new List<Claim>
         {
             new(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new(ClaimTypes.Name, user.DisplayName),
             new(ClaimTypes.Email, user.Email),
-            new("app_role", role)
+            new("app_role", role),
+            new("session_stamp", user.SessionStamp)
         };
         if (tenantId is Guid tenant) claims.Add(new Claim("tenant_id", tenant.ToString()));
         if (!string.IsNullOrWhiteSpace(membershipRole)) claims.Add(new Claim("membership_role", membershipRole));
+        if (platformOwner) claims.Add(new Claim("platform_owner", "true"));
+        if (supportActorId is Guid supportActor) claims.Add(new Claim("support_actor_id", supportActor.ToString()));
+        if (clearSupportReturn) await http.SignOutAsync("support-return");
         await http.SignInAsync("app-cookie", new ClaimsPrincipal(new ClaimsIdentity(claims, "app-cookie")));
+    }
+
+    /// <summary>
+    /// Platform administration is intentionally unavailable from the public internet. Loopback and
+    /// private/link-local addresses are accepted (local machine, office LAN, VPN). Set
+    /// PLATFORM_LOGIN_LOCAL_ONLY=false only when the deployment is protected by another gate.
+    /// </summary>
+    private static bool IsPlatformLoginAllowed(HttpContext http, IConfiguration configuration)
+    {
+        if (string.Equals(configuration["PLATFORM_LOGIN_LOCAL_ONLY"], "false", StringComparison.OrdinalIgnoreCase)) return true;
+        var ip = http.Connection.RemoteIpAddress;
+        if (ip is null) return false;
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (IPAddress.IsLoopback(ip)) return true;
+        if (ip.AddressFamily == AddressFamily.InterNetwork)
+        {
+            var bytes = ip.GetAddressBytes();
+            return bytes[0] == 10
+                || (bytes[0] == 172 && bytes[1] is >= 16 and <= 31)
+                || (bytes[0] == 192 && bytes[1] == 168)
+                || (bytes[0] == 169 && bytes[1] == 254);
+        }
+        return ip.AddressFamily == AddressFamily.InterNetworkV6
+            && (ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6UniqueLocal);
     }
 
     public static string NormalizeEmail(string value) => value.Trim().ToLowerInvariant();
@@ -161,4 +255,5 @@ public static class AuthEndpoints
 public sealed record RegisterRequest(string Email, string Password, string FirstName, string LastName, string BusinessName, string? Slug, string? Phone, string BusinessCity, string BusinessDistrict, string BusinessAddress, string? BusinessPostalCode);
 public sealed record LoginRequest(string Email, string Password, string? Mode, string? TenantSlug);
 public sealed record PortalRegisterRequest(string Email, string Password, string FirstName, string LastName, string InviteToken);
+public sealed record PortalClaimLoginRequest(string Email, string Password, string InviteToken);
 public sealed record TeamRegisterRequest(string Email, string Password, string FirstName, string LastName, string InviteToken);
