@@ -29,26 +29,40 @@ public static class WorkshopEndpoints
             if (!string.IsNullOrWhiteSpace(q))
             {
                 var search = q.Trim().ToLower();
-                query = query.Where(x => x.Name.ToLower().Contains(search) || (x.Phone != null && x.Phone.Contains(search)) || (x.Email != null && x.Email.ToLower().Contains(search)));
+                query = query.Where(x => x.FirstName.ToLower().Contains(search) || x.LastName.ToLower().Contains(search)
+                    || (x.CompanyName != null && x.CompanyName.ToLower().Contains(search))
+                    || (x.Phone != null && x.Phone.Contains(search)) || (x.Email != null && x.Email.ToLower().Contains(search)));
             }
-            return Results.Ok(await query.OrderBy(x => x.Name).Take(100).Select(x => new CustomerDto(x.Id, x.Name, x.Phone, x.Email, x.Notes)).ToListAsync());
+            var rows = await query.OrderBy(x => x.CompanyName).ThenBy(x => x.FirstName).ThenBy(x => x.LastName).Take(100)
+                .Select(x => new { x.Id, x.FirstName, x.LastName, x.CompanyName, x.Phone, x.Email, x.Notes }).ToListAsync();
+            return Results.Ok(rows.Select(x => new CustomerDto(x.Id, x.FirstName, x.LastName, x.CompanyName, CustomerDisplayName(x.FirstName, x.LastName, x.CompanyName), x.Phone, x.Email, x.Notes)).ToList());
         });
 
         shop.MapPost("/customers", async (CustomerRequest request, AppDbContext db) =>
         {
-            if (string.IsNullOrWhiteSpace(request.Name)) return Results.BadRequest(new { message = "Müşteri adı gerekli." });
-            var customer = new Customer { Name = request.Name.Trim(), Phone = request.Phone?.Trim(), Email = request.Email?.Trim().ToLowerInvariant(), Notes = request.Notes?.Trim() };
+            var firstName = request.FirstName?.Trim() ?? "";
+            var lastName = request.LastName?.Trim() ?? "";
+            var companyName = string.IsNullOrWhiteSpace(request.CompanyName) ? null : request.CompanyName.Trim();
+            if (companyName is null && string.IsNullOrWhiteSpace(firstName)) return Results.BadRequest(new { message = "Müşteri adı veya firma adı gerekli." });
+            if (firstName.Length > 80 || lastName.Length > 80 || (companyName?.Length ?? 0) > 160) return Results.BadRequest(new { message = "Ad ve soyad en fazla 80, firma adı 160 karakter olabilir." });
+            var customer = new Customer { FirstName = firstName, LastName = lastName, CompanyName = companyName, Phone = request.Phone?.Trim(), Email = request.Email?.Trim().ToLowerInvariant(), Notes = request.Notes?.Trim() };
             db.Customers.Add(customer);
             await db.SaveChangesAsync();
-            return Results.Created($"/api/v1/customers/{customer.Id}", new CustomerDto(customer.Id, customer.Name, customer.Phone, customer.Email, customer.Notes));
+            return Results.Created($"/api/v1/customers/{customer.Id}", new CustomerDto(customer.Id, customer.FirstName, customer.LastName, customer.CompanyName, customer.Name, customer.Phone, customer.Email, customer.Notes));
         });
 
         shop.MapPut("/customers/{id:guid}", async (Guid id, CustomerUpdateRequest request, AppDbContext db, TenantScope scope) =>
         {
             var customer = await db.Customers.SingleOrDefaultAsync(x => x.Id == id);
             if (customer is null) return Results.NotFound();
+            var firstName = request.FirstName?.Trim() ?? "";
+            var lastName = request.LastName?.Trim() ?? "";
+            var companyName = string.IsNullOrWhiteSpace(request.CompanyName) ? null : request.CompanyName.Trim();
+            if (companyName is null && string.IsNullOrWhiteSpace(firstName)) return Results.BadRequest(new { message = "Müşteri adı veya firma adı gerekli." });
+            if (firstName.Length > 80 || lastName.Length > 80 || (companyName?.Length ?? 0) > 160) return Results.BadRequest(new { message = "Ad ve soyad en fazla 80, firma adı 160 karakter olabilir." });
             var before = $"{customer.Name}|{customer.Phone}|{customer.Email}";
-            customer.Name = request.Name.Trim(); customer.Phone = request.Phone?.Trim(); customer.Email = request.Email?.Trim().ToLowerInvariant();
+            customer.FirstName = firstName; customer.LastName = lastName; customer.CompanyName = companyName;
+            customer.Phone = request.Phone?.Trim(); customer.Email = request.Email?.Trim().ToLowerInvariant();
             db.AuditEvents.Add(new AuditEvent { TenantId = scope.TenantId, UserId = scope.UserId, EntityType = "Customer", EntityId = id, FieldName = "Contact", BeforeValue = before, AfterValue = $"{customer.Name}|{customer.Phone}|{customer.Email}", Reason = request.Reason.Trim() });
             await db.SaveChangesAsync();
             return Results.NoContent();
@@ -121,9 +135,10 @@ public static class WorkshopEndpoints
             var errors = new Dictionary<string, string[]>();
             if (hasCustomerId == hasNewCustomer) errors["customer"] = ["Kayıtlı müşteri kimliği veya yeni müşteri bilgisi gönderin."];
             if (hasVehicleId == hasNewVehicle) errors["vehicle"] = ["Kayıtlı araç kimliği veya yeni araç bilgisi gönderin."];
-            if (hasNewCustomer && string.IsNullOrWhiteSpace(request.NewCustomer!.Name)) errors["newCustomer.name"] = ["Müşteri adı gerekli."];
+            if (hasNewCustomer && string.IsNullOrWhiteSpace(request.NewCustomer!.FirstName) && string.IsNullOrWhiteSpace(request.NewCustomer!.CompanyName)) errors["newCustomer.name"] = ["Müşteri adı veya firma adı gerekli."];
             if (hasNewVehicle && NormalizePlate(request.NewVehicle!.Plate).Length < 4) errors["newVehicle.plate"] = ["Plaka geçersiz."];
             if (request.Mileage < 0) errors["mileage"] = ["Kilometre sıfırdan küçük olamaz."];
+            if (!string.IsNullOrWhiteSpace(request.MileageOverrideReason) && request.MileageOverrideReason.Trim().Length > 500) errors["mileageOverrideReason"] = ["Düzeltme gerekçesi 500 karakteri aşmamalı."];
             if (lines.Count is < 1 or > 100) errors["lines"] = ["İş emrinde 1–100 arası işçilik/parça satırı bulunmalı."];
             else if (lines.Any(x => !Enum.IsDefined(x.Type) || string.IsNullOrWhiteSpace(x.Description) || x.Quantity <= 0 || x.UnitPrice < 0 || (x.Type == WorkLineType.Part && x.PartId is null)))
                 errors["lines"] = ["Her satırda geçerli tür, açıklama, pozitif miktar ve sıfırdan küçük olmayan fiyat bulunmalı. Parça satırında stok kartı seçilmeli."];
@@ -153,7 +168,11 @@ public static class WorkshopEndpoints
             else
             {
                 var draft = request.NewCustomer!;
-                customer = new Customer { Name = draft.Name.Trim(), Phone = NullIfEmpty(draft.Phone), Email = NullIfEmpty(draft.Email)?.ToLowerInvariant(), Notes = NullIfEmpty(draft.Notes) };
+                customer = new Customer
+                {
+                    FirstName = NullIfEmpty(draft.FirstName) ?? "", LastName = NullIfEmpty(draft.LastName) ?? "", CompanyName = NullIfEmpty(draft.CompanyName),
+                    Phone = NullIfEmpty(draft.Phone), Email = NullIfEmpty(draft.Email)?.ToLowerInvariant(), Notes = NullIfEmpty(draft.Notes)
+                };
                 db.Customers.Add(customer);
             }
 
@@ -192,6 +211,32 @@ public static class WorkshopEndpoints
                 return Results.BadRequest(new { message = "Model yılı geçersiz.", errors = new { newVehicle = new[] { "Model yılı 1950 ile gelecek yıl arasında olmalı." } } });
             }
 
+            int? previousMileage = await db.VehicleMileageReadings.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.VehicleId == vehicle.Id).OrderByDescending(x => x.CreatedAt).Select(x => (int?)x.Mileage).FirstOrDefaultAsync(ct);
+            if (previousMileage is null)
+                previousMileage = await db.WorkOrders.IgnoreQueryFilters().AsNoTracking().Where(x => x.VehicleId == vehicle.Id && x.Mileage != null)
+                    .OrderByDescending(x => x.OpenedAt).Select(x => x.Mileage).FirstOrDefaultAsync(ct);
+            var isMileageOverride = request.Mileage is int requestedMileage && previousMileage is int previous && requestedMileage < previous;
+            if (isMileageOverride && string.IsNullOrWhiteSpace(request.MileageOverrideReason))
+            {
+                await tx.RollbackAsync(ct);
+                return Results.Conflict(new { code = "odometer_decrease", message = $"Girilen kilometre önceki kayıttan düşük. Son kayıt: {previousMileage:N0} km. Sayaç değişimi veya kayıt düzeltmesi varsa işletme sahibi/yönetici gerekçeyle onaylamalı.", previousMileage, requestedMileage = request.Mileage });
+            }
+            if (isMileageOverride)
+            {
+                var canOverride = await db.Memberships.AnyAsync(x => x.UserId == scope.UserId && x.IsActive && (x.Role == "Owner" || x.Role == "Manager"), ct);
+                if (!canOverride)
+                {
+                    await tx.RollbackAsync(ct);
+                    return Results.Json(new { code = "odometer_override_forbidden", message = "Kilometre düzeltmesini yalnızca işletme sahibi veya yönetici gerekçe yazarak onaylayabilir.", previousMileage, requestedMileage = request.Mileage }, statusCode: StatusCodes.Status403Forbidden);
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(request.MileageOverrideReason))
+            {
+                await tx.RollbackAsync(ct);
+                return Results.BadRequest(new { code = "odometer_override_not_needed", message = "Düzeltme gerekçesi yalnızca önceki kilometreden düşük değer için kullanılabilir." });
+            }
+
             var partIds = lines.Where(x => x.PartId.HasValue).Select(x => x.PartId!.Value).Distinct().ToList();
             if (partIds.Count > 0 && await db.InventoryParts.CountAsync(x => partIds.Contains(x.Id), ct) != partIds.Count)
             {
@@ -213,6 +258,17 @@ public static class WorkshopEndpoints
                 Lines = lines.Select(x => new WorkOrderLine { Type = x.Type, Description = x.Description.Trim(), Quantity = x.Quantity, UnitPrice = x.UnitPrice, PartId = x.PartId }).ToList()
             };
             db.WorkOrders.Add(order);
+            if (order.Mileage is int recordedMileage)
+            {
+                db.VehicleMileageReadings.Add(new VehicleMileageReading
+                {
+                    VehicleId = vehicle.Id, WorkOrderId = order.Id, Mileage = recordedMileage,
+                    IsManagerOverride = isMileageOverride,
+                    OverrideReason = isMileageOverride ? request.MileageOverrideReason!.Trim() : null
+                });
+                if (isMileageOverride)
+                    db.AuditEvents.Add(new AuditEvent { TenantId = scope.TenantId, UserId = scope.UserId, EntityType = "Vehicle", EntityId = vehicle.Id, FieldName = "Mileage", BeforeValue = previousMileage?.ToString(), AfterValue = recordedMileage.ToString(), Reason = request.MileageOverrideReason!.Trim() });
+            }
             db.WorkOrderStatusChanges.Add(new WorkOrderStatusChange { WorkOrderId = order.Id, ToStatus = WorkOrderStatus.Received, Note = "Araç kabul edildi." });
             db.AuditEvents.Add(new AuditEvent { TenantId = scope.TenantId, UserId = scope.UserId, EntityType = "WorkOrder", EntityId = order.Id, FieldName = "Status", BeforeValue = null, AfterValue = WorkOrderStatus.Received.ToString(), Reason = "İş emri oluşturuldu." });
             try
@@ -240,9 +296,14 @@ public static class WorkshopEndpoints
             var rows = await (from w in orders orderby w.OpenedAt descending
                               join c in db.Customers.AsNoTracking() on w.CustomerId equals c.Id
                               join v in db.Vehicles.AsNoTracking() on w.VehicleId equals v.Id
-                              select new WorkOrderListDto(w.Id, w.Number, c.Name, v.Plate, v.Make, v.Model, w.Status.ToString(), w.Mileage, w.OpenedAt, w.Lines.Sum(l => l.Quantity * l.UnitPrice), w.AssignedUserId))
+                              select new WorkOrderListDto(w.Id, w.Number, c.CompanyName ?? (c.LastName == "" ? c.FirstName : c.FirstName + " " + c.LastName), v.Plate, v.Make, v.Model, w.Status.ToString(), w.Mileage, w.OpenedAt, w.Lines.Sum(l => l.Quantity * l.UnitPrice), w.AssignedUserId, new List<StockShortageDto>()))
                 .Take(100).ToListAsync();
-            return Results.Ok(rows);
+            var orderIds = rows.Where(x => x.Status == WorkOrderStatus.Approved.ToString()).Select(x => x.Id).ToList();
+            var shortageRows = await (from line in db.WorkOrderLines.AsNoTracking()
+                                      join part in db.InventoryParts.AsNoTracking() on line.PartId equals (Guid?)part.Id
+                                      where orderIds.Contains(line.WorkOrderId) && line.Type == WorkLineType.Part && !line.StockDeducted && line.Quantity > part.QuantityOnHand
+                                      select new StockShortageDto(line.PartId, part.Name, line.Quantity, part.QuantityOnHand, line.Quantity - part.QuantityOnHand, line.WorkOrderId)).ToListAsync();
+            return Results.Ok(rows.Select(row => row with { StockShortages = shortageRows.Where(x => x.WorkOrderId == row.Id).Select(x => x with { WorkOrderId = null }).ToList() }));
         });
 
         shop.MapGet("/work-orders/{id:guid}", async (Guid id, AppDbContext db) =>
@@ -251,16 +312,33 @@ public static class WorkshopEndpoints
             if (order is null) return Results.NotFound();
             var customer = await db.Customers.AsNoTracking().SingleAsync(x => x.Id == order.CustomerId);
             var vehicle = await db.Vehicles.AsNoTracking().SingleAsync(x => x.Id == order.VehicleId);
-            var assignedUserName = order.AssignedUserId is Guid assigned ? await db.Users.AsNoTracking().Where(x => x.Id == assigned).Select(x => x.DisplayName).SingleOrDefaultAsync() : null;
-            var history = await db.WorkOrderStatusChanges.AsNoTracking().Where(x => x.WorkOrderId == id).OrderBy(x => x.CreatedAt).Select(x => new StatusHistoryDto(x.FromStatus == null ? null : x.FromStatus.ToString(), x.ToStatus.ToString(), x.Note, x.CreatedAt)).ToListAsync();
-            return Results.Ok(new WorkOrderDetailDto(order.Id, order.Number, order.Status.ToString(), new CustomerDto(customer.Id, customer.Name, customer.Phone, customer.Email, customer.Notes), new VehicleDto(vehicle.Id, vehicle.Plate, vehicle.Vin, vehicle.Make, vehicle.Model, vehicle.ModelYear), order.Mileage, order.CustomerComplaint, order.DamageNotes, order.InternalNotes, order.OpenedAt, order.CompletedAt, order.DeliveredAt, order.AssignedUserId, assignedUserName, order.Lines.Select(l => new WorkOrderLineDto(l.Id, l.Type.ToString(), l.Description, l.Quantity, l.UnitPrice, l.PartId, l.StockDeducted)).ToList(), history));
+            string? assignedUserName = null;
+            if (order.AssignedUserId is Guid assigned)
+            {
+                var assignee = await db.Users.AsNoTracking().Where(x => x.Id == assigned).Select(x => new { x.FirstName, x.LastName }).SingleOrDefaultAsync();
+                if (assignee is not null) assignedUserName = $"{assignee.FirstName} {assignee.LastName}".Trim();
+            }
+            var historyRows = await db.WorkOrderStatusChanges.AsNoTracking().Where(x => x.WorkOrderId == id).OrderBy(x => x.CreatedAt).ToListAsync();
+            var diagnoses = await db.WorkOrderDiagnoses.AsNoTracking().Where(x => x.WorkOrderId == id).OrderBy(x => x.CreatedAt).ToListAsync();
+            var activities = await db.WorkOrderActivities.AsNoTracking().Where(x => x.WorkOrderId == id).OrderBy(x => x.CreatedAt).ToListAsync();
+            var qualityChecks = await db.WorkOrderQualityCheckItems.AsNoTracking().Where(x => x.WorkOrderId == id).OrderBy(x => x.Code).ToListAsync();
+            var actorIds = historyRows.Select(x => x.CreatedByUserId).Concat(diagnoses.Select(x => x.CreatedByUserId)).Concat(activities.Select(x => x.CreatedByUserId)).Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToList();
+            var actorNameRows = await db.Users.AsNoTracking().Where(x => actorIds.Contains(x.Id)).Select(x => new { x.Id, x.FirstName, x.LastName }).ToListAsync();
+            var actorNames = actorNameRows.ToDictionary(x => x.Id, x => $"{x.FirstName} {x.LastName}".Trim());
+            var actorTitles = await db.Memberships.AsNoTracking().Where(x => actorIds.Contains(x.UserId) && x.IsActive).ToDictionaryAsync(x => x.UserId, x => x.JobTitle);
+            var history = historyRows.Select(x => new StatusHistoryDto(x.FromStatus?.ToString(), x.ToStatus.ToString(), x.Note, x.CreatedAt, x.CreatedByUserId is Guid userId && actorNames.TryGetValue(userId, out var name) ? name : null, x.CreatedByUserId is Guid titleUser && actorTitles.TryGetValue(titleUser, out var title) ? title : null)).ToList();
+            var diagnosisDtos = diagnoses.Select(x => new WorkOrderDiagnosisDto(x.Id, x.VehicleArea, x.IssueType, x.Outcome, x.Note, x.ShareWithOwner, x.CreatedAt, x.CreatedByUserId is Guid userId && actorNames.TryGetValue(userId, out var name) ? name : null, x.CreatedByUserId is Guid titleUser && actorTitles.TryGetValue(titleUser, out var title) ? title : null)).ToList();
+            var activityDtos = activities.Select(x => new WorkOrderActivityDto(x.Id, x.Type, x.Summary, x.Note, x.ShareWithOwner, x.DueAtMileage, x.DueAt, x.CreatedAt, x.CreatedByUserId is Guid userId && actorNames.TryGetValue(userId, out var name) ? name : null, x.CreatedByUserId is Guid titleUser && actorTitles.TryGetValue(titleUser, out var title) ? title : null)).ToList();
+            var stockShortages = await GetStockShortages(db, order);
+            var checks = await MapQualityChecks(db, qualityChecks);
+            return Results.Ok(new WorkOrderDetailDto(order.Id, order.Number, order.Status.ToString(), new CustomerDto(customer.Id, customer.FirstName, customer.LastName, customer.CompanyName, customer.Name, customer.Phone, customer.Email, customer.Notes), new VehicleDto(vehicle.Id, vehicle.Plate, vehicle.Vin, vehicle.Make, vehicle.Model, vehicle.ModelYear), order.Mileage, order.CustomerComplaint, order.DamageNotes, order.InternalNotes, order.OpenedAt, order.CompletedAt, order.DeliveredAt, order.AssignedUserId, assignedUserName, order.Lines.Select(l => new WorkOrderLineDto(l.Id, l.Type.ToString(), l.Description, l.Quantity, l.UnitPrice, l.PartId, l.StockDeducted)).ToList(), history, diagnosisDtos, activityDtos, checks, stockShortages));
         });
 
         shop.MapGet("/work-orders/{id:guid}/quality-check", async (Guid id, AppDbContext db) =>
         {
             if (!await db.WorkOrders.AnyAsync(x => x.Id == id)) return Results.NotFound();
-            return Results.Ok(await db.WorkOrderQualityCheckItems.AsNoTracking().Where(x => x.WorkOrderId == id).OrderBy(x => x.Code)
-                .Select(x => new QualityCheckItemDto(x.Code, x.Label, x.Result, x.Note, x.CheckedByUserId, x.CheckedAt)).ToListAsync());
+            var rows = await db.WorkOrderQualityCheckItems.AsNoTracking().Where(x => x.WorkOrderId == id).OrderBy(x => x.Code).ToListAsync();
+            return Results.Ok(await MapQualityChecks(db, rows));
         });
 
         shop.MapPut("/work-orders/{id:guid}/quality-check", async (Guid id, QualityCheckUpdateRequest request, AppDbContext db, TenantScope scope) =>
@@ -280,11 +358,44 @@ public static class WorkshopEndpoints
                 var item = request.Items.Single(x => x.Code == row.Code);
                 row.Result = item.Result;
                 row.Note = string.IsNullOrWhiteSpace(item.Note) ? null : item.Note.Trim();
+                row.ShareWithOwner = item.ShareWithOwner;
                 row.CheckedByUserId = scope.UserId;
                 row.CheckedAt = now;
             }
             await db.SaveChangesAsync();
-            return Results.Ok(rows.OrderBy(x => x.Code).Select(x => new QualityCheckItemDto(x.Code, x.Label, x.Result, x.Note, x.CheckedByUserId, x.CheckedAt)));
+            return Results.Ok(await MapQualityChecks(db, rows));
+        });
+
+        shop.MapPost("/work-orders/{id:guid}/diagnoses", async (Guid id, WorkOrderDiagnosisRequest request, AppDbContext db, TenantScope scope) =>
+        {
+            var order = await db.WorkOrders.SingleOrDefaultAsync(x => x.Id == id);
+            if (order is null) return Results.NotFound();
+            if (order.Status != WorkOrderStatus.Diagnosis) return Results.Conflict(new { message = "Arıza tespiti yalnızca iş emri arıza tespiti aşamasındayken kaydedilebilir." });
+            var role = await db.Memberships.Where(x => x.UserId == scope.UserId && x.IsActive).Select(x => x.Role).SingleOrDefaultAsync();
+            if (role is not ("Owner" or "Manager" or "Technician")) return Results.Forbid();
+            var outcome = request.Outcome?.Trim();
+            if (string.IsNullOrWhiteSpace(request.VehicleArea) || string.IsNullOrWhiteSpace(request.IssueType) || outcome is not ("Found" or "NotFound") ||
+                (outcome == "NotFound" && string.IsNullOrWhiteSpace(request.Note)))
+                return Results.BadRequest(new { message = "Araç bölümü, arıza türü ve geçerli sonuç gerekli. Arıza bulunamadıysa açıklama zorunludur." });
+            var diagnosis = new WorkOrderDiagnosis { WorkOrderId = id, VehicleArea = request.VehicleArea.Trim(), IssueType = request.IssueType.Trim(), Outcome = outcome!, Note = NullIfEmpty(request.Note), ShareWithOwner = request.ShareWithOwner };
+            db.WorkOrderDiagnoses.Add(diagnosis);
+            await db.SaveChangesAsync();
+            return Results.Created($"/api/v1/work-orders/{id}/diagnoses/{diagnosis.Id}", new { diagnosis.Id, diagnosis.VehicleArea, diagnosis.IssueType, diagnosis.Outcome, diagnosis.Note, diagnosis.ShareWithOwner, diagnosis.CreatedAt, diagnosis.CreatedByUserId });
+        });
+
+        shop.MapPost("/work-orders/{id:guid}/activities", async (Guid id, WorkOrderActivityRequest request, AppDbContext db) =>
+        {
+            var order = await db.WorkOrders.SingleOrDefaultAsync(x => x.Id == id);
+            if (order is null) return Results.NotFound();
+            if (order.Status is not (WorkOrderStatus.InProgress or WorkOrderStatus.QualityCheck)) return Results.Conflict(new { message = "Servis günlüğü yalnızca işlem veya kalite kontrol aşamasında düzenlenebilir." });
+            var allowedTypes = new[] { "WorkPerformed", "PartReplaced", "Finding", "Note", "FollowUp" };
+            if (!allowedTypes.Contains(request.Type) || string.IsNullOrWhiteSpace(request.Summary)) return Results.BadRequest(new { message = "Geçerli işlem türü ve açıklama gerekli." });
+            if (request.Type == "FollowUp" && request.DueAt is null && request.DueAtMileage is null) return Results.BadRequest(new { message = "Sonraki bakım için tarih veya kilometre girin." });
+            if (request.DueAtMileage < 0) return Results.BadRequest(new { message = "Sonraki bakım kilometresi sıfırdan küçük olamaz." });
+            var activity = new WorkOrderActivity { WorkOrderId = id, Type = request.Type, Summary = request.Summary.Trim(), Note = NullIfEmpty(request.Note), ShareWithOwner = request.ShareWithOwner, DueAt = request.DueAt, DueAtMileage = request.DueAtMileage };
+            db.WorkOrderActivities.Add(activity);
+            await db.SaveChangesAsync();
+            return Results.Created($"/api/v1/work-orders/{id}/activities/{activity.Id}", new { activity.Id, activity.Type, activity.Summary, activity.Note, activity.ShareWithOwner, activity.DueAtMileage, activity.DueAt, activity.CreatedAt, activity.CreatedByUserId });
         });
 
         shop.MapPost("/work-orders/{id:guid}/status", async (Guid id, StatusChangeRequest request, AppDbContext db, TenantScope scope) =>
@@ -295,6 +406,9 @@ public static class WorkshopEndpoints
             if (order is null) return Results.NotFound();
             if (!Allowed(order.Status, target)) return Results.Conflict(new { message = $"{order.Status} durumundan {target} durumuna geçiş yapılamaz." });
             var previous = order.Status;
+            if (previous == WorkOrderStatus.Diagnosis && (target is WorkOrderStatus.AwaitingApproval or WorkOrderStatus.Approved or WorkOrderStatus.InProgress) &&
+                !await db.WorkOrderDiagnoses.AnyAsync(x => x.WorkOrderId == id))
+                return Results.Conflict(new { code = "diagnosis_required", message = "Arıza tespiti aşamasından çıkmadan önce araç bölümü, arıza türü ve sonuç kaydedilmelidir." });
             if (target == WorkOrderStatus.Completed)
             {
                 var checks = await db.WorkOrderQualityCheckItems.Where(x => x.WorkOrderId == id).ToListAsync();
@@ -303,11 +417,18 @@ public static class WorkshopEndpoints
             }
             if (target == WorkOrderStatus.InProgress)
             {
-                foreach (var line in order.Lines.Where(x => x.Type == WorkLineType.Part && x.PartId != null && !x.StockDeducted))
+                var pendingParts = order.Lines.Where(x => x.Type == WorkLineType.Part && x.PartId != null && !x.StockDeducted).ToList();
+                var neededIds = pendingParts.Select(x => x.PartId!.Value).Distinct().ToList();
+                var partLookup = await db.InventoryParts.Where(x => neededIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id);
+                var shortages = pendingParts.Where(line => !partLookup.TryGetValue(line.PartId!.Value, out var part) || part.QuantityOnHand < line.Quantity)
+                    .Select(line => partLookup.TryGetValue(line.PartId!.Value, out var part)
+                        ? new StockShortageDto(part.Id, part.Name, line.Quantity, part.QuantityOnHand, Math.Max(0, line.Quantity - part.QuantityOnHand), order.Id)
+                        : new StockShortageDto(line.PartId, line.Description, line.Quantity, 0, line.Quantity, order.Id)).ToList();
+                if (shortages.Count > 0)
+                    return Results.Conflict(new { code = "insufficient_stock", message = "İşlem başlatılamadı. Gerekli parçalar tamamlanınca tekrar deneyin.", stockShortages = shortages });
+                foreach (var line in pendingParts)
                 {
-                    var part = await db.InventoryParts.SingleOrDefaultAsync(x => x.Id == line.PartId);
-                    if (part is null) return Results.BadRequest(new { message = $"Parça kartı bulunamadı: {line.Description}" });
-                    if (part.QuantityOnHand < line.Quantity) return Results.Conflict(new { message = $"Yetersiz stok: {part.Name}. Mevcut: {part.QuantityOnHand}." });
+                    var part = partLookup[line.PartId!.Value];
                     part.QuantityOnHand -= line.Quantity;
                     line.StockDeducted = true;
                     db.StockMovements.Add(new StockMovement { PartId = part.Id, WorkOrderId = order.Id, WorkOrderLineId = line.Id, QuantityDelta = -line.Quantity, Reason = $"İş emri {order.Number} tüketimi", IdempotencyKey = $"order-line:{line.Id}" });
@@ -450,29 +571,59 @@ public static class WorkshopEndpoints
         _ => false
     };
 
+    private static async Task<List<StockShortageDto>> GetStockShortages(AppDbContext db, WorkOrder order)
+    {
+        var pending = order.Lines.Where(x => x.Type == WorkLineType.Part && x.PartId is not null && !x.StockDeducted).ToList();
+        var ids = pending.Select(x => x.PartId!.Value).Distinct().ToList();
+        var parts = ids.Count == 0 ? new Dictionary<Guid, InventoryPart>() : await db.InventoryParts.AsNoTracking().Where(x => ids.Contains(x.Id)).ToDictionaryAsync(x => x.Id);
+        return pending.Where(x => !parts.TryGetValue(x.PartId!.Value, out var part) || x.Quantity > part.QuantityOnHand).Select(x =>
+        {
+            if (!parts.TryGetValue(x.PartId!.Value, out var part)) return new StockShortageDto(x.PartId, x.Description, x.Quantity, 0, x.Quantity, order.Id);
+            return new StockShortageDto(x.PartId, part.Name, x.Quantity, part.QuantityOnHand, Math.Max(0, x.Quantity - part.QuantityOnHand), order.Id);
+        }).ToList();
+    }
+
+    private static async Task<List<QualityCheckItemDto>> MapQualityChecks(AppDbContext db, List<WorkOrderQualityCheckItem> rows)
+    {
+        var ids = rows.Where(x => x.CheckedByUserId.HasValue).Select(x => x.CheckedByUserId!.Value).Distinct().ToList();
+        var nameRows = await db.Users.AsNoTracking().Where(x => ids.Contains(x.Id)).Select(x => new { x.Id, x.FirstName, x.LastName }).ToListAsync();
+        var names = nameRows.ToDictionary(x => x.Id, x => $"{x.FirstName} {x.LastName}".Trim());
+        var titles = await db.Memberships.AsNoTracking().Where(x => ids.Contains(x.UserId) && x.IsActive).ToDictionaryAsync(x => x.UserId, x => x.JobTitle);
+        return rows.OrderBy(x => x.Code).Select(x => new QualityCheckItemDto(x.Code, x.Label, x.Result, x.Note, x.CheckedByUserId, x.CheckedAt, x.ShareWithOwner,
+            x.CheckedByUserId is Guid userId && names.TryGetValue(userId, out var name) ? name : null,
+            x.CheckedByUserId is Guid titleId && titles.TryGetValue(titleId, out var title) ? title : null)).ToList();
+    }
+
     public static string NormalizePlate(string value) => new(value.Trim().Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
+    private static string CustomerDisplayName(string firstName, string lastName, string? companyName) =>
+        string.IsNullOrWhiteSpace(companyName) ? $"{firstName} {lastName}".Trim() : companyName;
     private static string? NullIfEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }
 
-public sealed record CustomerRequest(string Name, string? Phone, string? Email, string? Notes);
-public sealed record CustomerUpdateRequest(string Name, string? Phone, string? Email, string Reason);
-public sealed record CustomerDto(Guid Id, string Name, string? Phone, string? Email, string? Notes);
+public sealed record CustomerRequest(string? FirstName, string? LastName, string? CompanyName, string? Phone, string? Email, string? Notes);
+public sealed record CustomerUpdateRequest(string? FirstName, string? LastName, string? CompanyName, string? Phone, string? Email, string Reason);
+public sealed record CustomerDto(Guid Id, string FirstName, string LastName, string? CompanyName, string Name, string? Phone, string? Email, string? Notes);
 public sealed record VehicleRequest(Guid CustomerId, string Plate, string? Vin, string? Make, string? Model, int? ModelYear);
 public sealed record PlateChangeRequest(string Plate, string Reason);
 public sealed record VehicleDto(Guid Id, string Plate, string? Vin, string? Make, string? Model, int? ModelYear);
 public sealed record VehicleTenantDto(Guid Id, Guid CustomerId, string Plate, string? Vin, string? Make, string? Model, int? ModelYear);
 public sealed record WorkOrderLineRequest(WorkLineType Type, string Description, decimal Quantity, decimal UnitPrice, Guid? PartId);
-public sealed record WorkOrderCreateRequest(Guid? CustomerId, Guid? VehicleId, int? Mileage, string? CustomerComplaint, string? DamageNotes, string? InternalNotes, List<WorkOrderLineRequest>? Lines, Guid? AssignedUserId = null, NewCustomerIntakeRequest? NewCustomer = null, NewVehicleIntakeRequest? NewVehicle = null);
-public sealed record NewCustomerIntakeRequest(string Name, string? Phone, string? Email, string? Notes);
+public sealed record WorkOrderCreateRequest(Guid? CustomerId, Guid? VehicleId, int? Mileage, string? CustomerComplaint, string? DamageNotes, string? InternalNotes, List<WorkOrderLineRequest>? Lines, Guid? AssignedUserId = null, NewCustomerIntakeRequest? NewCustomer = null, NewVehicleIntakeRequest? NewVehicle = null, string? MileageOverrideReason = null);
+public sealed record NewCustomerIntakeRequest(string? FirstName, string? LastName, string? CompanyName, string? Phone, string? Email, string? Notes);
 public sealed record NewVehicleIntakeRequest(string Plate, string? Vin, string? Make, string? Model, int? ModelYear);
-public sealed record WorkOrderListDto(Guid Id, string Number, string Customer, string Plate, string? Make, string? Model, string Status, int? Mileage, DateTimeOffset OpenedAt, decimal Total, Guid? AssignedUserId);
+public sealed record WorkOrderListDto(Guid Id, string Number, string Customer, string Plate, string? Make, string? Model, string Status, int? Mileage, DateTimeOffset OpenedAt, decimal Total, Guid? AssignedUserId, List<StockShortageDto> StockShortages);
 public sealed record WorkOrderLineDto(Guid Id, string Type, string Description, decimal Quantity, decimal UnitPrice, Guid? PartId, bool StockDeducted);
-public sealed record StatusHistoryDto(string? From, string To, string? Note, DateTimeOffset CreatedAt);
-public sealed record WorkOrderDetailDto(Guid Id, string Number, string Status, CustomerDto Customer, VehicleDto Vehicle, int? Mileage, string? CustomerComplaint, string? DamageNotes, string? InternalNotes, DateTimeOffset OpenedAt, DateTimeOffset? CompletedAt, DateTimeOffset? DeliveredAt, Guid? AssignedUserId, string? AssignedUserName, List<WorkOrderLineDto> Lines, List<StatusHistoryDto> History);
+public sealed record StatusHistoryDto(string? From, string To, string? Note, DateTimeOffset CreatedAt, string? ActorName = null, string? ActorJobTitle = null);
+public sealed record StockShortageDto(Guid? PartId, string PartName, decimal RequiredQuantity, decimal AvailableQuantity, decimal MissingQuantity, Guid? WorkOrderId = null);
+public sealed record WorkOrderDiagnosisDto(Guid Id, string VehicleArea, string IssueType, string Outcome, string? Note, bool ShareWithOwner, DateTimeOffset CreatedAt, string? ActorName, string? ActorJobTitle);
+public sealed record WorkOrderActivityDto(Guid Id, string Type, string Summary, string? Note, bool ShareWithOwner, int? DueAtMileage, DateTimeOffset? DueAt, DateTimeOffset CreatedAt, string? ActorName, string? ActorJobTitle);
+public sealed record WorkOrderDetailDto(Guid Id, string Number, string Status, CustomerDto Customer, VehicleDto Vehicle, int? Mileage, string? CustomerComplaint, string? DamageNotes, string? InternalNotes, DateTimeOffset OpenedAt, DateTimeOffset? CompletedAt, DateTimeOffset? DeliveredAt, Guid? AssignedUserId, string? AssignedUserName, List<WorkOrderLineDto> Lines, List<StatusHistoryDto> History, List<WorkOrderDiagnosisDto> Diagnoses, List<WorkOrderActivityDto> Activities, List<QualityCheckItemDto> QualityChecks, List<StockShortageDto> StockShortages);
 public sealed record StatusChangeRequest(string Status, string? Note);
-public sealed record QualityCheckItemUpdate(string Code, string Result, string? Note);
+public sealed record QualityCheckItemUpdate(string Code, string Result, string? Note, bool ShareWithOwner = false);
 public sealed record QualityCheckUpdateRequest(List<QualityCheckItemUpdate> Items);
-public sealed record QualityCheckItemDto(string Code, string Label, string Result, string? Note, Guid? CheckedByUserId, DateTimeOffset? CheckedAt);
+public sealed record QualityCheckItemDto(string Code, string Label, string Result, string? Note, Guid? CheckedByUserId, DateTimeOffset? CheckedAt, bool ShareWithOwner = false, string? CheckedByName = null, string? CheckedByJobTitle = null);
+public sealed record WorkOrderDiagnosisRequest(string VehicleArea, string IssueType, string Outcome, string? Note, bool ShareWithOwner = false);
+public sealed record WorkOrderActivityRequest(string Type, string Summary, string? Note, bool ShareWithOwner = false, int? DueAtMileage = null, DateTimeOffset? DueAt = null);
 public sealed record PublishHistoryRequest(string Summary, bool DocumentsShared = false);
 public sealed record PortalInviteRequest(Guid CustomerId, Guid VehicleId, string Email);
 public sealed record DocumentDto(Guid Id, string FileName, string ContentType, long SizeBytes, string Category, bool SharedWithOwner, DateTimeOffset CreatedAt);

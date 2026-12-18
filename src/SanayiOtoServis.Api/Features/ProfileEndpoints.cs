@@ -15,21 +15,23 @@ public static class ProfileEndpoints
         {
             if (!Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Results.Unauthorized();
             var profile = await db.Users.AsNoTracking().Where(x => x.Id == userId)
-                .Select(x => new { x.Id, x.DisplayName, x.Email, x.CreatedAt }).SingleOrDefaultAsync(ct);
+                .Select(x => new { x.Id, x.FirstName, x.LastName, x.Email, x.CreatedAt }).SingleOrDefaultAsync(ct);
             if (profile is null) return Results.NotFound();
+            var displayName = $"{profile.FirstName} {profile.LastName}".Trim();
 
             var appRole = user.FindFirstValue("app_role");
             if (appRole == "Portal")
-                return Results.Ok(new AccountProfileDto(profile.Id, profile.DisplayName, profile.Email, "Portal", null, null, null, null, null, null));
+                return Results.Ok(new AccountProfileDto(profile.Id, profile.FirstName, profile.LastName, displayName, profile.Email, "Portal", null, null, null, null, null, null, null, null, null, null));
             if (appRole != "Shop" || scope.TenantId is not Guid tenantId) return Results.Forbid();
 
             var membershipRole = user.FindFirstValue("membership_role") ?? "Advisor";
             var business = await db.Businesses.AsNoTracking().Where(x => x.Id == tenantId)
-                .Select(x => new { x.Name, x.Slug, x.Phone }).SingleOrDefaultAsync(ct);
+                .Select(x => new { x.Name, x.Slug, x.Phone, x.City, x.District, x.AddressLine, x.PostalCode }).SingleOrDefaultAsync(ct);
             if (business is null) return Results.NotFound();
             var subscription = await db.Subscriptions.AsNoTracking().Where(x => x.TenantId == tenantId).OrderByDescending(x => x.CreatedAt)
                 .Select(x => new { status = x.Status.ToString(), x.MonthlyPrice, x.Currency, x.TrialEndsAt }).FirstOrDefaultAsync(ct);
-            return Results.Ok(new AccountProfileDto(profile.Id, profile.DisplayName, profile.Email, "Shop", membershipRole, business.Name, business.Slug, business.Phone,
+            return Results.Ok(new AccountProfileDto(profile.Id, profile.FirstName, profile.LastName, displayName, profile.Email, "Shop", membershipRole,
+                business.Name, business.Slug, business.Phone, business.City, business.District, business.AddressLine, business.PostalCode,
                 subscription?.status, subscription is null ? null : new AccountSubscriptionDto(subscription.status, subscription.MonthlyPrice, subscription.Currency, subscription.TrialEndsAt)));
         });
 
@@ -38,20 +40,25 @@ public static class ProfileEndpoints
             if (!Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Results.Unauthorized();
             var isPortal = user.FindFirstValue("app_role") == "Portal";
             if (!isPortal && (user.FindFirstValue("app_role") != "Shop" || scope.TenantId is null)) return Results.Forbid();
-            var displayName = request.DisplayName?.Trim();
-            if (string.IsNullOrWhiteSpace(displayName) || displayName.Length > 120)
-                return Results.BadRequest(new { message = "Ad soyad 1–120 karakter olmalıdır." });
-            if ((request.BusinessName?.Trim().Length ?? 0) > 160 || (request.Phone?.Trim().Length ?? 0) > 32)
-                return Results.BadRequest(new { message = "İşletme adı en fazla 160, telefon en fazla 32 karakter olabilir." });
+            var firstName = request.FirstName?.Trim();
+            var lastName = request.LastName?.Trim();
+            if (string.IsNullOrWhiteSpace(firstName) || string.IsNullOrWhiteSpace(lastName) || firstName.Length > 80 || lastName.Length > 80)
+                return Results.BadRequest(new { message = "Ad ve soyad 1–80 karakter olmalıdır." });
+            if ((request.BusinessName?.Trim().Length ?? 0) > 160 || (request.Phone?.Trim().Length ?? 0) > 32
+                || (request.BusinessCity?.Trim().Length ?? 0) > 80 || (request.BusinessDistrict?.Trim().Length ?? 0) > 80
+                || (request.BusinessAddress?.Trim().Length ?? 0) > 300 || (request.BusinessPostalCode?.Trim().Length ?? 0) > 10)
+                return Results.BadRequest(new { message = "İşletme bilgileri izin verilen uzunluğu aşıyor." });
 
             var account = await db.Users.SingleOrDefaultAsync(x => x.Id == userId, ct);
             if (account is null) return Results.NotFound();
-            account.DisplayName = displayName;
+            account.FirstName = firstName;
+            account.LastName = lastName;
             if (isPortal)
             {
-                if (request.BusinessName is not null || request.Phone is not null) return Results.BadRequest(new { message = "Araç sahibi hesabında yalnızca görünen ad düzenlenebilir." });
+                if (request.BusinessName is not null || request.Phone is not null || request.BusinessCity is not null || request.BusinessDistrict is not null || request.BusinessAddress is not null || request.BusinessPostalCode is not null)
+                    return Results.BadRequest(new { message = "Araç sahibi hesabında yalnızca ad ve soyad düzenlenebilir." });
                 await db.SaveChangesAsync(ct);
-                return Results.Ok(new { displayName = account.DisplayName, email = account.Email });
+                return Results.Ok(new { firstName = account.FirstName, lastName = account.LastName, displayName = account.DisplayName, email = account.Email });
             }
 
             var tenantId = scope.TenantId!.Value;
@@ -59,7 +66,9 @@ public static class ProfileEndpoints
             var membership = await db.Memberships.SingleOrDefaultAsync(x => x.UserId == userId && x.TenantId == tenantId && x.IsActive, ct);
             if (business is null || membership is null) return Results.NotFound();
             var mayEditBusiness = membership.Role is "Owner" or "Manager";
-            if (!mayEditBusiness && (request.BusinessName is not null || request.Phone is not null)) return Results.Forbid();
+            var touchesBusiness = request.BusinessName is not null || request.Phone is not null || request.BusinessCity is not null
+                || request.BusinessDistrict is not null || request.BusinessAddress is not null || request.BusinessPostalCode is not null;
+            if (!mayEditBusiness && touchesBusiness) return Results.Forbid();
             if (mayEditBusiness)
             {
                 if (request.BusinessName is not null)
@@ -68,15 +77,39 @@ public static class ProfileEndpoints
                     business.Name = request.BusinessName.Trim();
                 }
                 if (request.Phone is not null) business.Phone = string.IsNullOrWhiteSpace(request.Phone) ? null : request.Phone.Trim();
+                if (request.BusinessCity is not null)
+                {
+                    if (string.IsNullOrWhiteSpace(request.BusinessCity)) return Results.BadRequest(new { message = "İl boş bırakılamaz." });
+                    business.City = request.BusinessCity.Trim();
+                }
+                if (request.BusinessDistrict is not null)
+                {
+                    if (string.IsNullOrWhiteSpace(request.BusinessDistrict)) return Results.BadRequest(new { message = "İlçe boş bırakılamaz." });
+                    business.District = request.BusinessDistrict.Trim();
+                }
+                if (request.BusinessAddress is not null)
+                {
+                    if (string.IsNullOrWhiteSpace(request.BusinessAddress)) return Results.BadRequest(new { message = "Açık adres boş bırakılamaz." });
+                    business.AddressLine = request.BusinessAddress.Trim();
+                }
+                if (request.BusinessPostalCode is not null)
+                    business.PostalCode = string.IsNullOrWhiteSpace(request.BusinessPostalCode) ? null : request.BusinessPostalCode.Trim();
             }
 
             await db.SaveChangesAsync(ct);
-            return Results.Ok(new { displayName = account.DisplayName, email = account.Email, membershipRole = membership.Role, businessName = business.Name, business.Slug, business.Phone });
+            return Results.Ok(new
+            {
+                firstName = account.FirstName, lastName = account.LastName, displayName = account.DisplayName, email = account.Email,
+                membershipRole = membership.Role, businessName = business.Name, businessSlug = business.Slug, phone = business.Phone,
+                businessCity = business.City, businessDistrict = business.District, businessAddress = business.AddressLine, businessPostalCode = business.PostalCode
+            });
         });
     }
 }
 
-public sealed record AccountProfileDto(Guid UserId, string DisplayName, string Email, string AppRole, string? MembershipRole,
-    string? BusinessName, string? BusinessSlug, string? BusinessPhone, string? SubscriptionStatus, AccountSubscriptionDto? Subscription);
+public sealed record AccountProfileDto(Guid UserId, string FirstName, string LastName, string DisplayName, string Email, string AppRole, string? MembershipRole,
+    string? BusinessName, string? BusinessSlug, string? BusinessPhone, string? BusinessCity, string? BusinessDistrict, string? BusinessAddress, string? BusinessPostalCode,
+    string? SubscriptionStatus, AccountSubscriptionDto? Subscription);
 public sealed record AccountSubscriptionDto(string Status, decimal MonthlyPrice, string Currency, DateTimeOffset TrialEndsAt);
-public sealed record AccountProfileUpdateRequest(string? DisplayName, string? BusinessName, string? Phone);
+public sealed record AccountProfileUpdateRequest(string? FirstName, string? LastName, string? BusinessName, string? Phone,
+    string? BusinessCity, string? BusinessDistrict, string? BusinessAddress, string? BusinessPostalCode);

@@ -14,8 +14,8 @@ public static class PortalEndpoints
         portal.MapGet("/shops", async (string? q, AppDbContext db) =>
         {
             var businesses = db.Businesses.AsNoTracking();
-            if (!string.IsNullOrWhiteSpace(q)) businesses = businesses.Where(x => x.Name.ToLower().Contains(q.Trim().ToLower()) || x.Slug.Contains(q.Trim().ToLower()));
-            return Results.Ok(await businesses.OrderBy(x => x.Name).Take(50).Select(x => new { x.Id, x.Name, x.Slug }).ToListAsync());
+            if (!string.IsNullOrWhiteSpace(q)) businesses = businesses.Where(x => x.Name.ToLower().Contains(q.Trim().ToLower()) || x.Slug.Contains(q.Trim().ToLower()) || x.City.ToLower().Contains(q.Trim().ToLower()) || x.District.ToLower().Contains(q.Trim().ToLower()));
+            return Results.Ok(await businesses.OrderBy(x => x.Name).Take(50).Select(x => new { x.Id, x.Name, x.Slug, x.City, x.District, x.AddressLine }).ToListAsync());
         });
 
         portal.MapGet("/vehicles", async (ClaimsPrincipal user, AppDbContext db) =>
@@ -89,10 +89,34 @@ public static class PortalEndpoints
                               where owned.Contains(record.VehicleId) && (!vehicleId.HasValue || record.VehicleId == vehicleId.Value)
                               orderby record.ServicedAt descending
                               select new { record.Id, record.TenantId, record.WorkOrderId, record.VehicleId, vehicle = db.Vehicles.Where(v => v.Id == record.VehicleId).Select(v => v.Plate).FirstOrDefault(), shop = business.Name, record.Summary, record.Mileage, record.ServicedAt, record.DocumentsShared }).Take(100).ToListAsync();
-            var workOrderIds = rows.Where(x => x.DocumentsShared).Select(x => x.WorkOrderId).ToList();
+            var workOrderIds = rows.Select(x => x.WorkOrderId).ToList();
             var documents = await db.WorkOrderDocuments.IgnoreQueryFilters().AsNoTracking().Where(x => workOrderIds.Contains(x.WorkOrderId) && x.SharedWithOwner)
                 .Select(x => new { x.TenantId, x.WorkOrderId, x.Id, x.FileName }).ToListAsync();
-            return Results.Ok(rows.Select(row => new { row.Id, row.VehicleId, row.vehicle, row.shop, row.Summary, row.Mileage, row.ServicedAt, row.DocumentsShared, documents = documents.Where(d => d.TenantId == row.TenantId && d.WorkOrderId == row.WorkOrderId).Select(d => new { d.Id, d.FileName, url = $"/api/v1/portal/history/{row.Id}/documents/{d.Id}" }) }));
+            var activities = await db.WorkOrderActivities.IgnoreQueryFilters().AsNoTracking().Where(x => workOrderIds.Contains(x.WorkOrderId) && x.ShareWithOwner)
+                .Select(x => new { x.TenantId, x.WorkOrderId, x.Id, x.Type, x.Summary, x.Note, x.DueAt, x.DueAtMileage, x.CreatedAt, x.CreatedByUserId }).ToListAsync();
+            var workItems = await db.WorkOrderLines.IgnoreQueryFilters().AsNoTracking().Where(x => workOrderIds.Contains(x.WorkOrderId))
+                .Select(x => new { x.TenantId, x.WorkOrderId, x.Id, Type = x.Type.ToString(), x.Description, x.Quantity }).ToListAsync();
+            var diagnoses = await db.WorkOrderDiagnoses.IgnoreQueryFilters().AsNoTracking().Where(x => workOrderIds.Contains(x.WorkOrderId) && x.ShareWithOwner)
+                .Select(x => new { x.TenantId, x.WorkOrderId, x.Id, x.VehicleArea, x.IssueType, x.Outcome, x.Note, x.CreatedAt, x.CreatedByUserId }).ToListAsync();
+            var checks = await db.WorkOrderQualityCheckItems.IgnoreQueryFilters().AsNoTracking().Where(x => workOrderIds.Contains(x.WorkOrderId) && x.ShareWithOwner)
+                .Select(x => new { x.TenantId, x.WorkOrderId, x.Code, x.Label, x.Result, x.Note, x.CheckedAt, x.CheckedByUserId }).ToListAsync();
+            var statusRows = await db.WorkOrderStatusChanges.IgnoreQueryFilters().AsNoTracking().Where(x => workOrderIds.Contains(x.WorkOrderId))
+                .Select(x => new { x.TenantId, x.WorkOrderId, From = x.FromStatus == null ? null : x.FromStatus.ToString(), To = x.ToStatus.ToString(), x.CreatedAt, x.CreatedByUserId }).ToListAsync();
+            var actorIds = activities.Select(x => x.CreatedByUserId).Concat(diagnoses.Select(x => x.CreatedByUserId)).Concat(checks.Select(x => x.CheckedByUserId)).Concat(statusRows.Select(x => x.CreatedByUserId)).Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToList();
+            var actorNameRows = await db.Users.AsNoTracking().Where(x => actorIds.Contains(x.Id)).Select(x => new { x.Id, x.FirstName, x.LastName }).ToListAsync();
+            var actorNames = actorNameRows.ToDictionary(x => x.Id, x => $"{x.FirstName} {x.LastName}".Trim());
+            var actorTitles = await db.Memberships.IgnoreQueryFilters().AsNoTracking().Where(x => actorIds.Contains(x.UserId))
+                .Select(x => new { x.TenantId, x.UserId, x.JobTitle }).ToListAsync();
+            return Results.Ok(rows.Select(row => new
+            {
+                row.Id, row.VehicleId, row.vehicle, row.shop, row.Summary, row.Mileage, row.ServicedAt, row.DocumentsShared,
+                documents = row.DocumentsShared ? documents.Where(d => d.TenantId == row.TenantId && d.WorkOrderId == row.WorkOrderId).Select(d => new { d.Id, d.FileName, url = $"/api/v1/portal/history/{row.Id}/documents/{d.Id}" }) : [],
+                workItems = workItems.Where(x => x.TenantId == row.TenantId && x.WorkOrderId == row.WorkOrderId).Select(x => new { x.Id, x.Type, x.Description, x.Quantity }),
+                activities = activities.Where(x => x.TenantId == row.TenantId && x.WorkOrderId == row.WorkOrderId).Select(x => new { x.Id, x.Type, x.Summary, x.Note, x.DueAt, x.DueAtMileage, x.CreatedAt, actorName = x.CreatedByUserId is Guid userId && actorNames.TryGetValue(userId, out var name) ? name : null, actorJobTitle = x.CreatedByUserId is Guid titleId ? actorTitles.FirstOrDefault(t => t.TenantId == row.TenantId && t.UserId == titleId)?.JobTitle : null }),
+                diagnoses = diagnoses.Where(x => x.TenantId == row.TenantId && x.WorkOrderId == row.WorkOrderId).Select(x => new { x.Id, x.VehicleArea, x.IssueType, x.Outcome, x.Note, x.CreatedAt, actorName = x.CreatedByUserId is Guid userId && actorNames.TryGetValue(userId, out var name) ? name : null, actorJobTitle = x.CreatedByUserId is Guid titleId ? actorTitles.FirstOrDefault(t => t.TenantId == row.TenantId && t.UserId == titleId)?.JobTitle : null }),
+                qualityChecks = checks.Where(x => x.TenantId == row.TenantId && x.WorkOrderId == row.WorkOrderId).Select(x => new { x.Code, x.Label, x.Result, x.Note, x.CheckedAt, actorName = x.CheckedByUserId is Guid userId && actorNames.TryGetValue(userId, out var name) ? name : null }),
+                timeline = statusRows.Where(x => x.TenantId == row.TenantId && x.WorkOrderId == row.WorkOrderId).OrderBy(x => x.CreatedAt).Select(x => new { x.From, x.To, x.CreatedAt, actorName = x.CreatedByUserId is Guid userId && actorNames.TryGetValue(userId, out var name) ? name : null })
+            }));
         });
 
         portal.MapGet("/history/{recordId:guid}/documents", async (Guid recordId, ClaimsPrincipal user, AppDbContext db) =>

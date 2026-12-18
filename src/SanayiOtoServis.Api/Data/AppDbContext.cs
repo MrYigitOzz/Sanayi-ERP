@@ -20,6 +20,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
     public DbSet<WorkOrder> WorkOrders => Set<WorkOrder>();
     public DbSet<WorkOrderLine> WorkOrderLines => Set<WorkOrderLine>();
     public DbSet<WorkOrderQualityCheckItem> WorkOrderQualityCheckItems => Set<WorkOrderQualityCheckItem>();
+    public DbSet<WorkOrderDiagnosis> WorkOrderDiagnoses => Set<WorkOrderDiagnosis>();
+    public DbSet<WorkOrderActivity> WorkOrderActivities => Set<WorkOrderActivity>();
+    public DbSet<VehicleMileageReading> VehicleMileageReadings => Set<VehicleMileageReading>();
     public DbSet<WorkOrderStatusChange> WorkOrderStatusChanges => Set<WorkOrderStatusChange>();
     public DbSet<SharedServiceRecord> SharedServiceRecords => Set<SharedServiceRecord>();
     public DbSet<WorkOrderDocument> WorkOrderDocuments => Set<WorkOrderDocument>();
@@ -52,6 +55,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
         b.Entity<WorkOrder>().HasIndex(x => new { x.TenantId, x.IntakeIdempotencyKey }).IsUnique().HasFilter("\"IntakeIdempotencyKey\" IS NOT NULL");
         b.Entity<WorkOrderQualityCheckItem>().HasIndex(x => new { x.TenantId, x.WorkOrderId, x.Code }).IsUnique();
         b.Entity<WorkOrderQualityCheckItem>().HasOne<WorkOrder>().WithMany().HasForeignKey(x => x.WorkOrderId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<WorkOrderDiagnosis>().HasIndex(x => new { x.TenantId, x.WorkOrderId, x.CreatedAt });
+        b.Entity<WorkOrderActivity>().HasIndex(x => new { x.TenantId, x.WorkOrderId, x.CreatedAt });
+        b.Entity<VehicleMileageReading>().HasIndex(x => new { x.TenantId, x.VehicleId, x.CreatedAt });
         b.Entity<InventoryPart>().HasIndex(x => new { x.TenantId, x.Sku }).IsUnique();
         b.Entity<InventoryPart>().HasIndex(x => new { x.TenantId, x.Barcode }).IsUnique().HasFilter("\"Barcode\" IS NOT NULL");
         b.Entity<StockMovement>().HasIndex(x => new { x.TenantId, x.WorkOrderLineId }).IsUnique();

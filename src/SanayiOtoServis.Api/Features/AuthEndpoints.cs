@@ -21,26 +21,46 @@ public static class AuthEndpoints
         group.MapPost("/register", async (RegisterRequest request, AppDbContext db, HttpContext http, IConfiguration configuration) =>
         {
             var email = NormalizeEmail(request.Email);
-            if (!IsValidEmail(email) || request.Password.Length < 12 || string.IsNullOrWhiteSpace(request.BusinessName) || string.IsNullOrWhiteSpace(request.DisplayName))
-                return Results.ValidationProblem(new Dictionary<string, string[]> { ["request"] = ["Geçerli e-posta, en az 12 karakterli parola, işletme adı ve kullanıcı adı gerekli."] });
+            var firstName = request.FirstName?.Trim();
+            var lastName = request.LastName?.Trim();
+            var businessName = request.BusinessName?.Trim();
+            var city = request.BusinessCity?.Trim();
+            var district = request.BusinessDistrict?.Trim();
+            var addressLine = request.BusinessAddress?.Trim();
+            if (!IsValidEmail(email) || (request.Password?.Length ?? 0) < 12 || string.IsNullOrWhiteSpace(firstName) || string.IsNullOrWhiteSpace(lastName)
+                || string.IsNullOrWhiteSpace(businessName) || string.IsNullOrWhiteSpace(city) || string.IsNullOrWhiteSpace(district) || string.IsNullOrWhiteSpace(addressLine))
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["request"] = ["Geçerli e-posta, en az 12 karakterli parola, ad, soyad, işletme adı ve il/ilçe/açık adres gerekli."] });
+            if (firstName.Length > 80 || lastName.Length > 80 || businessName.Length > 160 || city.Length > 80 || district.Length > 80 || addressLine.Length > 300 || (request.BusinessPostalCode?.Trim().Length ?? 0) > 10)
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["request"] = ["Ad ve soyad en fazla 80, işletme adı 160, il/ilçe 80, açık adres 300, posta kodu 10 karakter olabilir."] });
 
-            var slug = NormalizeSlug(request.Slug ?? request.BusinessName);
+            var slug = NormalizeSlug(request.Slug ?? businessName);
             if (string.IsNullOrWhiteSpace(slug)) return Results.BadRequest(new { message = "İşletme kısa adı geçersiz." });
             if (await db.Users.AnyAsync(x => x.Email == email) || await db.Businesses.AnyAsync(x => x.Slug == slug))
                 return Results.Conflict(new { message = "E-posta veya işletme kısa adı zaten kullanılıyor." });
 
             var now = DateTimeOffset.UtcNow;
-            var business = new Business { Name = request.BusinessName.Trim(), Slug = slug, Phone = request.Phone?.Trim() };
-            var user = new UserAccount { Email = email, DisplayName = request.DisplayName.Trim() };
-            user.PasswordHash = Hasher.HashPassword(user, request.Password);
+            var business = new Business
+            {
+                Name = businessName, Slug = slug, City = city, District = district, AddressLine = addressLine,
+                PostalCode = string.IsNullOrWhiteSpace(request.BusinessPostalCode) ? null : request.BusinessPostalCode.Trim(),
+                Phone = request.Phone?.Trim()
+            };
+            var user = new UserAccount { Email = email, FirstName = firstName, LastName = lastName };
+            user.PasswordHash = Hasher.HashPassword(user, request.Password!);
             db.Businesses.Add(business);
             db.Users.Add(user);
             db.Memberships.Add(new Membership { TenantId = business.Id, UserId = user.Id, Role = "Owner" });
             var configuredPrice = decimal.TryParse(configuration["BILLING_MONTHLY_PRICE_TRY"], NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedPrice) && parsedPrice >= 0 ? parsedPrice : 0m;
             db.Subscriptions.Add(new Subscription { TenantId = business.Id, TrialStartsAt = now, TrialEndsAt = now.AddDays(30), MonthlyPrice = configuredPrice, Status = SubscriptionStatus.Trial });
             await db.SaveChangesAsync();
-            await SignIn(http, user, "Shop", business.Id);
-            return Results.Created("/api/v1/me", new { userId = user.Id, businessId = business.Id, businessName = business.Name, businessSlug = slug, role = "Owner", trialEndsAt = now.AddDays(30) });
+            await SignIn(http, user, "Shop", business.Id, "Owner");
+            return Results.Created("/api/v1/me", new
+            {
+                userId = user.Id, displayName = user.DisplayName, firstName = user.FirstName, lastName = user.LastName,
+                businessId = business.Id, businessName = business.Name, businessSlug = slug,
+                businessCity = business.City, businessDistrict = business.District, businessAddress = business.AddressLine,
+                role = "Owner", trialEndsAt = now.AddDays(30)
+            });
         }).RequireRateLimiting("auth");
 
         group.MapPost("/login", async (LoginRequest request, AppDbContext db, HttpContext http) =>
@@ -69,41 +89,45 @@ public static class AuthEndpoints
 
         group.MapPost("/portal-register", async (PortalRegisterRequest request, AppDbContext db, HttpContext http) =>
         {
-            if (request.Password.Length < 12 || !IsValidEmail(NormalizeEmail(request.Email)) || string.IsNullOrWhiteSpace(request.InviteToken))
-                return Results.BadRequest(new { message = "Geçerli e-posta, davet kodu ve en az 12 karakterli parola gerekli." });
+            var firstName = request.FirstName?.Trim();
+            var lastName = request.LastName?.Trim();
+            if ((request.Password?.Length ?? 0) < 12 || !IsValidEmail(NormalizeEmail(request.Email)) || string.IsNullOrWhiteSpace(request.InviteToken) || string.IsNullOrWhiteSpace(firstName) || string.IsNullOrWhiteSpace(lastName))
+                return Results.BadRequest(new { message = "Geçerli e-posta, ad, soyad, davet kodu ve en az 12 karakterli parola gerekli." });
             var tokenHash = HashToken(request.InviteToken);
             var invite = await db.PortalInvites.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.TokenHash == tokenHash);
             if (invite is null || invite.RedeemedAt != null || invite.ExpiresAt <= DateTimeOffset.UtcNow || invite.Email != NormalizeEmail(request.Email))
                 return Results.BadRequest(new { message = "Davet bağlantısı geçersiz, süresi dolmuş veya e-posta ile eşleşmiyor." });
             if (await db.Users.AnyAsync(x => x.Email == invite.Email)) return Results.Conflict(new { message = "Bu e-posta ile bir hesap zaten var. Portal girişi yapın." });
 
-            var user = new UserAccount { Email = invite.Email, DisplayName = request.DisplayName.Trim() };
-            user.PasswordHash = Hasher.HashPassword(user, request.Password);
+            var user = new UserAccount { Email = invite.Email, FirstName = firstName, LastName = lastName };
+            user.PasswordHash = Hasher.HashPassword(user, request.Password!);
             db.Users.Add(user);
             db.VehicleOwnerships.Add(new VehicleOwnership { VehicleId = invite.VehicleId, UserId = user.Id, VerificationSource = "VerifiedShopInvite" });
             invite.RedeemedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync();
             await SignIn(http, user, "Portal", null);
-            return Results.Created("/api/v1/me", new { userId = user.Id, user.DisplayName, role = "Portal" });
+            return Results.Created("/api/v1/me", new { userId = user.Id, displayName = user.DisplayName, firstName = user.FirstName, lastName = user.LastName, role = "Portal" });
         }).RequireRateLimiting("auth");
 
         group.MapPost("/team-register", async (TeamRegisterRequest request, AppDbContext db, HttpContext http) =>
         {
             var email = NormalizeEmail(request.Email);
-            if (request.Password.Length < 12 || !IsValidEmail(email) || string.IsNullOrWhiteSpace(request.InviteToken) || string.IsNullOrWhiteSpace(request.DisplayName))
-                return Results.BadRequest(new { message = "Geçerli e-posta, davet kodu, kullanıcı adı ve en az 12 karakterli parola gerekli." });
+            var firstName = request.FirstName?.Trim();
+            var lastName = request.LastName?.Trim();
+            if ((request.Password?.Length ?? 0) < 12 || !IsValidEmail(email) || string.IsNullOrWhiteSpace(request.InviteToken) || string.IsNullOrWhiteSpace(firstName) || string.IsNullOrWhiteSpace(lastName))
+                return Results.BadRequest(new { message = "Geçerli e-posta, ad, soyad, davet kodu ve en az 12 karakterli parola gerekli." });
             var invite = await db.TeamInvites.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.TokenHash == HashToken(request.InviteToken));
             if (invite is null || invite.RedeemedAt != null || invite.ExpiresAt <= DateTimeOffset.UtcNow || invite.Email != email)
                 return Results.BadRequest(new { message = "Ekip daveti geçersiz, süresi dolmuş veya e-posta ile eşleşmiyor." });
             if (await db.Users.AnyAsync(x => x.Email == email)) return Results.Conflict(new { message = "Bu e-posta zaten kayıtlı. İşletme yöneticinizden hesabınıza üyelik eklemesini isteyin." });
-            var user = new UserAccount { Email = email, DisplayName = request.DisplayName.Trim() };
-            user.PasswordHash = Hasher.HashPassword(user, request.Password);
+            var user = new UserAccount { Email = email, FirstName = firstName, LastName = lastName };
+            user.PasswordHash = Hasher.HashPassword(user, request.Password!);
             db.Users.Add(user);
-            db.Memberships.Add(new Membership { TenantId = invite.TenantId, UserId = user.Id, Role = invite.Role });
+            db.Memberships.Add(new Membership { TenantId = invite.TenantId, UserId = user.Id, Role = invite.Role, JobTitle = invite.JobTitle });
             invite.RedeemedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync();
             await SignIn(http, user, "Shop", invite.TenantId, invite.Role);
-            return Results.Created("/api/v1/me", new { userId = user.Id, user.DisplayName, role = invite.Role });
+            return Results.Created("/api/v1/me", new { userId = user.Id, displayName = user.DisplayName, firstName = user.FirstName, lastName = user.LastName, role = invite.Role, jobTitle = invite.JobTitle });
         }).RequireRateLimiting("auth");
 
         group.MapPost("/logout", async (HttpContext http) => { await http.SignOutAsync(); return Results.NoContent(); });
@@ -134,7 +158,7 @@ public static class AuthEndpoints
     public static string HashToken(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 }
 
-public sealed record RegisterRequest(string Email, string Password, string DisplayName, string BusinessName, string? Slug, string? Phone);
+public sealed record RegisterRequest(string Email, string Password, string FirstName, string LastName, string BusinessName, string? Slug, string? Phone, string BusinessCity, string BusinessDistrict, string BusinessAddress, string? BusinessPostalCode);
 public sealed record LoginRequest(string Email, string Password, string? Mode, string? TenantSlug);
-public sealed record PortalRegisterRequest(string Email, string Password, string DisplayName, string InviteToken);
-public sealed record TeamRegisterRequest(string Email, string Password, string DisplayName, string InviteToken);
+public sealed record PortalRegisterRequest(string Email, string Password, string FirstName, string LastName, string InviteToken);
+public sealed record TeamRegisterRequest(string Email, string Password, string FirstName, string LastName, string InviteToken);

@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations.Schema;
+
 namespace SanayiOtoServis.Api.Domain;
 
 public interface ITenantEntity { Guid TenantId { get; set; } }
@@ -15,6 +17,10 @@ public sealed class Business
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "";
     public string Slug { get; set; } = "";
+    public string City { get; set; } = "";
+    public string District { get; set; } = "";
+    public string AddressLine { get; set; } = "";
+    public string? PostalCode { get; set; }
     public string? Phone { get; set; }
     public string TimeZone { get; set; } = "Europe/Istanbul";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
@@ -25,14 +31,19 @@ public sealed class UserAccount
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Email { get; set; } = "";
     public string PasswordHash { get; set; } = "";
-    public string DisplayName { get; set; } = "";
+    public string FirstName { get; set; } = "";
+    public string LastName { get; set; } = "";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+
+    [NotMapped]
+    public string DisplayName => $"{FirstName} {LastName}".Trim();
 }
 
 public sealed class Membership : TenantEntity
 {
     public Guid UserId { get; set; }
     public string Role { get; set; } = "Owner";
+    public string? JobTitle { get; set; }
     public bool IsActive { get; set; } = true;
 }
 
@@ -40,6 +51,7 @@ public sealed class TeamInvite : TenantEntity
 {
     public string Email { get; set; } = "";
     public string Role { get; set; } = "Advisor";
+    public string? JobTitle { get; set; }
     public string TokenHash { get; set; } = "";
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset? RedeemedAt { get; set; }
@@ -47,10 +59,15 @@ public sealed class TeamInvite : TenantEntity
 
 public sealed class Customer : TenantEntity
 {
-    public string Name { get; set; } = "";
+    public string FirstName { get; set; } = "";
+    public string LastName { get; set; } = "";
+    public string? CompanyName { get; set; }
     public string? Phone { get; set; }
     public string? Email { get; set; }
     public string? Notes { get; set; }
+
+    [NotMapped]
+    public string Name => string.IsNullOrWhiteSpace(CompanyName) ? $"{FirstName} {LastName}".Trim() : CompanyName!;
 }
 
 public sealed class Vehicle
@@ -131,6 +148,37 @@ public sealed class WorkOrderQualityCheckItem : TenantEntity
     public string? Note { get; set; }
     public Guid? CheckedByUserId { get; set; }
     public DateTimeOffset? CheckedAt { get; set; }
+    public bool ShareWithOwner { get; set; }
+}
+
+public sealed class WorkOrderDiagnosis : TenantEntity
+{
+    public Guid WorkOrderId { get; set; }
+    public string VehicleArea { get; set; } = "";
+    public string IssueType { get; set; } = "";
+    public string Outcome { get; set; } = "Found";
+    public string? Note { get; set; }
+    public bool ShareWithOwner { get; set; }
+}
+
+public sealed class WorkOrderActivity : TenantEntity
+{
+    public Guid WorkOrderId { get; set; }
+    public string Type { get; set; } = "WorkPerformed";
+    public string Summary { get; set; } = "";
+    public string? Note { get; set; }
+    public bool ShareWithOwner { get; set; }
+    public int? DueAtMileage { get; set; }
+    public DateTimeOffset? DueAt { get; set; }
+}
+
+public sealed class VehicleMileageReading : TenantEntity
+{
+    public Guid VehicleId { get; set; }
+    public Guid WorkOrderId { get; set; }
+    public int Mileage { get; set; }
+    public bool IsManagerOverride { get; set; }
+    public string? OverrideReason { get; set; }
 }
 
 public sealed class WorkOrderLine : TenantEntity
@@ -230,7 +278,6 @@ public sealed class StockReceiptLine : TenantEntity
     public Guid PartId { get; set; }
     public decimal Quantity { get; set; }
 }
-
 
 public sealed class CashEntry : TenantEntity
 {

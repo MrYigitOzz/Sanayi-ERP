@@ -23,7 +23,7 @@ public static class OperationsEndpoints
             var monthIncome = await db.CashEntries.Where(x => x.Type == "Income" && x.EntryDate >= monthStart).SumAsync(x => (decimal?)x.Amount) ?? 0;
             var lowStock = await db.InventoryParts.CountAsync(x => x.QuantityOnHand <= x.ReorderLevel);
             var nextAppointments = await db.Appointments.Where(x => x.StartsAt >= DateTimeOffset.UtcNow && x.Status == "Scheduled").OrderBy(x => x.StartsAt).Take(5)
-                .Join(db.Customers, a => a.CustomerId, c => c.Id, (a, c) => new { a.Id, c.Name, a.StartsAt, a.Reason }).ToListAsync();
+                .Join(db.Customers, a => a.CustomerId, c => c.Id, (a, c) => new { a.Id, Name = c.CompanyName ?? (c.LastName == "" ? c.FirstName : c.FirstName + " " + c.LastName), a.StartsAt, a.Reason }).ToListAsync();
             var canViewFinance = user.FindFirst("membership_role")?.Value is "Owner" or "Manager" or "Accountant";
             return Results.Ok(new { today, openOrders, awaitingApproval = awaiting, completedToday, monthIncome = canViewFinance ? monthIncome : (decimal?)null, lowStock, nextAppointments });
         });
@@ -151,7 +151,7 @@ public static class OperationsEndpoints
             var q = db.Appointments.AsNoTracking();
             if (from.HasValue) q = q.Where(x => x.StartsAt >= LocalStart(from.Value));
             if (to.HasValue) q = q.Where(x => x.StartsAt < LocalStart(to.Value.AddDays(1)));
-            return Results.Ok(await q.OrderBy(x => x.StartsAt).Join(db.Customers, a => a.CustomerId, c => c.Id, (a, c) => new { a.Id, a.CustomerId, customer = c.Name, c.Phone, a.VehicleId, a.StartsAt, a.Reason, a.Status }).Take(200).ToListAsync());
+            return Results.Ok(await q.OrderBy(x => x.StartsAt).Join(db.Customers, a => a.CustomerId, c => c.Id, (a, c) => new { a.Id, a.CustomerId, customer = c.CompanyName ?? (c.LastName == "" ? c.FirstName : c.FirstName + " " + c.LastName), c.Phone, a.VehicleId, a.StartsAt, a.Reason, a.Status }).Take(200).ToListAsync());
         });
 
         shop.MapPost("/appointments", async (AppointmentRequest request, AppDbContext db) =>
