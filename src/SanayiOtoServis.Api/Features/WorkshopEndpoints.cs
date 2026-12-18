@@ -150,6 +150,8 @@ public static class WorkshopEndpoints
         shop.MapPost("/work-orders", async (WorkOrderCreateRequest request, AppDbContext db, TenantScope scope, HttpRequest httpRequest, CancellationToken ct) =>
         {
             var lines = request.Lines ?? [];
+            var subscription = await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(ct);
+            var inventoryEnabled = SubscriptionPlans.HasFeature(subscription?.PlanCode, SubscriptionPlans.Inventory);
             var key = httpRequest.Headers["Idempotency-Key"].FirstOrDefault()?.Trim();
             if (key is { Length: > 120 } || key is { Length: 0 })
                 return Results.BadRequest(new { message = "Idempotency-Key boş olmamalı ve 120 karakteri aşmamalı." });
@@ -166,8 +168,10 @@ public static class WorkshopEndpoints
             if (request.Mileage < 0) errors["mileage"] = ["Kilometre sıfırdan küçük olamaz."];
             if (!string.IsNullOrWhiteSpace(request.MileageOverrideReason) && request.MileageOverrideReason.Trim().Length > 500) errors["mileageOverrideReason"] = ["Düzeltme gerekçesi 500 karakteri aşmamalı."];
             if (lines.Count is < 1 or > 100) errors["lines"] = ["İş emrinde 1–100 arası işçilik/parça satırı bulunmalı."];
-            else if (lines.Any(x => !Enum.IsDefined(x.Type) || string.IsNullOrWhiteSpace(x.Description) || x.Quantity <= 0 || x.UnitPrice < 0 || (x.Type == WorkLineType.Part && x.PartId is null)))
-                errors["lines"] = ["Her satırda geçerli tür, açıklama, pozitif miktar ve sıfırdan küçük olmayan fiyat bulunmalı. Parça satırında stok kartı seçilmeli."];
+            else if (lines.Any(x => !Enum.IsDefined(x.Type) || string.IsNullOrWhiteSpace(x.Description) || x.Quantity <= 0 || x.UnitPrice < 0 || (x.Type == WorkLineType.Part && x.PartId is null && inventoryEnabled)))
+                errors["lines"] = ["Her satırda geçerli tür, açıklama, pozitif miktar ve sıfırdan küçük olmayan fiyat bulunmalı. Stok takibi açıkken parça satırında stok kartı seçilmeli."];
+            else if (!inventoryEnabled && lines.Any(x => x.PartId is not null))
+                errors["lines"] = ["Stok takibi bu planda kapalı. Parçayı açıklama olarak yazın; stok kartı seçilemez."];
             if (errors.Count > 0) return Results.BadRequest(new { message = "Araç kabulü için bazı alanları düzeltin.", errors });
 
             var payloadHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(request))));
@@ -269,17 +273,20 @@ public static class WorkshopEndpoints
                 await tx.RollbackAsync(ct);
                 return Results.BadRequest(new { message = "İş emrindeki stok parçalarından biri bu işletmede bulunamadı.", errors = new { lines = new[] { "Stok parçasını yeniden seçin." } } });
             }
-            if (request.AssignedUserId is Guid assignedUserId && !await db.Memberships.AnyAsync(x => x.UserId == assignedUserId && x.IsActive && x.Role == "Technician", ct))
+            var singleUserPlan = SubscriptionPlans.MaxUsersFor(subscription?.PlanCode) == 1
+                || await db.Memberships.CountAsync(x => x.IsActive, ct) == 1;
+            var assignedUserId = singleUserPlan ? scope.UserId : request.AssignedUserId;
+            if (assignedUserId is Guid assigned && !await db.Memberships.AnyAsync(x => x.UserId == assigned && x.IsActive && (x.Role == "Technician" || x.Role == "Owner" || x.Role == "Manager"), ct))
             {
                 await tx.RollbackAsync(ct);
-                return Results.BadRequest(new { message = "Atanan usta bu işletmede etkin bir teknisyen değil.", errors = new { assignedUserId = new[] { "Etkin bir teknisyen seçin." } } });
+                return Results.BadRequest(new { message = "Atanan usta bu işletmede etkin bir teknisyen, yönetici veya hesap sahibi değil.", errors = new { assignedUserId = new[] { "Etkin bir teknisyen seçin." } } });
             }
 
             var count = await db.WorkOrders.CountAsync(ct);
             var order = new WorkOrder
             {
                 Number = $"IS-{DateTime.UtcNow:yyMMdd}-{count + 1:0000}", IntakeIdempotencyKey = key, IntakePayloadHash = key is null ? null : payloadHash,
-                CustomerId = customer.Id, VehicleId = vehicle.Id, AssignedUserId = request.AssignedUserId,
+                CustomerId = customer.Id, VehicleId = vehicle.Id, AssignedUserId = assignedUserId,
                 Mileage = request.Mileage, CustomerComplaint = NullIfEmpty(request.CustomerComplaint), DamageNotes = NullIfEmpty(request.DamageNotes), InternalNotes = NullIfEmpty(request.InternalNotes),
                 Lines = lines.Select(x => new WorkOrderLine { Type = x.Type, Description = x.Description.Trim(), Quantity = x.Quantity, UnitPrice = x.UnitPrice, PartId = x.PartId }).ToList()
             };
@@ -314,6 +321,176 @@ public static class WorkshopEndpoints
             return Results.Created($"/api/v1/work-orders/{order.Id}", new { order.Id, order.Number, status = order.Status.ToString(), total = order.Lines.Sum(x => x.Quantity * x.UnitPrice), order.CustomerId, order.VehicleId, duplicate = false });
         });
 
+        // Add a new labor/part line to an existing work order. Multiple parts are common in one visit,
+        // so the detail screen can append lines without reopening the intake form.
+        shop.MapPost("/work-orders/{id:guid}/lines", async (Guid id, WorkOrderLineRequest request, AppDbContext db) =>
+        {
+            var order = await db.WorkOrders.Include(x => x.Lines).SingleOrDefaultAsync(x => x.Id == id);
+            if (order is null) return Results.NotFound();
+            if (order.Status is WorkOrderStatus.Completed or WorkOrderStatus.Delivered or WorkOrderStatus.Cancelled)
+                return Results.Conflict(new { message = "Tamamlanan, teslim edilen veya iptal edilen iş emrine yeni kalem eklenemez." });
+            if (order.Lines.Count >= 100)
+                return Results.Conflict(new { message = "Bir iş emrinde en fazla 100 kalem olabilir." });
+
+            var description = request.Description?.Trim();
+            if (!Enum.IsDefined(request.Type) || string.IsNullOrWhiteSpace(description) || description.Length > 500 || request.Quantity <= 0 || request.UnitPrice < 0)
+                return Results.BadRequest(new { message = "Geçerli kalem türü, açıklama, sıfırdan büyük miktar ve negatif olmayan birim fiyat girin." });
+
+            var subscription = await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
+            var inventoryEnabled = SubscriptionPlans.HasFeature(subscription?.PlanCode, SubscriptionPlans.Inventory);
+            if (request.Type == WorkLineType.Part && request.PartId is null && inventoryEnabled)
+                return Results.BadRequest(new { message = "Stok takibi açıkken parça satırı için stok kartı seçin." });
+            if (request.Type == WorkLineType.Part && request.PartId is not null && !inventoryEnabled)
+                return Results.BadRequest(new { message = "Stok takibi bu planda kapalı. Parçayı açıklama olarak yazın." });
+
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+            InventoryPart? part = null;
+            if (request.Type == WorkLineType.Part && request.PartId is Guid partId)
+            {
+                part = await db.InventoryParts.SingleOrDefaultAsync(x => x.Id == partId);
+                if (part is null) return Results.BadRequest(new { message = "Seçilen stok parçası bu işletmede bulunamadı." });
+            }
+
+            var deductNow = part is not null && order.Status is WorkOrderStatus.InProgress or WorkOrderStatus.QualityCheck;
+            if (deductNow && part!.QuantityOnHand < request.Quantity)
+                return Results.Conflict(new
+                {
+                    code = "insufficient_stock",
+                    message = $"{part.Name} için yeterli stok yok. Mevcut: {part.QuantityOnHand:0.###}, gerekli: {request.Quantity:0.###}.",
+                    stockShortages = new[] { new StockShortageDto(part.Id, part.Name, request.Quantity, part.QuantityOnHand, Math.Max(0, request.Quantity - part.QuantityOnHand), order.Id) }
+                });
+
+            var line = new WorkOrderLine
+            {
+                WorkOrderId = id,
+                Type = request.Type,
+                Description = description,
+                Quantity = request.Quantity,
+                UnitPrice = request.UnitPrice,
+                PartId = part?.Id,
+                StockDeducted = deductNow
+            };
+            db.WorkOrderLines.Add(line);
+            if (deductNow)
+            {
+                part!.QuantityOnHand -= request.Quantity;
+                db.StockMovements.Add(new StockMovement
+                {
+                    PartId = part.Id,
+                    WorkOrderId = order.Id,
+                    WorkOrderLineId = line.Id,
+                    QuantityDelta = -request.Quantity,
+                    Reason = $"İş emri {order.Number} ek parça",
+                    IdempotencyKey = $"order-line:{line.Id}"
+                });
+            }
+            await db.SaveChangesAsync();
+            await tx.CommitAsync();
+            return Results.Created($"/api/v1/work-orders/{id}/lines/{line.Id}", new WorkOrderLineDto(line.Id, line.Type.ToString(), line.Description, line.Quantity, line.UnitPrice, line.PartId, line.StockDeducted));
+        });
+
+        // Edit a line in place. Quantities, prices and the selected stock part can change while the
+        // order is open; stock is restored/re-deducted inside one serializable transaction so the
+        // inventory never drifts from the line total.
+        shop.MapPut("/work-orders/{id:guid}/lines/{lineId:guid}", async (Guid id, Guid lineId, WorkOrderLineRequest request, AppDbContext db) =>
+        {
+            var order = await db.WorkOrders.Include(x => x.Lines).SingleOrDefaultAsync(x => x.Id == id);
+            if (order is null) return Results.NotFound();
+            if (order.Status is WorkOrderStatus.Completed or WorkOrderStatus.Delivered or WorkOrderStatus.Cancelled)
+                return Results.Conflict(new { message = "Tamamlanan, teslim edilen veya iptal edilen iş emrinde kalem düzenlenemez." });
+            var line = order.Lines.SingleOrDefault(x => x.Id == lineId);
+            if (line is null) return Results.NotFound();
+
+            var description = request.Description?.Trim();
+            if (!Enum.IsDefined(request.Type) || string.IsNullOrWhiteSpace(description) || description.Length > 500 || request.Quantity <= 0 || request.UnitPrice < 0)
+                return Results.BadRequest(new { message = "Geçerli kalem türü, açıklama, sıfırdan büyük miktar ve negatif olmayan birim fiyat girin." });
+
+            var subscription = await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
+            var inventoryEnabled = SubscriptionPlans.HasFeature(subscription?.PlanCode, SubscriptionPlans.Inventory);
+            if (request.Type == WorkLineType.Part && request.PartId is null && inventoryEnabled)
+                return Results.BadRequest(new { message = "Stok takibi açıkken parça satırı için stok kartı seçin." });
+            if (request.Type == WorkLineType.Part && request.PartId is not null && !inventoryEnabled)
+                return Results.BadRequest(new { message = "Stok takibi bu planda kapalı. Parçayı açıklama olarak yazın." });
+
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+
+            InventoryPart? newPart = null;
+            if (request.Type == WorkLineType.Part && request.PartId is Guid partId)
+            {
+                newPart = await db.InventoryParts.SingleOrDefaultAsync(x => x.Id == partId);
+                if (newPart is null) return Results.BadRequest(new { message = "Seçilen stok parçası bu işletmede bulunamadı." });
+            }
+
+            var movement = await db.StockMovements.SingleOrDefaultAsync(x => x.WorkOrderLineId == line.Id);
+            if (line.StockDeducted && line.PartId is Guid oldPartId)
+            {
+                var oldPart = await db.InventoryParts.SingleOrDefaultAsync(x => x.Id == oldPartId);
+                if (oldPart is not null) oldPart.QuantityOnHand += line.Quantity;
+            }
+
+            var deductNow = newPart is not null && order.Status is WorkOrderStatus.InProgress or WorkOrderStatus.QualityCheck;
+            if (deductNow && newPart!.QuantityOnHand < request.Quantity)
+                return Results.Conflict(new
+                {
+                    code = "insufficient_stock",
+                    message = $"{newPart.Name} için yeterli stok yok. Mevcut: {newPart.QuantityOnHand:0.###}, gerekli: {request.Quantity:0.###}.",
+                    stockShortages = new[] { new StockShortageDto(newPart.Id, newPart.Name, request.Quantity, newPart.QuantityOnHand, Math.Max(0, request.Quantity - newPart.QuantityOnHand), order.Id) }
+                });
+
+            if (deductNow)
+            {
+                newPart!.QuantityOnHand -= request.Quantity;
+                if (movement is null)
+                {
+                    movement = new StockMovement { WorkOrderId = order.Id, WorkOrderLineId = line.Id, IdempotencyKey = $"order-line:{line.Id}" };
+                    db.StockMovements.Add(movement);
+                }
+                movement.PartId = newPart.Id;
+                movement.QuantityDelta = -request.Quantity;
+                movement.Reason = $"İş emri {order.Number} kalem güncellemesi";
+            }
+            else if (movement is not null)
+            {
+                db.StockMovements.Remove(movement);
+            }
+
+            line.Type = request.Type;
+            line.Description = description;
+            line.Quantity = request.Quantity;
+            line.UnitPrice = request.UnitPrice;
+            line.PartId = newPart?.Id;
+            line.StockDeducted = deductNow;
+
+            await db.SaveChangesAsync();
+            await tx.CommitAsync();
+            return Results.Ok(new WorkOrderLineDto(line.Id, line.Type.ToString(), line.Description, line.Quantity, line.UnitPrice, line.PartId, line.StockDeducted));
+        });
+
+        // Removing a line also rolls back any stock it already consumed, so a mistaken part entry
+        // does not leave the inventory permanently short.
+        shop.MapDelete("/work-orders/{id:guid}/lines/{lineId:guid}", async (Guid id, Guid lineId, AppDbContext db) =>
+        {
+            var order = await db.WorkOrders.Include(x => x.Lines).SingleOrDefaultAsync(x => x.Id == id);
+            if (order is null) return Results.NotFound();
+            if (order.Status is WorkOrderStatus.Completed or WorkOrderStatus.Delivered or WorkOrderStatus.Cancelled)
+                return Results.Conflict(new { message = "Tamamlanan, teslim edilen veya iptal edilen iş emrinden kalem silinemez." });
+            var line = order.Lines.SingleOrDefault(x => x.Id == lineId);
+            if (line is null) return Results.NotFound();
+
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+            if (line.StockDeducted && line.PartId is Guid partId)
+            {
+                var part = await db.InventoryParts.SingleOrDefaultAsync(x => x.Id == partId);
+                if (part is not null) part.QuantityOnHand += line.Quantity;
+            }
+            var movement = await db.StockMovements.SingleOrDefaultAsync(x => x.WorkOrderLineId == line.Id);
+            if (movement is not null) db.StockMovements.Remove(movement);
+            db.WorkOrderLines.Remove(line);
+            await db.SaveChangesAsync();
+            await tx.CommitAsync();
+            return Results.NoContent();
+        });
+
         // Plate-first intake: the service can open a job immediately without a pre-existing customer
         // account, then hand the owner a one-time claim link for the digital service history.
         shop.MapPost("/work-orders/quick-intake", async (QuickIntakeRequest request, AppDbContext db, TenantScope scope) =>
@@ -329,6 +506,10 @@ public static class WorkshopEndpoints
                 return Results.BadRequest(new { message = "Müşteri adı, telefon veya not alanlarından biri çok uzun." });
             if (request.ModelYear is int year && (year < 1950 || year > DateTime.UtcNow.Year + 1))
                 return Results.BadRequest(new { message = "Model yılı geçersiz." });
+
+            var subscription = await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
+            var singleUserPlan = SubscriptionPlans.MaxUsersFor(subscription?.PlanCode) == 1
+                || await db.Memberships.CountAsync(x => x.IsActive) == 1;
 
             var activePlate = await db.VehiclePlateHistories.AsNoTracking().SingleOrDefaultAsync(x => x.Plate == plate && x.ValidTo == null);
             Vehicle? vehicle = activePlate is null ? null : await db.Vehicles.SingleAsync(x => x.Id == activePlate.VehicleId);
@@ -434,6 +615,7 @@ public static class WorkshopEndpoints
                 Number = $"IS-{DateTime.UtcNow:yyMMdd}-{count + 1:0000}",
                 CustomerId = customer.Id,
                 VehicleId = vehicle.Id,
+                AssignedUserId = singleUserPlan ? scope.UserId : null,
                 Mileage = request.Mileage,
                 CustomerComplaint = string.IsNullOrWhiteSpace(request.Complaint) ? "Plaka ile hızlı kabul" : request.Complaint.Trim(),
                 InternalNotes = NullIfEmpty(request.InternalNotes)
@@ -446,9 +628,6 @@ public static class WorkshopEndpoints
 
             string? claimToken = null;
             DateTimeOffset? claimExpiresAt = null;
-            var subscription = request.CreateClaimLink == false
-                ? null
-                : await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
             if (request.CreateClaimLink != false && SubscriptionPlans.HasFeature(subscription?.PlanCode, SubscriptionPlans.Portal))
             {
                 claimToken = NewPortalToken();
