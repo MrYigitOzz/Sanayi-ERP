@@ -32,6 +32,9 @@ services:
       PLATFORM_OWNER_PASSWORD: ${PLATFORM_OWNER_PASSWORD:-}
       PLATFORM_LOGIN_LOCAL_ONLY: ${PLATFORM_LOGIN_LOCAL_ONLY:-true}
       ALLOW_PASSWORD_REVEAL: ${ALLOW_PASSWORD_REVEAL:-false}
+      LOG_FORMAT: ${LOG_FORMAT:-}
+      RATE_LIMIT_API_PER_MINUTE: ${RATE_LIMIT_API_PER_MINUTE:-300}
+      FORWARDED_TRUSTED_NETWORKS: ${FORWARDED_TRUSTED_NETWORKS:-172.28.0.0/24}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}
@@ -78,3 +81,12 @@ services:
 
 volumes:
   oto-servis-db:
+
+networks:
+  default:
+    ipam:
+      config:
+        # Fixed so the API trusts exactly the nginx proxy subnet for
+        # X-Forwarded-For. Change DOCKER_SUBNET and FORWARDED_TRUSTED_NETWORKS
+        # together.
+        - subnet: ${DOCKER_SUBNET:-172.28.0.0/24}

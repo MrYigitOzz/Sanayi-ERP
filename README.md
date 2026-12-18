@@ -79,6 +79,8 @@ docker compose ps
 curl -fsS http://127.0.0.1:8081/api/v1/health
 ```
 
+> Compose ağı `.env` içindeki `DOCKER_SUBNET` ile sabitlenir (varsayılan `172.28.0.0/24`) ve API `X-Forwarded-For` başlığına yalnızca bu ağdan güvenir. Alt ağı değiştirirseniz `FORWARDED_TRUSTED_NETWORKS` değerini de aynı CIDR yapın ve `docker compose down && docker compose up -d` ile tüm konteynerleri yeniden oluşturun; yalnızca ağı yeniden oluşturmak konteyner DNS kayıtlarını bozabilir.
+
 API açılışta şemayı `EnsureCreated` + idempotent migration adımlarıyla hazırlar ve platform sahibini oluşturur. İlk açılış loglarını izleyin:
 
 ```bash
@@ -127,27 +129,21 @@ Migration'lar idempotenttir; yine de her sürüm öncesi yedek ve staging geri y
 
 ### 7. Yedekleme ve geri yükleme
 
-Üretimde `scripts/backup.sh` kullanın. Yedek; PostgreSQL dump'ını, `data/documents` dizinini, `data/keys` anahtar halkasını ve SHA-256 kontrol listesini tek arşivde toplar.
+Üretimde tek seferlik kurulum betiğiyle parola dosyası, cron ve logrotate hazırlanır:
 
 ```bash
-# Sunucuda bir kez: yalnızca root'un okuyabileceği güçlü bir parola dosyası
-sudo install -d -m 700 /etc/servis360
-openssl rand -base64 48 | sudo tee /etc/servis360/backup-passphrase >/dev/null
-sudo chmod 600 /etc/servis360/backup-passphrase
-
-# Günlük yedek (şifreli + offsite)
-BACKUP_ENCRYPTION_PASSPHRASE_FILE=/etc/servis360/backup-passphrase \
-BACKUP_RCLONE_REMOTE=offsite:servis360 \
-BACKUP_DIR=/var/backups/servis360 \
-  ./scripts/backup.sh
+cd /opt/servis360
+sudo BACKUP_RCLONE_REMOTE=offsite:servis360 ./scripts/setup-production-ops.sh
 ```
 
+Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/servis360/backup.env`, günlük 03:15 yedeği ve 5 dakikalık ops-check cron'unu oluşturur. Ayrıntılı adımlar: [üretim operasyon rehberi](docs/operations/uretim-operasyon.md).
+
 - `BACKUP_ENCRYPTION_PASSPHRASE_FILE` verilmezse arşiv **şifresiz** oluşur ve betik uyarır; üretimde zorunlu tutun. Parola dosyasını yedeklerden ayrı bir kasada saklayın; kaybı yedekleri açılamaz hale getirir.
-- `BACKUP_RCLONE_REMOTE` verilmezse yedek yalnızca sunucuda kalır. `rclone config` ile S3/B2/uzak sunucu hedefi tanımlayıp offsite kopyayı açın.
+- `BACKUP_RCLONE_REMOTE` verilmezse yedek yalnızca sunucuda kalır. `rclone config` ile S3/B2/uzak sunucu hedefi tanımlayıp offsite kopyayı açın; `/etc/servis360/ops.env` içinde `BACKUP_REQUIRE_OFFSITE=1` yapın.
 - Varsayılan saklama 14 gündür (`BACKUP_RETENTION_DAYS`). Offsite tarafta ayrıca ömür/immutability politikası uygulayın.
+- Başarılı yedekten sonra `BACKUP_DIR/.last-success` yazılır; ops-check yedek tazeliğini bu işaretin zamanına göre denetler. Offsite kopya başarısızsa işaret güncellenmez.
 - `data/keys`: ASP.NET Data Protection anahtar halkası. **Bu dizin kaybolursa MFA sırları ve eski kasada saklanan parolalar okunamaz**; kullanıcılar MFA'yı yeniden kurar, parolalar sıfırlanır. Veritabanıyla birlikte yedekleyin.
-- Zamanlama örneği (cron): `15 3 * * * cd /opt/servis360 && BACKUP_ENCRYPTION_PASSPHRASE_FILE=/etc/servis360/backup-passphrase BACKUP_RCLONE_REMOTE=offsite:servis360 ./scripts/backup.sh >> /var/log/servis360-backup.log 2>&1`
-- Geri yükleme provası: `scripts/restore-test.sh backups/servis360-....tar.gz.enc`. Betik arşivi çözer, SHA-256 doğrular, geçici bir veritabanına `pg_restore` yapar, tablo sayılarını yazdırır ve geçici veritabanını siler. **Canlı veritabanına dokunmaz.**
+- Geri yükleme provası: `scripts/restore-test.sh /var/backups/servis360/servis360-....tar.gz.enc`. Betik arşivi çözer, SHA-256 doğrular, geçici bir veritabanına `pg_restore` yapar, tablo sayılarını yazdırır ve geçici veritabanını siler. **Canlı veritabanına dokunmaz.**
 - Gerçek geri yükleme: `RESTORE_DB=oto_servis_restore scripts/restore.sh <arşiv>`. Doğrulama sonrası bakım penceresinde canlı veritabanı ve belge dizini kontrollü şekilde değiştirilir.
 - `scripts/backup.ps1` yalnızca Windows geliştirme makinesi içindir; şifreleme ve offsite kopya içermez. Üretimde kullanmayın.
 
@@ -174,9 +170,13 @@ BACKUP_DIR=/var/backups/servis360 \
 - `GET /api/v1/health` yalnızca sürecin ayakta olduğunu bildirir; bağımlılık denetlemez (liveness).
 - `GET /api/v1/health/ready` PostgreSQL bağlantısını ve belge dizininin yazılabilirliğini denetler (readiness). Ters proxy/uptime izleme bu adresi kullanmalıdır.
 - API her isteği yöntem, yol, durum kodu, süre ve `X-Request-Id` ile loglar. Hata yanıtları `traceId` içerir; kullanıcıdan gelen kimlikle `docker compose logs api` üzerinde eşleştirin.
-- Compose logları `json-file` ile 20 MB × 5 dosya döndürülür. Üretimde logları merkezi bir toplayıcıya (Loki/CloudWatch/Elastic) gönderin; disk dolmasını önleyin.
+- `LOG_FORMAT=json` ile loglar JSON'a çevrilir; Loki/Fluent Bit/CloudWatch gibi merkezi toplayıcılara doğrudan verilebilir.
+- `scripts/setup-production-ops.sh` her 5 dakikada readiness, web, yedek tazeliği, disk, son 5 dakikadaki 5xx ve TLS bitişini denetler; hata durumunda `ALERT_WEBHOOK_URL` üzerinden Slack/Teams/Mattermost alarmı gönderir. Kurulum: [üretim operasyon rehberi](docs/operations/uretim-operasyon.md).
+- İsteğe bağlı `observability/` stack'i Loki + Promtail + Grafana ile container ve cron loglarını toplar; Grafana yalnızca loopback'e açılır.
+- Compose logları `json-file` ile 20 MB × 5 dosya döndürülür; yedek/ops cron logları logrotate ile 14 gün tutulur.
 - Minimum alarm seti: `/health/ready` 2 dakika boyunca başarısız, 5xx oranı %1 üzeri, yedek betiği başarısız, disk kullanımı %80 üzeri, TLS sertifika bitişine 14 günden az.
 - `X-Request-Id` istemci tarafından gönderilirse yanıt başlığında aynı değer döner; log korelasyonu için kullanılabilir.
+- CSP, `frame-ancestors 'none'`, `Permissions-Policy` ve genel API hız sınırı (varsayılan 300 istek/dakika/IP) etkindir; giriş/MFA uçlarında ayrıca 10 istek/dakika sınırı vardır. `X-Forwarded-*` yalnızca `FORWARDED_TRUSTED_NETWORKS` ile tanımlı proxy ağından kabul edilir; istemci IP spoofing'i engellenir.
 
 ## Denetim kayıtları
 
@@ -205,6 +205,10 @@ BACKUP_DIR=/var/backups/servis360 \
 | `PLATFORM_OWNER_EMAIL`, `PLATFORM_OWNER_PASSWORD` | İlk platform sahibi hesabının açılışta oluşturulması. İkisi birlikte gerekir. |
 | `PLATFORM_LOGIN_LOCAL_ONLY` | `true` iken platform yöneticisi girişi yalnızca loopback/özel ağdan kabul edilir. Varsayılan `true`; yalnızca ek bir erişim kapısı varsa kapatın. |
 | `ALLOW_PASSWORD_REVEAL` | `true` iken platform sahibi kasada saklanan parolayı görüntüleyebilir. Üretimde varsayılan `false`; parola sıfırlama akışını kullanın. |
+| `LOG_FORMAT` | `json` iken API logları JSON olarak yazılır; merkezi toplayıcılar için önerilir. Boşsa okunabilir metin. |
+| `RATE_LIMIT_API_PER_MINUTE` | IP başına genel API istek sınırı (varsayılan 300/dk, 10–10.000). Giriş/MFA için ayrı 10/dk sınırı vardır; health uçları muaftır. |
+| `DOCKER_SUBNET` | Compose ağının sabit alt ağı (varsayılan `172.28.0.0/24`). Değiştirirken `FORWARDED_TRUSTED_NETWORKS` de aynı CIDR olmalı; ağ yeniden oluşturulduğu için `docker compose down && docker compose up -d` gerekir. |
+| `FORWARDED_TRUSTED_NETWORKS` | `X-Forwarded-For/Proto` başlıklarına güvenilecek proxy CIDR'leri (virgülle ayrılmış). Varsayılan yalnızca Compose ağıdır; istemci IP spoofing'ini engeller. |
 | `VITE_SHOW_PLATFORM_LOGIN` | Web derlemesinde platform giriş bağlantısını zorla gösterir (`true`) veya gizler (`false`). Boş bırakılırsa yalnızca localhost/özel IP üzerinde görünür. |
 | `WEB_BIND`, `WEB_PORT`, `API_PORT` | Yerel port yayınları. Üretimde web'i `127.0.0.1` üzerinde bırakıp TLS proxy kullanın. |
 | `PAYMENT_WEBHOOK_SECRET` | HMAC-SHA256 webhook imzası için sağlayıcı sırrı. |
@@ -227,6 +231,7 @@ Plan kapsamı API ve arayüzde birlikte uygulanır: **Başlangıç** iş emri ve
 - [Güvenlik politikası ve açık bildirimi](SECURITY.md)
 - [Güvenlik yol haritası](docs/security/guvenlik-yol-haritasi.md)
 - [Olay müdahale planı](docs/security/olay-mudahale-plani.md)
+- [Üretim operasyon rehberi](docs/operations/uretim-operasyon.md)
 
 Yol haritası; mevcut kontrolleri, tehdit modelini, tespit alarmlarını, 90 günlük öncelikleri ve MFA/CSP/yedek şifreleme gibi teknik uygulama adımlarını içerir. Güvenlik açığı bildirimi için `[GÜVENLİK E-POSTA]` adresi yayın öncesi doldurulmalıdır.
 
@@ -257,10 +262,11 @@ Metinler taslaktır. Yayımlamadan önce şirket bilgileri, alt veri işleyenler
 - [x] CSRF çift gönderim token'ı, giriş/MFA hız sınırı ve 5 denemede hesap kilidi etkin.
 - [x] Sağlık hazırlık ucu, istek logları ve `X-Request-Id` korelasyonu etkin.
 - [x] `dotnet build/test` ve `npm ci/build` için GitHub Actions CI eklendi.
-- [ ] CSP başlığı ve ters proxy düzeyinde ek hız sınırları etkin.
-- [ ] Merkezi log, minimum alarm seti ve yedek takibi çalışıyor.
+- [x] CSP başlığı, genel API hız sınırı ve ters proxy güvenlik başlıkları etkin.
+- [x] Merkezi log (Loki/Promtail/Grafana) ve 5 dakikalık ops-check alarm altyapısı hazır.
+- [ ] Üretimde `scripts/setup-production-ops.sh` çalıştırıldı; rclone ve webhook test edildi.
 - [ ] Yedekler şifreli/offsite; `scripts/restore-test.sh` ile geri yükleme testi başarıyla tamamlandı.
-- [ ] İki kiracılı negatif izolasyon testleri geçti.
+- [x] İki kiracılı negatif izolasyon testleri geçti.
 - [ ] Olay müdahale planı ve KVKK bildirim akışı tatbikatı yapıldı.
 - [ ] `[GÜVENLİK E-POSTA]`, `security.txt` ve güvenlik açığı bildirim süreci yayımlandı.
 - [ ] Gerçek veriyle pilot onayı tamamlandı.

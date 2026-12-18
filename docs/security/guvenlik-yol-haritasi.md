@@ -1,6 +1,6 @@
 # Servis360 Güvenlik Yol Haritası
 
-> **Durum:** 3 Aralık 2026 itibarıyla mevcut kod ve dağıtım yapılandırmasına göre hazırlanmıştır.
+> **Durum:** 10 Aralık 2026 itibarıyla mevcut kod ve dağıtım yapılandırmasına göre güncellenmiştir.
 > **Kapsam:** API, web/PWA, PostgreSQL, belge deposu, Docker dağıtımı, yedekleme, platform yönetimi ve destek erişimi.
 > **İlgili belgeler:** [Güvenlik politikası](../../SECURITY.md), [Olay müdahale planı](./olay-mudahale-plani.md), [Hukuki metinler](../legal/README.md).
 
@@ -31,7 +31,9 @@ Ancak bugünkü haliyle üretimde çok kiracılı kişisel veri işlemek için y
 6. İki kiracılı negatif izolasyon testlerini yazın; `IgnoreQueryFilters` çağrılarını tek tek gerekçelendirin.
 7. Olay müdahale planındaki kişileri, telefonları ve KVKK bildirim akışını doldurun; bir masa başı tatbikat yapın.
 
-**Sprint 1 durumu (09.12.2026):** Uygulama MFA'sı (TOTP + kurtarma kodları), hesap kilitleme, CSRF token'ı, parola görüntülemenin varsayılan kapatılması, şifreli yedek/geri yükleme betikleri, hazırlık sağlık ucu, istek logları ve CI tamamlandı. Merkezi log/alarm, CSP, genel hız sınırı, yedek zamanlaması ve kiracı negatif testleri açık.
+**Sprint 1 durumu (09.12.2026):** Uygulama MFA'sı (TOTP + kurtarma kodları), hesap kilitleme, CSRF token'ı, parola görüntülemenin varsayılan kapatılması, şifreli yedek/geri yükleme betikleri, hazırlık sağlık ucu, istek logları ve CI tamamlandı.
+
+**Sprint 2 durumu (10.12.2026):** CSP ve nginx güvenlik başlıkları, genel API hız sınırı (varsayılan 300 istek/dk/IP; sağlık uçları muaf), yalnızca Compose ağına güvenen forwarded-header yapılandırması, JSON log seçeneği, Loki/Promtail/Grafana log stack'i, 5 dakikalık ops-check + webhook alarmı, yedek zamanlama/logrotate kurulum betiği, yedek başarı işareti ve iki kiracılı negatif izolasyon testleri (5 test) tamamlandı. Kalan işler üretim ortamına özgüdür: `setup-production-ops.sh` çalıştırılacak, rclone/webhook kimlik bilgileri girilecek, canlı yedek + geri yükleme provası tutanakla kapatılacak.
 
 **Başarı tanımı:** Platform yöneticisi ve işletme sahibi hesaplarının %100'ü MFA'lı; son 30 günün yedeklerinin %100'ü başarılı ve son geri yükleme testi geçmiş; kritik açık sayısı sıfır; iki kiracılı izolasyon testleri yeşil; bir olay tatbikatı tamamlanmış; ortalama alarm fark etme süresi 15 dakikanın altında.
 
@@ -133,20 +135,20 @@ Ancak bugünkü haliyle üretimde çok kiracılı kişisel veri işlemek için y
 | Parola saklama | ✅ | ASP.NET `PasswordHasher`; en az 12 karakter; sıfırlamada `SessionStamp` yenileniyor; 5 hatalı denemede 15 dakika hesap kilidi. | Sızdırılmış parola kontrolü ve parola geçmişi yok. |
 | Parola kasası | 🟡 | Data Protection ile şifreli, geri döndürülebilir kasa; varsayılan olarak kapalı (`ALLOW_PASSWORD_REVEAL=false`); erişim denetim kaydında. | Yüksek riskli tasarım; anahtarlar diskte, KMS/çift onay yok. |
 | MFA | ✅ | TOTP (RFC 6238), 10 kurtarma kodu, replay koruması, platform yöneticisi/işletme sahibi/yönetici için zorunlu; platform panelinden denetimli sıfırlama. | SMS/WebAuthn yok; kurtarma süreci hâlâ iki kişi onayına bağlı değil. |
-| Giriş hız sınırı | 🟡 | Auth uçlarında IP başına 10 istek/dakika. | Genel API, yükleme ve webhook sınırları yok. |
+| Giriş hız sınırı | ✅ | Auth uçlarında IP başına 10 istek/dakika; tüm API'de varsayılan 300 istek/dk/IP (`RATE_LIMIT_API_PER_MINUTE`), sağlık uçları muaf. | Edge/WAF ve kullanıcı bazlı kota yok; dağıtık IP'li saldırılar için CDN/WAF gerekir. |
 | Hesap kilitleme | ✅ | 5 başarısız parola/MFA denemesinde 15 dakika kilit; platform panelinden MFA sıfırlama kilidi kaldırır. | Dağıtık denemeler için IP/cihaz bazlı ek sinyal yok. |
 | CSRF | ✅ | `oto-servis-csrf` çerezi + `X-CSRF-Token` başlığıyla çift gönderim doğrulaması; giriş/MFA/webhook istisnaları. | `__Host-` öneki ve token yenileme UX'i yok. |
 | CORS | ✅ | `CLIENT_ORIGIN` allowlist, credentials destekli. | Üretimde tam HTTPS origin ve yedek origin doğrulanmalı. |
-| Güvenlik başlıkları | 🟡 | API'de `nosniff`, `Referrer-Policy`, `X-Frame-Options`; nginx'te bazı başlıklar. | CSP yok; nginx `add_header` mirası nedeniyle bazı location'larda başlıklar kayboluyor. |
-| Tenant izolasyonu | 🟡 | `ITenantEntity` için global sorgu filtresi; yazmada tenant uyuşmazlığı engeli. | Filtre `IgnoreQueryFilters` ile bypass ediliyor; global tablolar (araç, kullanıcı, işletme) manuel kontrole bağlı; RLS ve negatif test yok. |
+| Güvenlik başlıkları | ✅ | API ve nginx'te CSP (`script-src 'self'`, `frame-ancestors 'none'`), `nosniff`, `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy`; hassas location'larda başlıklar yeniden dahil edildi. | `style-src 'unsafe-inline'` React inline stilleri için gerekli; nonce/hash tabanlı sıkılaştırma ileride yapılabilir. |
+| Tenant izolasyonu | 🟡 | `ITenantEntity` için global sorgu filtresi; yazmada tenant uyuşmazlığı engeli; iki kiracılı okuma/yazma negatif testleri (`TenantIsolationTests`) CI'da. | Filtre `IgnoreQueryFilters` ile bypass ediliyor; global tablolar (araç, kullanıcı, işletme) manuel kontrole bağlı; PostgreSQL RLS yok. |
 | Denetim kayıtları | 🟡 | `AuditEvents`; parola görüntüleme/sıfırlama, destek girişi, plan değişikliği ve iş emri olayları. | Silme/UPDATE engeli, dış arşiv, bütünlük zinciri ve alarm yok. |
 | Belge yükleme | ✅ | Rastgele anahtar, özel dizin, yol geçişi kontrolü, 10 MB sınırı, dosya imzası kontrolü. | Antivirüs, görsel yeniden kodlama, metadata temizliği ve karantina yok. |
 | Ödeme webhook'u | ✅ | HMAC-SHA256, sabit zamanlı karşılaştırma, 64 KB gövde sınırı, `EventId` tekrar kontrolü. | Zaman damgası, tutar/para birimi doğrulaması, IP allowlist ve sır rotasyonu yok. |
-| Platform girişi | ✅ | Varsayılan olarak yalnızca loopback/özel ağ; `PLATFORM_LOGIN_LOCAL_ONLY`; platform sahibi için TOTP zorunlu. | VPN/IP allowlist yok; `KnownProxies`/`KnownIPNetworks` temizlendiği için forwarded header'lar tüm kaynaklara güveniyor. |
+| Platform girişi | ✅ | Varsayılan olarak yalnızca loopback/özel ağ; `PLATFORM_LOGIN_LOCAL_ONLY`; platform sahibi için TOTP zorunlu; `X-Forwarded-*` yalnızca tanımlı Compose ağından (`FORWARDED_TRUSTED_NETWORKS`) kabul ediliyor. | VPN/IP allowlist ve iki kişi onaylı kurtarma süreci yok. |
 | Sır yönetimi | 🟡 | `.env` git dışında; Docker ortam değişkenleri; Data Protection dizini; MFA sırları ayrı protector ile şifreli. | Docker secret/secret manager yok; `.env` izinleri ve anahtar şifreleme doğrulanmıyor. |
-| Yedekleme | 🟡 | `scripts/backup.sh` şifreli arşiv (openssl AES-256), SHA-256, rclone offsite ve saklama; `restore.sh`/`restore-test.sh` geri yükleme provası. | Zamanlama, offsite kimlik bilgileri ve saklama politikası kuruluma bağlı; yedek başarısızlık alarmı yok. |
-| Merkezi loglama | 🟡 | API istek logları (yöntem, yol, durum, süre), `X-Request-Id` ve Docker `json-file` rotasyonu. | Toplama, arama, korelasyon, saklama ve alarm yok. |
-| Metrik/uptime | 🟡 | `/api/v1/health` (liveness) ve `/api/v1/health/ready` (DB + belge dizini). | Dış uptime kontrolü, metrik, dashboard ve alarm yok. |
+| Yedekleme | 🟡 | `scripts/setup-production-ops.sh` root-only parola/env dosyaları, günlük 03:15 cron ve logrotate kuruyor; `backup.sh` şifreli arşiv + SHA-256 + rclone offsite + `.last-success` işareti üretiyor; `restore-test.sh` geçici DB provası yapıyor; `ops-check.sh` tazelik/offsite denetliyor. | Üretimde henüz çalıştırılmadı; rclone hedefi, immutability ve canlı geri yükleme provası operasyon adımı olarak açık. |
+| Merkezi loglama | 🟡 | İstek logları, `X-Request-Id`, `LOG_FORMAT=json`, Docker rotasyonu; `observability/` altında Loki + Promtail + Grafana stack'i ve 30 gün saklama; cron logları logrotate ile. | Stack üretimde kurulmadı; Grafana erişimi ve yedeklemesi operasyon adımı. |
+| Metrik/uptime | 🟡 | `/api/v1/health` ve `/health/ready`; 5 dakikalık `ops-check.sh` readiness, web, yedek tazeliği, disk, 5xx ve TLS bitişini denetleyip webhook alarmı gönderiyor. | Harici uptime servisi, metrik toplama ve dashboard yok. |
 | Bekleme halinde şifreleme | ❌/🟡 | Parola kasası uygulama düzeyinde şifreli; disk şifrelemesi bilinmiyor. | Veritabanı, belgeler ve yedekler için doğrulanmış at-rest şifreleme yok. |
 | Saklama/silme | ❌ | Hukuki metinlerde süreler var. | Otomatik saklama, anonimleştirme, silme ve yedekten silme işi yok. |
 | Bağımlılık güvenliği | 🟡 | GitHub Actions CI (`dotnet build/test`, `npm ci/build`). | `dotnet list package --vulnerable`, `npm audit`, Trivy, Dependabot/Renovate yok. |
@@ -161,12 +163,12 @@ Ancak bugünkü haliyle üretimde çok kiracılı kişisel veri işlemek için y
 
 ### 4.2 Kritik bulgular
 
-1. **Tenant izolasyonu tamamen uygulama katmanına bağlı.** `AppDbContext` global filtresi, tenant yoksa satır döndürmeyecek şekilde fail-closed çalışıyor; ancak kodda 70'ten fazla `IgnoreQueryFilters` çağrısı var. Her çağrı manuel `TenantId`/sahiplik kontrolü gerektiriyor. `Vehicle`, `VehicleOwnership`, `UserAccount`, `Business` gibi tablolar tenant filtresi taşımıyor. PostgreSQL RLS yok ve iki kiracılı negatif test seti yok. Bu, en yüksek öncelikli mimari risk.
+1. **Tenant izolasyonu tamamen uygulama katmanına bağlı.** `AppDbContext` global filtresi, tenant yoksa satır döndürmeyecek şekilde fail-closed çalışıyor; iki kiracılı okuma, ID ile erişim, tenant'sız sorgu ve çapraz tenant yazma negatif testleri eklendi. Ancak kodda 70'ten fazla `IgnoreQueryFilters` çağrısı var. Her çağrı manuel `TenantId`/sahiplik kontrolü gerektiriyor. `Vehicle`, `VehicleOwnership`, `UserAccount`, `Business` gibi tablolar tenant filtresi taşımıyor. PostgreSQL RLS yok; bu, en yüksek öncelikli mimari risk olmaya devam ediyor.
 2. **Platform yöneticisi MFA'sı eklendi; kalan risk kurtarma ve destek süreci.** Platform sahibi, işletme sahibi ve yönetici için TOTP zorunlu; 10 kurtarma kodu, replay koruması ve denetimli sıfırlama var. Kurtarma sıfırlaması hâlâ iki kişi onayı ve destek talebi kaydına bağlı değil; bu operasyonel prosedürle kapatılmalı.
-3. **Yedekleme betikleri hazır, üretim yapılandırması tamamlanmalı.** `scripts/backup.sh` şifreli arşiv, SHA-256 ve rclone offsite kopyası üretiyor; `restore-test.sh` geçici veritabanına geri yükleme provası yapıyor. Ancak zamanlama, offsite kimlik bilgileri, saklama politikası ve başarısızlık alarmı kuruluma bağlı; canlı ortamda en az bir kez çalıştırılıp tutanakla kapatılmalı.
+3. **Yedekleme altyapısı hazır; üretimde çalıştırılması gerekiyor.** `scripts/setup-production-ops.sh` root-only parola/env dosyalarını, günlük cron'u ve logrotate'i kuruyor. `backup.sh` şifreli arşiv, SHA-256, rclone offsite ve başarı işareti üretiyor; `restore-test.sh` geçici veritabanına geri yükleme provası yapıyor; `ops-check.sh` yedek tazeliğini ve offsite durumunu denetleyip alarm gönderiyor. Eksik olan: üretim sunucusunda kurulum, gerçek rclone hedefi, immutability politikası ve canlı geri yükleme tutanağı.
 4. **Data Protection anahtarları ve parola kasası birlikte risk oluşturuyor.** Anahtar halkası varsayılan olarak dosyada ve uygulama düzeyinde ek şifreleme yok. Sunucu diski veya yedek ele geçerse kasa açılabilir. Kasa tasarımı ayrıca veri minimizasyonu ilkesine aykırı; uzun vadede kaldırılmalı.
-5. **Saldırı tespiti kısmen iyileştirildi.** İstek logları, `X-Request-Id` korelasyonu ve `/health/ready` eklendi; ancak merkezi log toplama, alarm, uptime izleme ve yedek takibi hâlâ yok. Bu durumda bir ihlalin fark edilmesi günler/haftalar alabilir; 72 saatlik KVKK bildirimi kaçırılabilir.
-6. **CSRF eklendi; CSP açık.** Çift gönderim token'ı tüm oturumlu yazma isteklerinde doğrulanıyor (giriş/MFA/webhook istisnaları). CSP olmadığı için bir XSS bulgusu daha kolay istismar edilir; `__Host-` çerez öneki ve token yenileme UX'i de eklenmeli.
+5. **Saldırı tespiti altyapısı hazır, üretimde devreye alınmalı.** İstek logları, `X-Request-Id`, `/health/ready`, JSON log seçeneği, Loki/Promtail/Grafana stack'i ve 5 dakikalık ops-check + webhook alarmı eklendi. Ancak stack üretimde çalışmıyor ve alarm hedefi gerçek bir kanala bağlı değil; bu kurulmadan ihlal fark etme süresi hedeflenen 15 dakikanın altına inmez.
+6. **CSRF ve CSP eklendi; çerez sıkılaştırması sürüyor.** Çift gönderim token'ı tüm oturumlu yazma isteklerinde doğrulanıyor (giriş/MFA/webhook istisnaları); API ve nginx CSP'si `script-src 'self'` ve `frame-ancestors 'none'` ile XSS etkisini azaltıyor. `__Host-` çerez öneki ve token yenileme UX'i hâlâ eklenmeli.
 7. **Destek erişimi ve parola görüntüleme teknik olarak talebe/onaya bağlı değil.** Denetim kaydı var, ancak kötüye kullanımı tespit etmek veya engellemek için destek talebi numarası, işletme onayı, süre sınırı ve çift onay gerekir.
 8. **Saklama/silme otomatik değil.** Hukuki metinlerde süreler vaat ediliyor; uygulamada zamanlanmış silme/anonimleştirme yok. Bu, KVKK ve DPA taahhütleriyle uyumsuzluk riski yaratır.
 9. **Ödeme webhook'u tutar/para birimi doğrulamıyor.** Sır sızarsa saldırgan herhangi bir ödemeyi "başarılı" işaretleyebilir. Zaman damgası ve tutar kontrolü eklenmeli.
@@ -177,10 +179,13 @@ Ancak bugünkü haliyle üretimde çok kiracılı kişisel veri işlemek için y
 - Genel kayıt kapalı; hesaplar platform sahibi veya davetle açılıyor.
 - Parolalar `PasswordHasher` ile hash'leniyor; düz metin parola yalnızca kasada ve API yanıtında.
 - Oturum çerezleri `HttpOnly`, üretimde `Secure`, `SameSite=Lax`; API yanıtları `no-store`.
-- Auth uçlarında hız sınırı, CORS allowlist ve yazma isteklerinde origin kontrolü var.
+- Auth uçlarında 10 istek/dk, tüm API'de 300 istek/dk/IP hız sınırı, CORS allowlist ve yazma isteklerinde origin kontrolü var; sağlık uçları limitten muaf.
 - TOTP MFA, kurtarma kodları ve hesap kilidi platform yöneticisi ile kritik işletme rolleri için zorunlu.
 - Çift gönderim CSRF token'ı oturumlu yazma isteklerinde doğrulanıyor.
-- Şifreli yedek, SHA-256 doğrulama, offsite kopya ve otomatik geri yükleme provası için betikler hazır.
+- Şifreli yedek, SHA-256 doğrulama, offsite kopya, başarı işareti, otomatik geri yükleme provası ve tazelik alarmı için betikler hazır.
+- CSP, güvenlik başlıkları ve yalnızca tanımlı proxy ağından forwarded header kabulü etkin.
+- Loki/Promtail/Grafana log stack'i ve 5 dakikalık ops-check webhook alarmı yapılandırma olarak hazır.
+- İki kiracılı negatif izolasyon testleri CI'da çalışıyor.
 - API hata yanıtları stack trace sızdırmıyor; `traceId` ile destek sağlanıyor.
 - Belge deposu web kökü dışında, rastgele anahtar ve dosya imzası kontrolüyle çalışıyor.
 - Ödeme webhook'u HMAC ve sabit zamanlı karşılaştırma kullanıyor; gövde boyutu sınırlı.

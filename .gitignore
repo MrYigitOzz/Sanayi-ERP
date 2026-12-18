@@ -3,6 +3,7 @@
 **/node_modules/
 **/dist/
 .env
+observability/.env
 .dotnet-cli/
 .dotnet-cli-home/
 .data-protection-keys/

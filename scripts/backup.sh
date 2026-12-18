@@ -66,13 +66,27 @@ fi
 
 sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"
 
+OFFSITE="false"
 if [ -n "$RCLONE_REMOTE" ]; then
   echo "[backup] uploading to $RCLONE_REMOTE"
   rclone copy "$ARCHIVE" "$RCLONE_REMOTE"
   rclone copy "$ARCHIVE.sha256" "$RCLONE_REMOTE"
+  OFFSITE="true"
 else
   echo "[backup] WARNING: BACKUP_RCLONE_REMOTE is not set; backup stays on this host" >&2
 fi
+
+# Written only after the archive (and optional offsite copy) succeeded. The
+# monitoring script uses its mtime, so a failed upload is not reported as a
+# fresh successful backup just because a local archive file exists.
+STATUS_FILE="${BACKUP_STATUS_FILE:-$BACKUP_DIR/.last-success}"
+{
+  printf 'created_at=%s\n' "$STAMP"
+  printf 'archive=%s\n' "$(basename "$ARCHIVE")"
+  printf 'bytes=%s\n' "$(wc -c < "$ARCHIVE" | tr -d ' ')"
+  printf 'offsite=%s\n' "$OFFSITE"
+} > "$STATUS_FILE.tmp"
+mv "$STATUS_FILE.tmp" "$STATUS_FILE"
 
 find "$BACKUP_DIR" -maxdepth 1 -type f -name 'servis360-*' -mtime +"$RETENTION_DAYS" -delete
 

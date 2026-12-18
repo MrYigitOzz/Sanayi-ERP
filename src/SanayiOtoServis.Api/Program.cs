@@ -13,6 +13,16 @@ using SanayiOtoServis.Api.Domain;
 using SanayiOtoServis.Api.Features;
 
 var builder = WebApplication.CreateBuilder(args);
+if (string.Equals(builder.Configuration["LOG_FORMAT"], "json", StringComparison.OrdinalIgnoreCase))
+{
+    builder.Logging.ClearProviders();
+    builder.Logging.AddJsonConsole(options =>
+    {
+        options.IncludeScopes = true;
+        options.UseUtcTimestamp = true;
+        options.TimestampFormat = "yyyy-MM-ddTHH:mm:ss.fffZ";
+    });
+}
 var connectionString = builder.Configuration.GetConnectionString("Main")
     ?? Environment.GetEnvironmentVariable("DATABASE_URL")
     ?? "Host=localhost;Port=5432;Database=oto_servis;Username=postgres;Password=postgres";
@@ -36,6 +46,18 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
     options.KnownIPNetworks.Clear();
     options.KnownProxies.Clear();
+    // Only the Compose network that hosts nginx may set X-Forwarded-*.
+    // Trusting every proxy would let a client spoof its address with a crafted
+    // X-Forwarded-For header and evade the per-IP rate limiter.
+    var trustedNetworks = builder.Configuration["FORWARDED_TRUSTED_NETWORKS"];
+    if (string.IsNullOrWhiteSpace(trustedNetworks))
+        trustedNetworks = "172.28.0.0/24";
+    foreach (var cidr in trustedNetworks.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+    {
+        if (!System.Net.IPNetwork.TryParse(cidr, out var network))
+            throw new InvalidOperationException($"FORWARDED_TRUSTED_NETWORKS geçersiz CIDR değeri: {cidr}");
+        options.KnownIPNetworks.Add(network);
+    }
 });
 builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connectionString));
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
@@ -73,16 +95,49 @@ builder.Services.AddAuthorization(options =>
 var allowedOrigins = (builder.Configuration["CLIENT_ORIGIN"] ?? "http://localhost:5173,http://localhost:8081")
     .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 builder.Services.AddCors(options => options.AddPolicy("client", policy => policy.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
+var apiRateLimitPerMinute = int.TryParse(builder.Configuration["RATE_LIMIT_API_PER_MINUTE"], out var configuredRateLimit)
+    ? Math.Clamp(configuredRateLimit, 10, 10_000)
+    : 300;
 builder.Services.AddRateLimiter(options =>
 {
     options.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    // Health probes must not consume the general API budget; a failing database
+    // should be visible to the monitor, not hidden behind a 429 from the monitor itself.
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+    {
+        if (context.Request.Path.StartsWithSegments("/api/v1/health"))
+            return RateLimitPartition.GetNoLimiter("health");
+        return RateLimitPartition.GetFixedWindowLimiter(
+            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = apiRateLimitPerMinute,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            });
+    });
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        context.HttpContext.Response.Headers["Retry-After"] = "60";
+        var logger = context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("RateLimiter");
+        logger.LogWarning("Rate limit exceeded for {Method} {Path} from {RemoteIp} request={RequestId}",
+            context.HttpContext.Request.Method,
+            context.HttpContext.Request.Path,
+            context.HttpContext.Connection.RemoteIpAddress,
+            context.HttpContext.TraceIdentifier);
+        await context.HttpContext.Response.WriteAsJsonAsync(new
+        {
+            message = "Çok fazla istek gönderildi. Lütfen kısa bir süre sonra tekrar deneyin."
+        }, cancellationToken);
+    };
 });
 builder.Services.AddHostedService<BillingWorker>();
 builder.Services.AddHostedService<EmailOutboxWorker>();
 builder.Services.AddSingleton<IPaymentGateway, UnconfiguredPaymentGateway>();
 
 var app = builder.Build();
+const string ContentSecurityPolicy = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'";
 app.Use(async (context, next) =>
 {
     var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -126,6 +181,8 @@ app.Use(async (context, next) =>
         context.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
         context.Response.Headers["X-Frame-Options"] = "DENY";
         context.Response.Headers["Cross-Origin-Opener-Policy"] = "same-origin";
+        context.Response.Headers["Content-Security-Policy"] = ContentSecurityPolicy;
+        context.Response.Headers["Permissions-Policy"] = "camera=(self), microphone=(), geolocation=()";
         if (!app.Environment.IsDevelopment() && context.Request.IsHttps)
             context.Response.Headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
         if (context.Request.Path.StartsWithSegments("/api")) context.Response.Headers["Cache-Control"] = "private, no-store";
@@ -141,6 +198,9 @@ app.Use(async (context, next) =>
     }
     await next();
 });
+// Count every API request before CSRF/session work so that a flood of invalid
+// CSRF requests cannot bypass the general budget.
+app.UseRateLimiter();
 app.UseCors("client");
 app.Use(async (context, next) =>
 {
@@ -157,7 +217,6 @@ app.Use(async (context, next) =>
     }
     await next();
 });
-app.UseRateLimiter();
 app.UseAuthentication();
 app.Use(async (context, next) =>
 {
