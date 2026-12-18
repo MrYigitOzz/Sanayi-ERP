@@ -34,6 +34,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
     public DbSet<Appointment> Appointments => Set<Appointment>();
     public DbSet<InventoryPart> InventoryParts => Set<InventoryPart>();
     public DbSet<Supplier> Suppliers => Set<Supplier>();
+    public DbSet<PurchaseOrder> PurchaseOrders => Set<PurchaseOrder>();
+    public DbSet<PurchaseOrderLine> PurchaseOrderLines => Set<PurchaseOrderLine>();
     public DbSet<StockMovement> StockMovements => Set<StockMovement>();
     public DbSet<StockReceipt> StockReceipts => Set<StockReceipt>();
     public DbSet<StockReceiptLine> StockReceiptLines => Set<StockReceiptLine>();
@@ -74,6 +76,12 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
         b.Entity<InventoryPart>().HasIndex(x => new { x.TenantId, x.Sku }).IsUnique();
         b.Entity<InventoryPart>().HasIndex(x => new { x.TenantId, x.Barcode }).IsUnique().HasFilter("\"Barcode\" IS NOT NULL");
         b.Entity<Supplier>().HasIndex(x => new { x.TenantId, x.Name }).IsUnique();
+        b.Entity<PurchaseOrder>().HasIndex(x => new { x.TenantId, x.Number }).IsUnique();
+        b.Entity<PurchaseOrderLine>().HasIndex(x => new { x.TenantId, x.PurchaseOrderId });
+        b.Entity<PurchaseOrderLine>().HasOne<PurchaseOrder>().WithMany(x => x.Lines).HasForeignKey(x => x.PurchaseOrderId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<PurchaseOrderLine>().Property(x => x.Quantity).HasPrecision(14, 3);
+        b.Entity<PurchaseOrderLine>().Property(x => x.ReceivedQuantity).HasPrecision(14, 3);
+        b.Entity<PurchaseOrderLine>().Property(x => x.UnitCost).HasPrecision(14, 2);
         b.Entity<StockMovement>().HasIndex(x => new { x.TenantId, x.WorkOrderLineId }).IsUnique();
         b.Entity<StockMovement>().HasIndex(x => new { x.TenantId, x.IdempotencyKey }).IsUnique();
         b.Entity<StockReceipt>().HasIndex(x => new { x.TenantId, x.IdempotencyKey }).IsUnique();

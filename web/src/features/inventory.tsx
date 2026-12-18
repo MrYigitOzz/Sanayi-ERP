@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { IScannerControls } from '@zxing/browser'
 import { ScanLine, Search, X } from 'lucide-react'
 import { api, json } from '../lib/api'
-import { isPackageUnit, money, partDisplayName, partMeta, partOptionLabel, qty } from '../lib/format'
+import { dateOnly, isPackageUnit, money, partDisplayName, partMeta, partOptionLabel, qty } from '../lib/format'
 import type { Act } from '../lib/feedback'
 import { FieldLabel, Modal, StepperInput } from '../components/ui'
 
@@ -197,4 +197,117 @@ export function StockModal({ part, close, onSubmit }: { part?: any; close: () =>
     <label><FieldLabel required>Gerekçe</FieldLabel><input name="reason" required placeholder="Sayım düzeltmesi / mal kabulü" /></label>
     <div className="modal-actions"><button type="button" className="button button-light" onClick={close}>Vazgeç</button><button className="button button-primary">Hareketi kaydet</button></div>
   </form></Modal>
+}
+
+type PurchaseDraftLine = { partId: string; quantity: string; unitCost: string }
+const emptyPurchaseLine = (): PurchaseDraftLine => ({ partId: '', quantity: '1', unitCost: '0' })
+const purchaseStatusLabels: Record<string, string> = { Ordered: 'Sipariş verildi', Partial: 'Kısmi teslim', Received: 'Teslim alındı', Cancelled: 'İptal edildi' }
+
+export function PurchaseOrderModal({ close, act, parts, suppliers, prefill }: { close: () => void; act: Act; parts: any[]; suppliers: any[]; prefill?: { supplierId?: string; items?: { partId: string; quantity: number; unitCost: number }[] } | null }) {
+  const [orders, setOrders] = useState<any[]>([])
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [expandedId, setExpandedId] = useState('')
+  const [receiving, setReceiving] = useState<any>(null)
+  const [receiveQuantities, setReceiveQuantities] = useState<Record<string, string>>({})
+  const [pendingCancel, setPendingCancel] = useState('')
+  const [supplierId, setSupplierId] = useState(prefill?.supplierId || '')
+  const [expectedOn, setExpectedOn] = useState('')
+  const [note, setNote] = useState('')
+  const [draftLines, setDraftLines] = useState<PurchaseDraftLine[]>(prefill?.items?.length
+    ? prefill.items.map(item => ({ partId: item.partId, quantity: String(item.quantity), unitCost: String(item.unitCost) }))
+    : [emptyPurchaseLine()])
+  const [formError, setFormError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const load = useCallback(async () => {
+    setLoading(true); setLoadError('')
+    try { setOrders(await api('/inventory/purchase-orders')) }
+    catch (e) { setLoadError(e instanceof Error ? e.message : 'Satın alma siparişleri yüklenemedi.') }
+    finally { setLoading(false) }
+  }, [])
+  useEffect(() => { void load() }, [load])
+  const updateDraft = (index: number, patch: Partial<PurchaseDraftLine>) => setDraftLines(rows => rows.map((row, i) => i === index ? { ...row, ...patch } : row))
+  const pickDraftPart = (index: number, partId: string) => {
+    const part = parts.find(item => item.id === partId)
+    updateDraft(index, { partId, ...(part ? { unitCost: String(part.costPrice ?? 0) } : {}) })
+  }
+  const draftTotal = draftLines.reduce((sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.unitCost) || 0), 0)
+  const create = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (busy) return
+    const lines = draftLines.map(line => ({ partId: line.partId, quantity: Number(line.quantity) || 0, unitCost: Number(line.unitCost) || 0 }))
+    if (lines.some(line => !line.partId)) { setFormError('Her kalem için bir parça seçin.'); return }
+    if (lines.some(line => line.quantity <= 0)) { setFormError('Kalem miktarı sıfırdan büyük olmalı.'); return }
+    setFormError(''); setBusy(true)
+    const saved = await act(() => api('/inventory/purchase-orders', json({ supplierId: supplierId || null, expectedOn: expectedOn || null, note: note.trim() || null, lines })), 'Satın alma siparişi oluşturuldu.')
+    setBusy(false)
+    if (saved) { setDraftLines([emptyPurchaseLine()]); setNote(''); setExpectedOn(''); await load() }
+  }
+  const startReceive = (order: any) => {
+    setReceiving(order)
+    setExpandedId(order.id)
+    setReceiveQuantities(Object.fromEntries(order.lines.map((line: any) => [line.id, String(line.quantity - line.receivedQuantity)])))
+  }
+  const receive = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!receiving || busy) return
+    const lines = Object.entries(receiveQuantities).map(([lineId, quantity]) => ({ lineId, quantity: Number(quantity) || 0 })).filter(line => line.quantity > 0)
+    if (!lines.length) { setFormError('Teslim alınacak en az bir miktar girin.'); return }
+    setFormError(''); setBusy(true)
+    const saved = await act(() => api(`/inventory/purchase-orders/${receiving.id}/receive`, json({ idempotencyKey: crypto.randomUUID(), lines })), 'Sipariş teslim alındı; stok güncellendi.')
+    setBusy(false)
+    if (saved) { setReceiving(null); setReceiveQuantities({}); await load() }
+  }
+  const cancel = async (order: any) => {
+    if (await act(() => api(`/inventory/purchase-orders/${order.id}/cancel`, { method: 'POST' }), 'Satın alma siparişi iptal edildi.')) { setPendingCancel(''); await load() }
+  }
+  return <Modal title="Satın alma siparişleri" close={close} wide>
+    <div className="modal-form">
+      <div className="po-toolbar"><div><b>Takip edilen siparişler</b><small>Önerilerden oluşturulan siparişler; teslim alındığında stok güncellenir.</small></div><span className="count-pill">{orders.length}</span></div>
+      {loading ? <div className="empty">Siparişler yükleniyor…</div>
+        : loadError ? <div className="form-error" role="alert">{loadError}</div>
+        : orders.length ? <div className="po-list">{orders.map(order => <div className={`po-row po-${String(order.status).toLowerCase()}`} key={order.id}>
+          <div className="po-row-head">
+            <div className="po-row-copy">
+              <div className="po-row-title"><b>{order.number}</b><span className={`po-status po-status-${String(order.status).toLowerCase()}`}>{purchaseStatusLabels[order.status] || order.status}</span></div>
+              <small>{order.supplierName || 'Tedarikçi seçilmedi'} · {order.lines.length} kalem · {money(order.total)}{order.expectedOn ? ` · Beklenen ${dateOnly(order.expectedOn)}` : ''}{order.receivedTotal > 0 ? ` · Teslim edilen ${money(order.receivedTotal)}` : ''}</small>
+            </div>
+            <div className="po-row-actions">
+              <button type="button" className="button button-light button-small" onClick={() => setExpandedId(expandedId === order.id ? '' : order.id)}>{expandedId === order.id ? 'Gizle' : 'Detay'}</button>
+              {order.status !== 'Received' && order.status !== 'Cancelled' && <button type="button" className="button button-primary button-small" onClick={() => startReceive(order)}>Teslim al</button>}
+              {order.status !== 'Received' && order.status !== 'Cancelled' && (pendingCancel === order.id
+                ? <><button type="button" className="button button-danger-small" onClick={() => void cancel(order)}>Evet, iptal</button><button type="button" className="button button-light button-small" onClick={() => setPendingCancel('')}>Vazgeç</button></>
+                : <button type="button" className="button button-light button-small" onClick={() => setPendingCancel(order.id)}>İptal</button>)}
+            </div>
+          </div>
+          {expandedId === order.id && <div className="po-lines">{order.lines.map((line: any) => <div className="po-line" key={line.id}><span>{line.sku} · {line.partName}</span><span>{qty(line.receivedQuantity)} / {qty(line.quantity)}</span><b>{money(line.quantity * line.unitCost)}</b></div>)}</div>}
+          {receiving?.id === order.id && <form className="po-receive" onSubmit={e => void receive(e)}>
+            <div className="po-receive-head"><b>Teslim alınacak miktarlar</b><small>Eksik gelen parçaları düşük girebilirsiniz; kalan sonraki teslimata kalır.</small></div>
+            {order.lines.filter((line: any) => line.quantity > line.receivedQuantity).map((line: any) => <label key={line.id}>{line.sku} · {line.partName}<input type="number" min="0" max={line.quantity - line.receivedQuantity} step="any" value={receiveQuantities[line.id] ?? ''} onChange={e => setReceiveQuantities(current => ({ ...current, [line.id]: e.target.value }))} /></label>)}
+            <div className="modal-actions"><button type="button" className="button button-light" onClick={() => setReceiving(null)}>Vazgeç</button><button className="button button-primary" disabled={busy}>{busy ? 'Kaydediliyor…' : 'Teslim al ve stoğa ekle'}</button></div>
+          </form>}
+        </div>)}</div>
+        : <div className="maintenance-empty"><span>◷</span><div><b>Henüz satın alma siparişi yok</b><small>Aşağıdan oluşturun veya satın alma önerilerinden sipariş üretin.</small></div></div>}
+      <form className="po-form" onSubmit={e => void create(e)}>
+        <div className="template-form-head"><b>Yeni satın alma siparişi</b><small>Tedarikçiye gönderilecek kalemleri ve tahmini maliyeti girin.</small></div>
+        <div className="form-grid">
+          <label>Tedarikçi<select value={supplierId} onChange={e => setSupplierId(e.target.value)}><option value="">Tedarikçi seçilmedi</option>{suppliers.map(supplier => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></label>
+          <label>Beklenen teslim tarihi<input type="date" value={expectedOn} onChange={e => setExpectedOn(e.target.value)} /></label>
+          <label className="span-two">Not<input value={note} onChange={e => setNote(e.target.value)} maxLength={500} placeholder="Sipariş kanalı, yetkili kişi, ödeme koşulu…" /></label>
+        </div>
+        <div className="po-draft-lines">{draftLines.map((line, index) => <div className="po-draft-line" key={index}>
+          <select value={line.partId} onChange={e => pickDraftPart(index, e.target.value)} aria-label={`${index + 1}. parça`}><option value="">Parça seçin</option>{parts.map(part => <option key={part.id} value={part.id}>{partOptionLabel(part)}</option>)}</select>
+          <input type="number" min="0.001" step="any" value={line.quantity} onChange={e => updateDraft(index, { quantity: e.target.value })} aria-label={`${index + 1}. miktar`} placeholder="Miktar" />
+          <input type="number" min="0" step="0.01" value={line.unitCost} onChange={e => updateDraft(index, { unitCost: e.target.value })} aria-label={`${index + 1}. birim maliyet`} placeholder="Birim maliyet" />
+          <button type="button" className="line-action line-action-danger" aria-label={`${index + 1}. kalemi kaldır`} disabled={draftLines.length === 1} onClick={() => setDraftLines(rows => rows.filter((_, i) => i !== index))}>✕</button>
+        </div>)}</div>
+        {formError && <div className="form-error" role="alert">{formError}</div>}
+        <div className="template-form-actions">
+          <button type="button" className="button button-light" onClick={() => setDraftLines(rows => [...rows, emptyPurchaseLine()])} disabled={draftLines.length >= 100}>＋ Kalem ekle</button>
+          <span className="po-draft-total">Tahmini <b>{money(draftTotal)}</b></span>
+          <button className="button button-primary" disabled={busy}>{busy ? 'Kaydediliyor…' : 'Sipariş oluştur'}</button>
+        </div>
+      </form>
+    </div>
+  </Modal>
 }

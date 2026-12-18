@@ -14,7 +14,7 @@ import MaintenancePanel from './MaintenancePanel'
 import GlobalSearch from './GlobalSearch'
 import { AppointmentAgenda, AppointmentModal, AppointmentSettingsModal, AppointmentTable, AppointmentWeekCalendar, startOfWeek } from './appointments'
 import { CustomerModal, CustomerPrivacyModal, PortalInviteModal, SharedHistoryModal, VehicleListPanel } from './customers'
-import { PartCardModal, StockModal, StockReceiptModal, SupplierManagerModal } from './inventory'
+import { PartCardModal, PurchaseOrderModal, StockModal, StockReceiptModal, SupplierManagerModal } from './inventory'
 import { ChangePlanModal } from './platform'
 import { InstantIntakeModal, OrderTable, QuickIntakeModal, TemplateManagerModal } from './workOrders'
 import { OrderDetailModal } from './orderDetail'
@@ -27,6 +27,7 @@ export function ShopPage({ view, refreshKey, act, session, onSession }: { view: 
   const [parts, setParts] = useState<any[]>([])
   const [suppliers, setSuppliers] = useState<any[]>([])
   const [purchaseSuggestions, setPurchaseSuggestions] = useState<any>(null)
+  const [purchasePrefill, setPurchasePrefill] = useState<any>(null)
   const [appointments, setAppointments] = useState<any[]>([])
   const [appointmentView, setAppointmentView] = useState<'agenda' | 'week'>('agenda')
   const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date()))
@@ -408,13 +409,13 @@ export function ShopPage({ view, refreshKey, act, session, onSession }: { view: 
   </>
 
   if (view === 'inventory') return <>{globalSearch}
-    <PageHeading eyebrow="PARÇA & DEPO" title="Stok yönetimi" description="Parça kartlarını, stok seviyelerini ve hareketleri izleyin." action={<div className="heading-actions"><button className="button button-light" onClick={() => setModal('suppliers')}><Users size={17} /> Tedarikçiler</button><button className="button button-light" onClick={() => setModal('receipt')}><ScanLine size={17} /> Mal kabulü</button><button className="button button-primary" onClick={() => setModal('part')}><Plus size={17} /> Parça ekle</button></div>} />
+    <PageHeading eyebrow="PARÇA & DEPO" title="Stok yönetimi" description="Parça kartlarını, stok seviyelerini ve hareketleri izleyin." action={<div className="heading-actions"><button className="button button-light" onClick={() => { setPurchasePrefill(null); setModal('purchase') }}><ClipboardList size={17} /> Satın alma</button><button className="button button-light" onClick={() => setModal('suppliers')}><Users size={17} /> Tedarikçiler</button><button className="button button-light" onClick={() => setModal('receipt')}><ScanLine size={17} /> Mal kabulü</button><button className="button button-primary" onClick={() => setModal('part')}><Plus size={17} /> Parça ekle</button></div>} />
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="stats-grid stats-three"><StatCard label="Toplam parça kartı" value={parts.length} icon="▧" tone="blue" /><StatCard label="Kritik stok" value={parts.filter(p => p.quantityOnHand <= p.reorderLevel).length} icon="◷" tone="amber" /><StatCard label="Depo değeri" value={money(parts.reduce((sum, p) => sum + p.quantityOnHand * p.costPrice, 0))} icon="₺" tone="purple" /></div>
     {canFinance && purchaseItems.length > 0 && <section className="panel purchase-panel">
       <div className="panel-head"><div><h2>Satın alma önerileri <span className="count-pill">{purchaseSuggestions.itemCount}</span></h2><p>Kritik seviyeye inen parçalar · tahmini {money(purchaseSuggestions.estimatedCost)}</p></div><CopyButton value={purchaseOrderText} label="Sipariş listesini kopyala" copiedLabel="Liste kopyalandı ✓" className="button button-light button-small" /></div>
       <div className="purchase-list">{purchaseGroups.map(group => <div className="purchase-group" key={group.key}>
-        <div className="purchase-group-head"><b>{group.label}</b><small>{group.items.length} kalem · {money(group.total)}</small></div>
+        <div className="purchase-group-head"><b>{group.label}</b><span className="purchase-group-actions"><small>{group.items.length} kalem · {money(group.total)}</small><button type="button" className="text-button" onClick={() => { setPurchasePrefill({ supplierId: group.key === 'none' ? undefined : group.key, items: group.items.map((item: any) => ({ partId: item.partId, quantity: item.suggestedQuantity, unitCost: item.costPrice })) }); setModal('purchase') }}>Sipariş oluştur →</button></span></div>
         {group.items.map((item: any) => <div className="purchase-row" key={item.partId}>
           <div><b>{item.name}{item.size ? ` · ${item.size}` : ''}</b><small>{item.sku} · stok {qty(item.quantityOnHand)} {item.unit || 'adet'} / kritik {qty(item.reorderLevel)}</small></div>
           <span className="purchase-qty">{item.suggestedQuantity} {item.unit || 'adet'}</span>
@@ -429,6 +430,7 @@ export function ShopPage({ view, refreshKey, act, session, onSession }: { view: 
     {modal.startsWith('adjust:') && <StockModal part={parts.find(p => p.id === modal.split(':')[1])} close={() => setModal('')} onSubmit={async payload => { if (await act(() => api(`/inventory/${modal.split(':')[1]}/adjustments`, json({ ...payload, idempotencyKey: crypto.randomUUID() })), 'Stok hareketi kaydedildi.')) setModal('') }} />}
     {modal === 'suppliers' && <SupplierManagerModal close={() => setModal('')} act={act} onChanged={() => void load()} />}
     {modal === 'receipt' && <StockReceiptModal parts={parts} close={() => setModal('')} onSubmit={async payload => { await api('/inventory/receipts', json(payload)); setModal(''); await act(async () => { await load() }, 'Mal kabulü kaydedildi.') }} />}
+    {modal === 'purchase' && <PurchaseOrderModal close={() => setModal('')} act={act} parts={parts} suppliers={suppliers} prefill={purchasePrefill} />}
   </>
 
   if (view === 'appointments') return <>{globalSearch}

@@ -340,6 +340,31 @@ public sealed class Supplier : TenantEntity
     public string? Notes { get; set; }
 }
 
+/// <summary>
+/// A tracked order to a supplier. Receiving it feeds the same stock movement and receipt
+/// tables as a manual goods receipt, so warehouse history stays in one place.
+/// </summary>
+public sealed class PurchaseOrder : TenantEntity
+{
+    public string Number { get; set; } = "";
+    public Guid? SupplierId { get; set; }
+    public string Status { get; set; } = "Ordered";
+    public DateOnly? ExpectedOn { get; set; }
+    public string? Note { get; set; }
+    public DateTimeOffset? OrderedAt { get; set; }
+    public DateTimeOffset? ReceivedAt { get; set; }
+    public List<PurchaseOrderLine> Lines { get; set; } = [];
+}
+
+public sealed class PurchaseOrderLine : TenantEntity
+{
+    public Guid PurchaseOrderId { get; set; }
+    public Guid PartId { get; set; }
+    public decimal Quantity { get; set; }
+    public decimal ReceivedQuantity { get; set; }
+    public decimal UnitCost { get; set; }
+}
+
 public sealed class StockMovement : TenantEntity
 {
     public Guid PartId { get; set; }
