@@ -1577,3 +1577,34 @@ button.maintenance-row:hover{background:#fbfcfd}
 :root[data-theme="dark"] .supplier-row{border-color:#2c3943}
 :root[data-theme="dark"] .supplier-copy b{color:#e0e7eb}
 :root[data-theme="dark"] .supplier-form{border-color:#2d3a44}
+
+/* Global command palette (Ctrl+K). */
+.command-backdrop{align-items:flex-start;padding-top:11vh;z-index:40}
+.command-palette{width:min(100%,620px);max-height:min(70vh,560px);display:flex;flex-direction:column;background:#fff;border:1px solid #e8edf0;border-radius:13px;box-shadow:0 25px 80px #1020303d;overflow:hidden;animation:modal-in .15s ease-out}
+.command-input-row{display:flex;align-items:center;gap:9px;padding:13px 15px;border-bottom:1px solid #edf0f2}
+.command-icon{color:#8895a0;font-size:16px}
+.command-input-row input{flex:1;border:0;outline:none;background:transparent;font-size:14px;color:#293741;min-width:0}
+.command-input-row kbd,.command-foot kbd{font-family:inherit;border:1px solid #e2e7eb;border-radius:5px;padding:1px 5px;font-size:8px;color:#7b8791;background:#f8fafb}
+.command-results{overflow:auto;padding:6px 7px 9px;min-height:80px}
+.command-group{padding:9px 10px 4px;font-size:8px;font-weight:700;letter-spacing:1px;color:#a0a9b1;text-transform:uppercase}
+.command-item{display:flex;align-items:center;gap:9px;width:100%;border:0;background:transparent;border-radius:8px;padding:8px 10px;text-align:left;color:#394651}
+.command-item.active{background:#edf8f2}
+.command-item-main{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
+.command-item-main b{font-size:12px;color:#35434d;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.command-item-main small{font-size:10px;color:#8d99a2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.command-enter{color:#a9b3ba;font-size:11px}
+.command-state{padding:20px;text-align:center;color:#8a96a0;font-size:11px}
+.command-error{color:#b04f4b}
+.command-foot{display:flex;gap:14px;padding:9px 14px;border-top:1px solid #edf0f2;color:#97a2aa;font-size:9px}
+.command-foot span{display:flex;align-items:center;gap:4px}
+@media(max-width:590px){.command-backdrop{padding:8px;padding-top:8vh}.command-palette{max-height:80vh}.command-input-row input{font-size:13px}}
+:root[data-theme="dark"] .command-palette{background:#19232c;border-color:#2b3742}
+:root[data-theme="dark"] .command-input-row{border-color:#2d3a44}
+:root[data-theme="dark"] .command-input-row input{color:#e5ebef}
+:root[data-theme="dark"] .command-input-row kbd,:root[data-theme="dark"] .command-foot kbd{background:#222e37;border-color:#3a4852;color:#aeb9c1}
+:root[data-theme="dark"] .command-item.active{background:#203b31}
+:root[data-theme="dark"] .command-item-main b{color:#e0e7eb}
+:root[data-theme="dark"] .command-item-main small{color:#9ba8b3}
+:root[data-theme="dark"] .command-foot{border-color:#2d3a44;color:#8f9ca6}
+:root[data-theme="dark"] .command-state{color:#9ba8b3}
+:root[data-theme="dark"] .command-error{color:#f0a09a}

@@ -19,6 +19,7 @@ Bağımsız sanayi oto servisleri için tenant izolasyonlu, çevrim içi SaaS. S
 - Ödeme yöntemli kasa hareketleri, iş emrinde kısmi tahsilat ve kalan tutarın teslimatta otomatik gelir kaydı; sayılan nakit ile karşılaştırmalı, yazdırılabilir gün sonu Z raporu.
 - Teslimde garanti süresi/kilometre kaydı; hızlı kabul, iş emri ve araç listesinde aktif garanti uyarısı, portalda araç sahibine garanti görünürlüğü.
 - PWA: telefona/tablete kurulabilir, çevrimdışı uygulama kabuğu; API yanıtları önbelleğe alınmaz.
+- Ctrl+K komut paleti: müşteri, araç, iş emri, stok ve sayfalar arasında klavyeyle hızlı arama ve doğrudan açma.
 
 ## Yerel geliştirme
 

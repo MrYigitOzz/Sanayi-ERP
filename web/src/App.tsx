@@ -4,6 +4,7 @@ import { Bell, CalendarDays, CarFront, Check, ClipboardCheck, ClipboardList, Cre
 import MaintenancePanel from './features/MaintenancePanel'
 import { printDeliveryReceipt } from './features/deliveryReceipt'
 import { printCashDayReport } from './features/cashDayReport'
+import GlobalSearch from './features/GlobalSearch'
 
 const API = import.meta.env.VITE_API_URL || '/api/v1'
 type Session = { userId: string; displayName: string; email: string; role: 'Shop' | 'Portal' | 'PlatformOwner'; tenantId?: string; membershipRole?: string; platformOwner?: boolean; supportSession?: boolean; planCode?: string; planName?: string; billingCycle?: string; planFeatures?: string[]; maxUsers?: number | null }
@@ -1230,6 +1231,13 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
     setModal('')
   }
   const openOrder = async (id: string) => { try { const [detail, documents] = await Promise.all([api(`/work-orders/${id}`), api(`/work-orders/${id}/documents`)]); setSelectedOrder({ ...detail, documents }); setModal('order') } catch (e) { await act(async () => { throw e }) } }
+  const searchGlobal = useCallback((query: string) => api(`/search?q=${encodeURIComponent(query)}`), [])
+  const globalSearch = <GlobalSearch
+    navItems={navForSession(session).map(item => ({ key: item.key, label: item.label }))}
+    onNavigate={(key, term) => { setSearch(term || ''); window.location.hash = key }}
+    onOpenOrder={id => void openOrder(id)}
+    onSearch={searchGlobal}
+  />
   const applyOrderUpdate = (detail: any) => {
     setSelectedOrder((current: any) => current ? { ...current, ...detail, documents: current.documents || [] } : current)
     setOrders((current: any[]) => current.map(order => order.id === detail.id
@@ -1312,7 +1320,7 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
     ? <OrderDetailModal order={selectedOrder} close={() => setModal('')} changeStatus={changeStatus} act={act} session={session} parts={parts} technicians={technicians} onPartUsed={(partId, quantity) => setParts(old => old.map(part => part.id === partId ? { ...part, quantityOnHand: Math.max(0, Number(part.quantityOnHand) - quantity) } : part))} onOrderUpdated={applyOrderUpdate} onStockRefresh={() => { if (canUseInventory) void api(canFinance ? '/inventory' : '/inventory/catalog').then(setParts).catch(() => undefined) }} />
     : null
 
-  if (view === 'overview') return <>
+  if (view === 'overview') return <>{globalSearch}
     <PageHeading eyebrow={new Intl.DateTimeFormat('tr-TR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date()).toLocaleUpperCase('tr-TR')} title={greeting} description="Servisinizde bugün olup bitenlere hızlıca göz atın." action={<button className="button button-primary" onClick={() => setModal('instant-intake')}><b>＋</b> Yeni iş emri</button>} />
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="stats-grid"><StatCard label="Açık iş emri" value={dashboard?.openOrders ?? '—'} delta="Servisteki araçlar" icon="▤" tone="blue" /><StatCard label="Onay bekliyor" value={dashboard?.awaitingApproval ?? '—'} delta="Müşteri yanıtı gerekli" icon="◷" tone="amber" /><StatCard label="Bugün tamamlanan" value={dashboard?.completedToday ?? '—'} delta="Teslime hazır" icon="✓" tone="green" />{canUseFinance ? <StatCard label="Bu ay tahsilat" value={dashboard?.monthIncome == null ? '—' : money(dashboard.monthIncome)} delta="Kayıtlı gelir" icon="₺" tone="purple" /> : <StatCard label="Kayıtlı müşteri" value={customers.length} delta="Müşteri ve araç kartları" icon="♙" tone="purple" />}</div>
@@ -1338,7 +1346,7 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
     {orderDetailModal}
   </>
 
-  if (view === 'orders') return <>
+  if (view === 'orders') return <>{globalSearch}
     <PageHeading eyebrow="SERVİS OPERASYONU" title="İş emirleri" description="Araç kabulünden teslimata kadar tüm servis işlerini yönetin." action={<div className="heading-actions"><button className="button button-light" onClick={() => setModal('templates')}><Wrench size={17} /> Bakım şablonları</button><button className="button button-primary" onClick={() => setModal('instant-intake')}>＋ Yeni iş emri</button></div>} />
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <section className="panel quick-intake-panel">
@@ -1365,7 +1373,7 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
     {orderDetailModal}
   </>
 
-  if (view === 'customers') return <>
+  if (view === 'customers') return <>{globalSearch}
     <PageHeading eyebrow="MÜŞTERİ & ARAÇ KAYITLARI" title="Müşteri ve araçlar" description="Müşteri ilişkilerinizi ve servis verdiğiniz araçları tek yerde tutun." action={<button className="button button-primary" onClick={() => setModal('customer')}>＋ Müşteri ekle</button>} />
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="toolbar"><div className="search-box"><span>⌕</span><input value={search} onChange={e => setSearch(e.target.value)} placeholder="İsim, telefon veya plaka ara" /></div><span className="toolbar-count">{customers.length} müşteri · {vehicles.length} araç</span></div>
@@ -1377,7 +1385,7 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
     {modal.startsWith('history:') && <SharedHistoryModal vehicle={vehicles.find(v => v.id === modal.slice('history:'.length))} close={() => setModal('')} />}
   </>
 
-  if (view === 'inventory') return <>
+  if (view === 'inventory') return <>{globalSearch}
     <PageHeading eyebrow="PARÇA & DEPO" title="Stok yönetimi" description="Parça kartlarını, stok seviyelerini ve hareketleri izleyin." action={<div className="heading-actions"><button className="button button-light" onClick={() => setModal('suppliers')}><Users size={17} /> Tedarikçiler</button><button className="button button-light" onClick={() => setModal('receipt')}><ScanLine size={17} /> Mal kabulü</button><button className="button button-primary" onClick={() => setModal('part')}><Plus size={17} /> Parça ekle</button></div>} />
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="stats-grid stats-three"><StatCard label="Toplam parça kartı" value={parts.length} icon="▧" tone="blue" /><StatCard label="Kritik stok" value={parts.filter(p => p.quantityOnHand <= p.reorderLevel).length} icon="◷" tone="amber" /><StatCard label="Depo değeri" value={money(parts.reduce((sum, p) => sum + p.quantityOnHand * p.costPrice, 0))} icon="₺" tone="purple" /></div>
@@ -1401,7 +1409,7 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
     {modal === 'receipt' && <StockReceiptModal parts={parts} close={() => setModal('')} onSubmit={async payload => { await api('/inventory/receipts', json(payload)); setModal(''); await act(async () => { await load() }, 'Mal kabulü kaydedildi.') }} />}
   </>
 
-  if (view === 'appointments') return <>
+  if (view === 'appointments') return <>{globalSearch}
     <PageHeading eyebrow="SERVİS TAKVİMİ" title="Randevular" description="Araç kabullerini planlayın ve servis yoğunluğunu görün. Dolu saatler müşteri tarafında gizlenir." action={<div className="heading-actions">{['Owner', 'Manager'].includes(session.membershipRole || '') && <button className="button button-light" onClick={() => setModal('appointment-settings')}><Settings size={17} /> Müsaitlik ayarları</button>}<button className="button button-primary" onClick={() => setModal('appointment')}>＋ Randevu oluştur</button></div>} />
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="appointment-overview">
@@ -1437,7 +1445,7 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
     {modal === 'appointment-settings' && <AppointmentSettingsModal close={() => setModal('')} act={act} />}
   </>
 
-  if (view === 'finance') return <>
+  if (view === 'finance') return <>{globalSearch}
     <PageHeading eyebrow="GÜNLÜK KASA" title="Gelir ve gider" description="Operasyonel tahsilat ve harcamalarınızı basitçe takip edin." action={<button className="button button-primary" onClick={() => setModal('cash')}>＋ Kayıt ekle</button>} />
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="stats-grid stats-three"><StatCard label="Toplam tahsilat" value={money(cash.filter(c => c.type === 'Income').reduce((a, b) => a + b.amount, 0))} icon="↗" tone="green" /><StatCard label="Toplam gider" value={money(cash.filter(c => c.type === 'Expense').reduce((a, b) => a + b.amount, 0))} icon="↙" tone="amber" /><StatCard label="Net hareket" value={money(cash.reduce((a, b) => a + (b.type === 'Income' ? b.amount : -b.amount), 0))} icon="₺" tone="blue" /></div>
@@ -1475,9 +1483,9 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
     {modal === 'cash' && <CashModal close={() => setModal('')} onSubmit={async payload => { if (await act(() => api('/cash-entries', json(payload)), 'Kasa kaydı eklendi.')) { setModal(''); await load() } }} />}
   </>
 
-  if (view === 'import') return <DataImportPage act={act} canUseInventory={canUseInventory} />
+  if (view === 'import') return <>{globalSearch}<DataImportPage act={act} canUseInventory={canUseInventory} /></>
 
-  if (view === 'billing') return <>
+  if (view === 'billing') return <>{globalSearch}
     <PageHeading eyebrow="İŞLETME HESABI" title="Abonelik ve faturalar" description="Deneme sürenizi, yenileme gününüzü ve SaaS faturalarınızı takip edin." />
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="billing-banner"><div className="billing-symbol">₺</div><div className="billing-banner-copy"><small>ABONELİK DURUMU{billing?.planName ? ` · ${billing.planName.toLocaleUpperCase('tr-TR')}` : ''}</small><h2>{billing?.status === 'Trial' ? '30 günlük deneme sürüyor' : billing?.status === 'Active' ? 'Aboneliğiniz aktif' : billing?.status === 'ReadOnly' ? 'Ödeme gerekiyor' : billing?.status === 'Cancelled' ? 'Abonelik iptal edildi' : 'Ödeme bekleniyor'}</h2><p>{billing?.billingCycle === 'Yearly' ? 'Yıllık yenileme · Hatırlatma 7 gün önce · 3 gün ek süre' : 'Yenileme günü her ayın 5’i · Hatırlatma ayın 1’inde · 3 gün ek süre'}{billing?.baseMonthlyPrice > billing?.monthlyPrice ? ` · Liste fiyatı ${money(billing.baseMonthlyPrice)}` : ''}</p></div><div className="billing-price"><div className="billing-price-line"><strong>{money(billing?.monthlyPrice)}</strong><small>/ {cycleUnit(billing?.billingCycle)} · {billing?.currency || 'TRY'}</small></div>{billing?.billingCycle === 'Yearly' && <small className="billing-price-note">Aylık {money(billing?.monthlyEquivalent)} eşdeğeri</small>}<button type="button" className="button button-light button-small billing-plan-button" onClick={() => setModal('change-plan')} disabled={!billing || billing?.status === 'Cancelled' || !canChangePlan}>Planı değiştir</button></div></div>
@@ -1505,7 +1513,7 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
       return saved
     }} />}
   </>
-  if (view === 'team') return <>
+  if (view === 'team') return <>{globalSearch}
     <PageHeading eyebrow="İŞLETME ERİŞİMİ" title="Ekip yönetimi" description="Her çalışana ayrı hesap verin; rolü gerektiğinde değiştirin veya erişimi kapatın." action={<button className="button button-primary" onClick={() => setModal('team-invite')}>＋ Ekip üyesi davet et</button>} />
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="privacy-banner"><div className="privacy-icon">♙</div><div><b>Her çalışan kendi hesabını kullanır</b><p>Yönetici ve muhasebe izinleri ayrıdır. Bir çalışanın üyeliğini kaldırdığınızda sonraki isteğinde erişimi kapanır.</p></div></div>

@@ -376,6 +376,7 @@ api.MapAuthEndpoints();
 api.MapWorkshopEndpoints();
 api.MapTemplateEndpoints();
 api.MapMaintenanceEndpoints();
+api.MapSearchEndpoints();
 api.MapPrivacyEndpoints();
 api.MapDataImportEndpoints();
 api.MapOperationsEndpoints();
