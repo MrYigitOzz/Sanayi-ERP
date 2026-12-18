@@ -2195,7 +2195,7 @@ function QuickIntakeModal({ close, customers, vehicles, parts, technicians, canO
       <div className="intake-step-title"><span>02</span><div><b>Kabul bilgileri</b><small>Şikâyeti ve ilk izlenimi kaydedin; hepsi sonradan düzenlenebilir.</small></div></div>
       <div className="form-grid">
         <label>Kilometre<input name="mileage" type="number" min="0" step="1" placeholder="128500" /></label>
-        {canOverrideMileage && <label>Kilometre düzeltme gerekçesi <span className="optional">Yalnızca önceki kayıttan düşükse</span><input name="mileageOverrideReason" maxLength={500} placeholder="Örn. sayaç değiştirildi" /></label>}
+        {canOverrideMileage && <label>Kilometre düzeltme gerekçesi<input name="mileageOverrideReason" maxLength={500} placeholder="Örn. sayaç değiştirildi" /><small className="field-hint">Yalnızca önceki kayıttan düşükse gerekir.</small></label>}
       </div>
       <div className="preset-list">{presets.map(([label, issue, line]) => <button type="button" key={label} className={`preset-chip ${lineDescription === line ? 'selected' : ''}`} onClick={() => { setComplaint(issue); setLineDescription(line); setLineType('Labor') }}><Wrench size={15} />{label}</button>)}</div>
       <label>Müşteri şikâyeti<textarea name="complaint" rows={2} value={complaint} onChange={e => setComplaint(e.target.value)} placeholder="Araç kabulünde aktarılan şikâyet" /></label>
@@ -3228,7 +3228,7 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, tec
     </div>
     <DetailSection title="Süreç takibi" subtitle={statusLabels[order.status] || order.status} icon={<ClipboardList size={16} />} badge={order.status === 'Cancelled' ? 'İptal' : `${currentIndex + 1} / ${workOrderFlow.length}`} defaultOpen={isReceived} className="order-tab-pane tab-work">
       <section className="order-roadmap-panel">
-        <div className="roadmap-head"><div><span className="subtle-label">İŞ EMRİ YOL HARİTASI</span><h3>{statusLabels[order.status] || order.status}</h3></div><span className="roadmap-count">{order.status === 'Cancelled' ? 'İptal' : `${currentIndex + 1} / ${workOrderFlow.length}`}</span></div>
+        <div className="roadmap-head"><div><span className="subtle-label">İŞ EMRİ YOL HARİTASI</span><h3>{statusLabels[order.status] || order.status}</h3></div></div>
         <div className={`order-roadmap${order.status === 'Cancelled' ? ' is-cancelled' : ''}`}>{workOrderFlow.map((step, index) => {
           const done = order.status !== 'Cancelled' && index < currentIndex
           const current = order.status !== 'Cancelled' && index === currentIndex
