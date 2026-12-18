@@ -1515,3 +1515,31 @@ button.maintenance-row:hover{background:#fbfcfd}
 :root[data-theme="dark"] .delivery-collect-summary{background:#1b2630;border-color:#2b3742}
 :root[data-theme="dark"] .positive{color:#74d3a0!important}
 :root[data-theme="dark"] .negative{color:#f0a09a!important}
+
+/* Warranty tracking. */
+.warranty-banner{display:flex;align-items:flex-start;gap:11px;padding:11px 13px;margin:0 0 14px;border:1px solid #cfe6d8;border-radius:9px;background:#f3faf6;color:#2d5a43}
+.warranty-banner-icon{width:30px;height:30px;border-radius:9px;background:#e0f2e7;color:#21895c;display:grid;place-items:center;font-size:14px;flex:none}
+.warranty-banner>div{display:flex;flex-direction:column;gap:3px}
+.warranty-banner b{font-size:11px;color:#276b4b}
+.warranty-banner p{margin:0;font-size:10px;color:#6d8577;line-height:1.5}
+.warranty-inline{display:flex;align-items:center;gap:9px;margin-top:9px;padding:9px 11px;border:1px solid #cfe6d8;border-radius:8px;background:#f3faf6;color:#21895c}
+.warranty-inline>span{font-size:14px}
+.warranty-inline>div{display:flex;flex-direction:column;gap:2px}
+.warranty-inline b{font-size:10px;color:#276b4b}
+.warranty-inline small{font-size:9px;color:#6d8577}
+.warranty-badge{display:inline-flex;align-items:center;gap:3px;margin-left:7px;padding:3px 6px;border-radius:8px;background:#eaf7ef;color:#21895c;font-size:8px;font-weight:700;vertical-align:1px}
+.warranty-editor{display:flex;flex-direction:column;gap:12px}
+.warranty-editor-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;padding:10px 11px;border:1px solid #e5ece8;border-radius:8px;background:#f8fbf9}
+.warranty-editor-summary>div{display:flex;flex-direction:column;gap:2px}
+.warranty-editor-summary small{font-size:8px;color:#8b96a0}
+.warranty-editor-summary b{font-size:12px;color:#394651}
+.warranty-line{color:#27865c!important}
+@media(max-width:590px){.warranty-editor-summary{grid-template-columns:1fr}}
+:root[data-theme="dark"] .warranty-banner,:root[data-theme="dark"] .warranty-inline{background:#1c3029;border-color:#315442;color:#74d3a0}
+:root[data-theme="dark"] .warranty-banner b,:root[data-theme="dark"] .warranty-inline b{color:#b5e4c6}
+:root[data-theme="dark"] .warranty-banner p,:root[data-theme="dark"] .warranty-inline small{color:#a2b9aa}
+:root[data-theme="dark"] .warranty-banner-icon{background:#203b31;color:#74d3a0}
+:root[data-theme="dark"] .warranty-badge{background:#203b31;color:#74d3a0}
+:root[data-theme="dark"] .warranty-editor-summary{background:#1b2630;border-color:#2b3742}
+:root[data-theme="dark"] .warranty-editor-summary b{color:#e0e7eb}
+:root[data-theme="dark"] .warranty-line{color:#74d3a0!important}

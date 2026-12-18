@@ -109,11 +109,13 @@ public static class WorkshopEndpoints
                 local = local.Where(x => matches.Contains(x.VehicleId));
             }
             var pageSize = Math.Clamp(take ?? 100, 1, 500);
-            return Results.Ok(await (from link in local
+            var rows = await (from link in local
                                      join vehicle in db.Vehicles.AsNoTracking() on link.VehicleId equals vehicle.Id
                                      orderby vehicle.Plate
                                      select new VehicleTenantDto(vehicle.Id, link.CustomerId, vehicle.Plate, vehicle.Vin, vehicle.Make, vehicle.Model, vehicle.ModelYear))
-                .Distinct().Skip(Math.Max(0, skip ?? 0)).Take(pageSize).ToListAsync());
+                .Distinct().Skip(Math.Max(0, skip ?? 0)).Take(pageSize).ToListAsync();
+            var warranties = await Warranty.ForVehiclesAsync(db, rows.Select(x => x.Id).Distinct().ToList(), DateTimeOffset.UtcNow);
+            return Results.Ok(rows.Select(x => x with { Warranty = warranties.GetValueOrDefault(x.Id) }));
         });
 
         shop.MapPost("/vehicles", async (VehicleRequest request, AppDbContext db) =>
@@ -722,6 +724,32 @@ public static class WorkshopEndpoints
             return Results.Created($"/api/v1/cash-entries/{entry.Id}", new { entry.Id, entry.Amount, entry.PaymentMethod, collected = collected + request.Amount, remaining = remaining - request.Amount });
         }).RequireAuthorization("Finance");
 
+        // Warranty can be corrected after delivery (forgotten terms, typo) by owner/manager.
+        shop.MapPut("/work-orders/{id:guid}/warranty", async (Guid id, WarrantyUpdateRequest request, AppDbContext db, TenantScope scope) =>
+        {
+            var order = await db.WorkOrders.SingleOrDefaultAsync(x => x.Id == id);
+            if (order is null) return Results.NotFound();
+            if (order.DeliveredAt is null) return Results.Conflict(new { message = "Garanti yalnızca teslim edilen iş emrine kaydedilebilir." });
+            if (request.Months is < 0 or > 120 || request.KmLimit is < 0 or > 1_000_000)
+                return Results.BadRequest(new { message = "Garanti süresi 0–120 ay, kilometre limiti 0–1.000.000 arasında olmalı." });
+            var before = $"{(order.WarrantyMonths is int m ? $"{m} ay" : "süre yok")} · {(order.WarrantyKmLimit is int k ? $"{k:N0} km" : "km limiti yok")}";
+            order.WarrantyMonths = request.Months is int months && months > 0 ? months : null;
+            order.WarrantyKmLimit = request.KmLimit is int km && km > 0 ? km : null;
+            order.WarrantyStartMileage = order.WarrantyKmLimit is not null
+                ? order.WarrantyStartMileage ?? order.Mileage ?? await db.VehicleMileageReadings.Where(x => x.VehicleId == order.VehicleId).MaxAsync(x => (int?)x.Mileage)
+                : null;
+            order.WarrantyEndsAt = order.WarrantyMonths is int duration ? order.DeliveredAt.Value.AddMonths(duration) : null;
+            db.AuditEvents.Add(new AuditEvent
+            {
+                TenantId = scope.TenantId, UserId = scope.UserId, EntityType = "WorkOrder", EntityId = order.Id,
+                FieldName = "Warranty", BeforeValue = before,
+                AfterValue = $"{(order.WarrantyMonths is int newMonths ? $"{newMonths} ay" : "süre yok")} · {(order.WarrantyKmLimit is int newKm ? $"{newKm:N0} km" : "km limiti yok")}",
+                Reason = "Garanti bilgisi güncellendi."
+            });
+            await db.SaveChangesAsync();
+            return Results.Ok(new { order.Id, order.WarrantyMonths, order.WarrantyKmLimit, order.WarrantyEndsAt });
+        }).RequireAuthorization("Manager");
+
         shop.MapPost("/work-orders/quick-intake", async (QuickIntakeRequest request, AppDbContext db, TenantScope scope) =>
         {
             var plate = NormalizePlate(request.Plate ?? "");
@@ -1003,7 +1031,11 @@ public static class WorkshopEndpoints
             var orderTotal = order.Lines.Sum(l => l.Quantity * l.UnitPrice);
             var collectedAmount = await db.CashEntries.AsNoTracking().Where(x => x.WorkOrderId == id && x.Type == "Income").SumAsync(x => (decimal?)x.Amount) ?? 0;
             var remainingAmount = Math.Max(0, orderTotal - collectedAmount);
-            return Results.Ok(new WorkOrderDetailDto(order.Id, order.Number, order.Status.ToString(), new CustomerDto(customer.Id, customer.FirstName, customer.LastName, customer.CompanyName, customer.Name, customer.Phone, customer.Email, customer.Notes, customer.AnonymizedAt), new VehicleDto(vehicle.Id, vehicle.Plate, vehicle.Vin, vehicle.Make, vehicle.Model, vehicle.ModelYear), order.Mileage, order.CustomerComplaint, order.DamageNotes, order.InternalNotes, order.OpenedAt, order.CompletedAt, order.DeliveredAt, order.AssignedUserId, assignedUserName, order.Lines.Select(l => new WorkOrderLineDto(l.Id, l.Type.ToString(), l.Description, l.Quantity, l.UnitPrice, l.PartId, l.StockDeducted)).ToList(), history, diagnosisDtos, activityDtos, checks, stockShortages, historyPublished, deliveryIncomeRecorded, changeHistory, collectedAmount, remainingAmount));
+            var vehicleWarranty = (await Warranty.ForVehiclesAsync(db, [order.VehicleId], DateTimeOffset.UtcNow)).GetValueOrDefault(order.VehicleId);
+            var orderWarranty = order.WarrantyMonths is null && order.WarrantyKmLimit is null && order.WarrantyEndsAt is null
+                ? null
+                : new OrderWarrantyDto(order.WarrantyMonths, order.WarrantyKmLimit, order.WarrantyEndsAt);
+            return Results.Ok(new WorkOrderDetailDto(order.Id, order.Number, order.Status.ToString(), new CustomerDto(customer.Id, customer.FirstName, customer.LastName, customer.CompanyName, customer.Name, customer.Phone, customer.Email, customer.Notes, customer.AnonymizedAt), new VehicleDto(vehicle.Id, vehicle.Plate, vehicle.Vin, vehicle.Make, vehicle.Model, vehicle.ModelYear), order.Mileage, order.CustomerComplaint, order.DamageNotes, order.InternalNotes, order.OpenedAt, order.CompletedAt, order.DeliveredAt, order.AssignedUserId, assignedUserName, order.Lines.Select(l => new WorkOrderLineDto(l.Id, l.Type.ToString(), l.Description, l.Quantity, l.UnitPrice, l.PartId, l.StockDeducted)).ToList(), history, diagnosisDtos, activityDtos, checks, stockShortages, historyPublished, deliveryIncomeRecorded, changeHistory, collectedAmount, remainingAmount, orderWarranty, vehicleWarranty));
         });
 
         shop.MapGet("/work-orders/{id:guid}/quality-check", async (Guid id, AppDbContext db) =>
@@ -1109,6 +1141,7 @@ public static class WorkshopEndpoints
         {
             if (!Enum.TryParse<WorkOrderStatus>(request.Status, true, out var target)) return Results.BadRequest(new { message = "İş emri durumu geçersiz." });
             if (request.PaymentMethod is not null && !PaymentMethods.IsValid(request.PaymentMethod)) return Results.BadRequest(new { message = "Geçerli bir ödeme yöntemi seçin." });
+            if (request.WarrantyMonths is < 0 or > 120 || request.WarrantyKmLimit is < 0 or > 1_000_000) return Results.BadRequest(new { message = "Garanti süresi 0–120 ay, kilometre limiti 0–1.000.000 arasında olmalı." });
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
             var order = await db.WorkOrders.Include(x => x.Lines).SingleOrDefaultAsync(x => x.Id == id);
             if (order is null) return Results.NotFound();
@@ -1163,6 +1196,12 @@ public static class WorkshopEndpoints
             if (target == WorkOrderStatus.Delivered)
             {
                 order.DeliveredAt = DateTimeOffset.UtcNow;
+                order.WarrantyMonths = request.WarrantyMonths is int warrantyMonths && warrantyMonths > 0 ? warrantyMonths : null;
+                order.WarrantyKmLimit = request.WarrantyKmLimit is int warrantyKm && warrantyKm > 0 ? warrantyKm : null;
+                order.WarrantyStartMileage = order.WarrantyKmLimit is not null
+                    ? order.Mileage ?? await db.VehicleMileageReadings.Where(x => x.VehicleId == order.VehicleId).MaxAsync(x => (int?)x.Mileage)
+                    : null;
+                order.WarrantyEndsAt = order.WarrantyMonths is int months ? order.DeliveredAt.Value.AddMonths(months) : null;
                 var orderTotal = order.Lines.Sum(x => x.Quantity * x.UnitPrice);
                 var sourceKey = $"work-order-delivery:{order.Id}";
                 // Partial collections recorded earlier reduce the amount posted at delivery so
@@ -1389,7 +1428,7 @@ public sealed record CustomerDto(Guid Id, string FirstName, string LastName, str
 public sealed record VehicleRequest(Guid CustomerId, string Plate, string? Vin, string? Make, string? Model, int? ModelYear);
 public sealed record PlateChangeRequest(string Plate, string Reason);
 public sealed record VehicleDto(Guid Id, string Plate, string? Vin, string? Make, string? Model, int? ModelYear);
-public sealed record VehicleTenantDto(Guid Id, Guid CustomerId, string Plate, string? Vin, string? Make, string? Model, int? ModelYear);
+public sealed record VehicleTenantDto(Guid Id, Guid CustomerId, string Plate, string? Vin, string? Make, string? Model, int? ModelYear, VehicleWarrantyDto? Warranty = null);
 public sealed record WorkOrderLineRequest(WorkLineType Type, string Description, decimal Quantity, decimal UnitPrice, Guid? PartId);
 public sealed record WorkOrderCreateRequest(Guid? CustomerId, Guid? VehicleId, int? Mileage, string? CustomerComplaint, string? DamageNotes, string? InternalNotes, List<WorkOrderLineRequest>? Lines, Guid? AssignedUserId = null, NewCustomerIntakeRequest? NewCustomer = null, NewVehicleIntakeRequest? NewVehicle = null, string? MileageOverrideReason = null);
 public sealed record WorkOrderUpdateRequest(int? Mileage, string? CustomerComplaint, string? DamageNotes, string? InternalNotes, Guid? AssignedUserId, string? ChangeReason = null, string? MileageOverrideReason = null);
@@ -1402,8 +1441,8 @@ public sealed record StockShortageDto(Guid? PartId, string PartName, decimal Req
 public sealed record WorkOrderDiagnosisDto(Guid Id, string VehicleArea, string IssueType, string Outcome, string? Note, bool ShareWithOwner, DateTimeOffset CreatedAt, string? ActorName, string? ActorJobTitle);
 public sealed record WorkOrderActivityDto(Guid Id, string Type, string Summary, string? Note, bool ShareWithOwner, int? DueAtMileage, DateTimeOffset? DueAt, DateTimeOffset CreatedAt, string? ActorName, string? ActorJobTitle, Guid? PartId = null, string? PartName = null, decimal Quantity = 1);
 public sealed record WorkOrderChangeHistoryDto(string Field, string? BeforeValue, string? AfterValue, string Reason, DateTimeOffset ChangedAt, string? ActorName = null, string? ActorJobTitle = null);
-public sealed record WorkOrderDetailDto(Guid Id, string Number, string Status, CustomerDto Customer, VehicleDto Vehicle, int? Mileage, string? CustomerComplaint, string? DamageNotes, string? InternalNotes, DateTimeOffset OpenedAt, DateTimeOffset? CompletedAt, DateTimeOffset? DeliveredAt, Guid? AssignedUserId, string? AssignedUserName, List<WorkOrderLineDto> Lines, List<StatusHistoryDto> History, List<WorkOrderDiagnosisDto> Diagnoses, List<WorkOrderActivityDto> Activities, List<QualityCheckItemDto> QualityChecks, List<StockShortageDto> StockShortages, bool HistoryPublished = false, bool DeliveryIncomeRecorded = false, List<WorkOrderChangeHistoryDto>? ChangeHistory = null, decimal CollectedAmount = 0, decimal RemainingAmount = 0);
-public sealed record StatusChangeRequest(string Status, string? Note, string? PaymentMethod = null);
+public sealed record WorkOrderDetailDto(Guid Id, string Number, string Status, CustomerDto Customer, VehicleDto Vehicle, int? Mileage, string? CustomerComplaint, string? DamageNotes, string? InternalNotes, DateTimeOffset OpenedAt, DateTimeOffset? CompletedAt, DateTimeOffset? DeliveredAt, Guid? AssignedUserId, string? AssignedUserName, List<WorkOrderLineDto> Lines, List<StatusHistoryDto> History, List<WorkOrderDiagnosisDto> Diagnoses, List<WorkOrderActivityDto> Activities, List<QualityCheckItemDto> QualityChecks, List<StockShortageDto> StockShortages, bool HistoryPublished = false, bool DeliveryIncomeRecorded = false, List<WorkOrderChangeHistoryDto>? ChangeHistory = null, decimal CollectedAmount = 0, decimal RemainingAmount = 0, OrderWarrantyDto? Warranty = null, VehicleWarrantyDto? VehicleWarranty = null);
+public sealed record StatusChangeRequest(string Status, string? Note, string? PaymentMethod = null, int? WarrantyMonths = null, int? WarrantyKmLimit = null);
 public sealed record WorkOrderPaymentRequest(decimal Amount, string PaymentMethod, DateOnly? EntryDate = null, string? Note = null);
 public sealed record QualityCheckItemUpdate(string Code, string Result, string? Note, bool ShareWithOwner = false);
 public sealed record QualityCheckUpdateRequest(List<QualityCheckItemUpdate> Items);

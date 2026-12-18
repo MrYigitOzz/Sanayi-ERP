@@ -742,7 +742,7 @@ function LoadAlert({ message, busy, retry }: { message: string; busy: boolean; r
   </div>
 }
 function VehicleListPanel({ vehicles, onHistory }: { vehicles: any[]; onHistory: (id: string) => void }) {
-  return <div className="panel table-panel"><div className="panel-head"><div><h2>Araçlar <span className="count-pill">{vehicles.length}</span></h2><p>İzin verilmiş geçmişi açıp araç sahibi portal daveti oluşturun</p></div></div>{vehicles.length ? <div className="table-scroll"><table><thead><tr><th>ARAÇ</th><th>PLAKA</th><th>VIN</th><th></th></tr></thead><tbody>{vehicles.map(v => <tr key={`${v.id}:${v.customerId}`}><td><b>{v.make} {v.model} {v.modelYear}</b></td><td className="mono">{v.plate}</td><td>{v.vin || '—'}</td><td><button className="button button-light button-small" onClick={() => onHistory(v.id)}>İzinli servis geçmişi</button></td></tr>)}</tbody></table></div> : <Empty title="Kayıtlı araç yok" body="Bir müşteri adına araç kabul ettiğinizde burada listelenir." />}</div>
+  return <div className="panel table-panel"><div className="panel-head"><div><h2>Araçlar <span className="count-pill">{vehicles.length}</span></h2><p>İzin verilmiş geçmişi açıp araç sahibi portal daveti oluşturun</p></div></div>{vehicles.length ? <div className="table-scroll"><table><thead><tr><th>ARAÇ</th><th>PLAKA</th><th>VIN</th><th></th></tr></thead><tbody>{vehicles.map(v => <tr key={`${v.id}:${v.customerId}`}><td><b>{v.make} {v.model} {v.modelYear}</b></td><td className="mono">{v.plate}{v.warranty?.active && <span className="warranty-badge" title={v.warranty.endsAt ? `Garanti: ${dateOnly(v.warranty.endsAt)} tarihine kadar` : 'Garanti: kilometre limiti geçerli'}>◈ Garanti</span>}</td><td>{v.vin || '—'}</td><td><button className="button button-light button-small" onClick={() => onHistory(v.id)}>İzinli servis geçmişi</button></td></tr>)}</tbody></table></div> : <Empty title="Kayıtlı araç yok" body="Bir müşteri adına araç kabul ettiğinizde burada listelenir." />}</div>
 }
 function SharedHistoryModal({ vehicle, close }: { vehicle: any | undefined; close: () => void }) {
   const [records, setRecords] = useState<any[]>([]); const [error, setError] = useState(''); const [loading, setLoading] = useState(true)
@@ -1180,10 +1180,10 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
       }
     } finally { setQuickBusy(false) }
   }
-  const changeStatus = async (status: string, note?: string, paymentMethod?: string) => {
+  const changeStatus = async (status: string, note?: string, paymentMethod?: string, warrantyMonths?: number | null, warrantyKmLimit?: number | null) => {
     if (!selectedOrder) return
     const success = status === 'Delivered' ? 'Araç teslim edildi; iş tutarı gelir kayıtlarına işlendi.' : status === 'AwaitingApproval' ? 'Teklif müşteri onayına gönderildi.' : 'İş emri durumu güncellendi.'
-    const changed = await act(() => api(`/work-orders/${selectedOrder.id}/status`, json({ status, note, paymentMethod })), success)
+    const changed = await act(() => api(`/work-orders/${selectedOrder.id}/status`, json({ status, note, paymentMethod, warrantyMonths, warrantyKmLimit })), success)
     if (!changed) return
     const [detail, documents] = await Promise.all([api(`/work-orders/${selectedOrder.id}`), api(`/work-orders/${selectedOrder.id}/documents`)])
     setSelectedOrder({ ...detail, documents })
@@ -2121,6 +2121,10 @@ function InstantIntakeModal({ close, act, onCreated, vehicles, customers }: { cl
       {matchedVehicle ? <div className="quick-match"><Check size={17} /><div><b>Kayıtlı araç bulundu{matchedCustomer ? ` · son müşteri ${matchedCustomer.name}` : ''}</b><small>{matchedVehicle.plate} · {[matchedVehicle.make, matchedVehicle.model].filter(Boolean).join(' ') || 'Araç bilgisi'} · Araç kaydı korunur, iş emri bu ziyaretin müşterisiyle açılır.</small></div></div>
         : <div className="quick-match"><CarFront size={17} /><div><b>{normalizedPlate.length >= 4 ? 'Yeni plaka' : 'Plakayı yazın'}</b><small>{normalizedPlate.length >= 4 ? 'Araç ve müşteri kaydı gerekirse otomatik oluşturulacak.' : 'Enter veya Kabul et ile iş emri anında açılır.'}</small></div></div>}
     </div>
+    {matchedVehicle?.warranty?.active && <div className="warranty-inline">
+      <span>◈</span>
+      <div><b>Aktif garanti kapsamında</b><small>{matchedVehicle.warranty.workOrderNumber} · {matchedVehicle.warranty.endsAt ? `${dateOnly(matchedVehicle.warranty.endsAt)} tarihine kadar` : 'Süre sınırı yok'}{matchedVehicle.warranty.kmLimit ? ` · ${matchedVehicle.warranty.kmLimit.toLocaleString('tr-TR')} km` : ''}{matchedVehicle.warranty.remainingKm != null ? ` · kalan ${matchedVehicle.warranty.remainingKm.toLocaleString('tr-TR')} km` : ''}</small></div>
+    </div>}
     <div className="inline-note"><span>i</span> Hızlı kabul için yalnızca plaka yeterli. Aynı plaka farklı bir müşteri adına geliyorsa “Ayrıntı ekle” bölümüne o kişinin adını ve telefonunu yazın; araç kaydı korunur ve iş emri bu ziyaretin müşterisiyle açılır.</div>
     <button type="button" className="button button-light button-small quick-details-toggle" onClick={() => setShowDetails(!showDetails)}>{showDetails ? 'Ayrıntıları gizle' : 'Ayrıntı ekle (isteğe bağlı)'}</button>
     <input type="hidden" name="createClaimLink" value="on" />
@@ -2678,7 +2682,7 @@ function WorkOrderServiceLog({ order, canDiagnose, canUseInventory, parts, onPar
   </section>
 }
 
-function OrderDetailModal({ order, close, changeStatus, act, session, parts, technicians, onPartUsed, onOrderUpdated, onStockRefresh }: { order: any; close: () => void; changeStatus: (status: string, note?: string, paymentMethod?: string) => Promise<void>; act: Act; session: Session; parts: any[]; technicians: any[]; onPartUsed?: (partId: string, quantity: number) => void; onOrderUpdated?: (detail: any) => void; onStockRefresh?: () => void }) {
+function OrderDetailModal({ order, close, changeStatus, act, session, parts, technicians, onPartUsed, onOrderUpdated, onStockRefresh }: { order: any; close: () => void; changeStatus: (status: string, note?: string, paymentMethod?: string, warrantyMonths?: number | null, warrantyKmLimit?: number | null) => Promise<void>; act: Act; session: Session; parts: any[]; technicians: any[]; onPartUsed?: (partId: string, quantity: number) => void; onOrderUpdated?: (detail: any) => void; onStockRefresh?: () => void }) {
   const total = order.lines.reduce((s: number, l: any) => s + l.quantity * l.unitPrice, 0)
   const currentIndex = workOrderFlow.indexOf(order.status)
   const canManuallyApprove = ['Owner', 'Manager'].includes(session.membershipRole || '')
@@ -2766,6 +2770,7 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, tec
         : 'İş emri tutarı sıfır olduğu için gelir kaydı oluşturulmayacak.'
   const canUseInventory = planAllows(session, 'inventory')
   const canManagePayments = ['Owner', 'Manager', 'Accountant'].includes(session.membershipRole || '') && planAllows(session, 'finance')
+  const canManageWarranty = ['Owner', 'Manager'].includes(session.membershipRole || '')
   const canAddLine = !['Completed', 'Delivered', 'Cancelled'].includes(order.status)
   const canEditHeader = !['Delivered', 'Cancelled'].includes(order.status)
   const canOverrideMileage = ['Owner', 'Manager'].includes(session.membershipRole || '')
@@ -2834,6 +2839,9 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, tec
   const [paymentBusy, setPaymentBusy] = useState(false)
   const [deliveryOpen, setDeliveryOpen] = useState(false)
   const [deliveryMethod, setDeliveryMethod] = useState('Cash')
+  const [deliveryWarrantyMonths, setDeliveryWarrantyMonths] = useState('')
+  const [deliveryWarrantyKm, setDeliveryWarrantyKm] = useState('')
+  const [warrantyBusy, setWarrantyBusy] = useState(false)
   useEffect(() => {
     let alive = true
     if (!canAddLine) { setTemplates([]); return () => { alive = false } }
@@ -2919,6 +2927,24 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, tec
     }, 'Tahsilat kaydedildi.')
     setPaymentBusy(false)
   }
+  const saveWarranty = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (warrantyBusy) return
+    const form = new FormData(event.currentTarget)
+    setWarrantyBusy(true)
+    await act(async () => {
+      await api(`/work-orders/${order.id}/warranty`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          months: form.get('months') ? Number(form.get('months')) : null,
+          kmLimit: form.get('km') ? Number(form.get('km')) : null
+        })
+      })
+      const detail = await api(`/work-orders/${order.id}`)
+      onOrderUpdated?.(detail)
+    }, 'Garanti bilgisi kaydedildi.')
+    setWarrantyBusy(false)
+  }
   const [editingLineId, setEditingLineId] = useState('')
   const [editType, setEditType] = useState<'Part' | 'Labor'>('Part')
   const [editBusy, setEditBusy] = useState(false)
@@ -2996,6 +3022,10 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, tec
       <div><span>Usta</span><b>{order.assignedUserName || 'Atanmadı'}</b></div>
       <div><span>İş kalemi</span><b>{order.lines.length}</b></div>
     </div>
+    {order.vehicleWarranty?.active && <div className="warranty-banner">
+      <span className="warranty-banner-icon">◈</span>
+      <div><b>Bu araçta aktif garanti var</b><p>{order.vehicleWarranty.workOrderNumber} · {order.vehicleWarranty.endsAt ? `${dateOnly(order.vehicleWarranty.endsAt)} tarihine kadar` : 'Süre sınırı yok'}{order.vehicleWarranty.kmLimit ? ` · ${order.vehicleWarranty.kmLimit.toLocaleString('tr-TR')} km` : ''}{order.vehicleWarranty.latestMileage != null ? ` · son ${order.vehicleWarranty.latestMileage.toLocaleString('tr-TR')} km` : ''}{order.vehicleWarranty.remainingKm != null ? ` · kalan ${order.vehicleWarranty.remainingKm.toLocaleString('tr-TR')} km` : ''}</p></div>
+    </div>}
     {order.stockShortages?.length > 0 && <div className="stock-shortages"><b>Stok bekliyor</b><span>İşlem başlamadan önce aşağıdaki parçalar tamamlanmalı:</span>{order.stockShortages.map((item: any) => <small key={item.partId || item.partName}>{item.partName}: gerekli {item.requiredQuantity}, mevcut {item.availableQuantity}, eksik {item.missingQuantity}</small>)}</div>}
     <DetailSection title="Süreç takibi" subtitle={statusLabels[order.status] || order.status} icon={<ClipboardList size={16} />} badge={order.status === 'Cancelled' ? 'İptal' : `${currentIndex + 1} / ${workOrderFlow.length}`} defaultOpen={isReceived}>
       <section className="order-roadmap-panel">
@@ -3107,6 +3137,22 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, tec
         </form>}
       </div>}
     </DetailSection>}
+    {order.status === 'Delivered' && <DetailSection title="Garanti" subtitle="Teslim sonrası garanti koşulları" icon={<ClipboardCheck size={16} />} badge={order.warranty ? `${order.warranty.months ? `${order.warranty.months} ay` : 'süre yok'}${order.warranty.kmLimit ? ` · ${order.warranty.kmLimit.toLocaleString('tr-TR')} km` : ''}` : 'Kayıt yok'} defaultOpen={false}>
+      <div className="warranty-editor">
+        <div className="warranty-editor-summary">
+          <div><small>Garanti süresi</small><b>{order.warranty?.months ? `${order.warranty.months} ay` : 'Süre yok'}</b></div>
+          <div><small>Kilometre limiti</small><b>{order.warranty?.kmLimit ? `${order.warranty.kmLimit.toLocaleString('tr-TR')} km` : 'Limit yok'}</b></div>
+          <div><small>Bitiş</small><b>{order.warranty?.endsAt ? dateOnly(order.warranty.endsAt) : '—'}</b></div>
+        </div>
+        {canManageWarranty && <form key={`${order.warranty?.months}-${order.warranty?.kmLimit}`} onSubmit={event => void saveWarranty(event)}>
+          <div className="form-grid">
+            <label>Garanti süresi (ay)<input name="months" type="number" min="0" max="120" step="1" defaultValue={order.warranty?.months ?? ''} placeholder="Örn. 6" /></label>
+            <label>Kilometre limiti<input name="km" type="number" min="0" max="1000000" step="1000" defaultValue={order.warranty?.kmLimit ?? ''} placeholder="Örn. 10000" /></label>
+          </div>
+          <div className="line-add-actions"><button className="button button-primary button-small" disabled={warrantyBusy}>{warrantyBusy ? 'Kaydediliyor…' : 'Garantiyi kaydet'}</button></div>
+        </form>}
+      </div>
+    </DetailSection>}
     {order.status === 'AwaitingApproval' && <section className="approval-panel">
       <div className="approval-panel-head"><span>◷</span><div><b>Müşteri onayı bekleniyor</b><p>Onay alınmadan işleme başlanamaz. Portal hesabı olan müşteri teklifi kendi ekranından onaylar veya reddeder. Portal hesabı yoksa telefon, imza gibi bir yolla alınan onayı işletme sahibi ya da yönetici aşağıya not ederek kaydeder.</p></div></div>
       {canManuallyApprove ? <>
@@ -3167,7 +3213,7 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, tec
         </div>)}
       </div>
     </DetailSection>
-    <div className="modal-actions detail-actions"><button className="button button-light" onClick={close}>Kapat</button>{['Completed', 'Delivered'].includes(order.status) && <button className="button button-light" disabled={printing} onClick={() => void printReceipt()}>{printing ? 'Hazırlanıyor…' : 'Teslim tutanağı yazdır'}</button>}{['Completed', 'Delivered'].includes(order.status) && <button className="button button-light" disabled={published} onClick={() => void publishHistory()}>{published ? 'Araç geçmişine eklendi ✓' : 'Araç geçmişine ekle'}</button>}{workOrderNext[order.status]?.map(target => <button className={`button ${target === 'Cancelled' ? 'button-light' : 'button-primary'}`} key={target} disabled={(target === 'Completed' && !qualitySaved) || (target === 'InProgress' && Boolean(order.stockShortages?.length)) || (target === 'AwaitingApproval' && !order.diagnoses?.length)} title={target === 'InProgress' && order.stockShortages?.length ? 'Parçalar tamamlanmadan iş başlatılamaz.' : target === 'Completed' && !qualitySaved ? 'Önce kalite kontrol listesini kaydedin.' : target === 'AwaitingApproval' && !order.diagnoses?.length ? 'Onaya göndermeden önce arıza tespiti kaydedin.' : undefined} onClick={() => target === 'Delivered' ? setDeliveryOpen(true) : void changeStatus(target)}>{target === 'InProgress' && order.stockShortages?.length ? 'Stok bekliyor' : actionLabel(target)} →</button>)}</div>
+    <div className="modal-actions detail-actions"><button className="button button-light" onClick={close}>Kapat</button>{['Completed', 'Delivered'].includes(order.status) && <button className="button button-light" disabled={printing} onClick={() => void printReceipt()}>{printing ? 'Hazırlanıyor…' : 'Teslim tutanağı yazdır'}</button>}{['Completed', 'Delivered'].includes(order.status) && <button className="button button-light" disabled={published} onClick={() => void publishHistory()}>{published ? 'Araç geçmişine eklendi ✓' : 'Araç geçmişine ekle'}</button>}{workOrderNext[order.status]?.map(target => <button className={`button ${target === 'Cancelled' ? 'button-light' : 'button-primary'}`} key={target} disabled={(target === 'Completed' && !qualitySaved) || (target === 'InProgress' && Boolean(order.stockShortages?.length)) || (target === 'AwaitingApproval' && !order.diagnoses?.length)} title={target === 'InProgress' && order.stockShortages?.length ? 'Parçalar tamamlanmadan iş başlatılamaz.' : target === 'Completed' && !qualitySaved ? 'Önce kalite kontrol listesini kaydedin.' : target === 'AwaitingApproval' && !order.diagnoses?.length ? 'Onaya göndermeden önce arıza tespiti kaydedin.' : undefined} onClick={() => { if (target === 'Delivered') { setDeliveryWarrantyMonths(''); setDeliveryWarrantyKm(''); setDeliveryOpen(true) } else void changeStatus(target) }}>{target === 'InProgress' && order.stockShortages?.length ? 'Stok bekliyor' : actionLabel(target)} →</button>)}</div>
   </div></Modal>
   {deliveryOpen && <Modal title="Teslim ve tahsilat" close={() => setDeliveryOpen(false)}>
     <div className="modal-form">
@@ -3177,8 +3223,12 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, tec
         <div><small>Teslimatta işlenecek</small><b>{money(order.remainingAmount)}</b></div>
       </div>
       <label>Ödeme yöntemi<select value={deliveryMethod} onChange={e => setDeliveryMethod(e.target.value)}><option value="Cash">Nakit</option><option value="Card">Kart</option><option value="Transfer">Havale / EFT</option><option value="Other">Diğer</option></select></label>
-      <div className="inline-note"><span>i</span> Kalan tutar teslimatta kasa gelirine işlenir; daha önce kaydedilen kısmi tahsilatlar düşülür.</div>
-      <div className="modal-actions"><button type="button" className="button button-light" onClick={() => setDeliveryOpen(false)}>Vazgeç</button><button type="button" className="button button-primary" onClick={async () => { setDeliveryOpen(false); await changeStatus('Delivered', undefined, deliveryMethod) }}>Teslim et</button></div>
+      <div className="form-grid">
+        <label>Garanti süresi (ay)<input type="number" min="0" max="120" step="1" value={deliveryWarrantyMonths} onChange={e => setDeliveryWarrantyMonths(e.target.value)} placeholder="Örn. 6" /></label>
+        <label>Garanti km limiti<input type="number" min="0" max="1000000" step="1000" value={deliveryWarrantyKm} onChange={e => setDeliveryWarrantyKm(e.target.value)} placeholder="Örn. 10000" /></label>
+      </div>
+      <div className="inline-note"><span>i</span> Kalan tutar teslimatta kasa gelirine işlenir; daha önce kaydedilen kısmi tahsilatlar düşülür. Garanti isteğe bağlıdır; teslim sonrası iş emri detayından da düzenlenebilir.</div>
+      <div className="modal-actions"><button type="button" className="button button-light" onClick={() => setDeliveryOpen(false)}>Vazgeç</button><button type="button" className="button button-primary" onClick={async () => { setDeliveryOpen(false); await changeStatus('Delivered', undefined, deliveryMethod, deliveryWarrantyMonths ? Number(deliveryWarrantyMonths) : null, deliveryWarrantyKm ? Number(deliveryWarrantyKm) : null) }}>Teslim et</button></div>
     </div>
   </Modal>}
   {confirmRequest && <ConfirmModal request={confirmRequest} close={() => setConfirmRequest(null)} />}
@@ -3234,7 +3284,7 @@ function PortalPage({ view, refreshKey, act }: { view: string; refreshKey: numbe
     <PageHeading eyebrow="ARAÇ GEÇMİŞİ" title="Servis geçmişi" description="Araçlarınızın paylaşılmış servis ve bakım kayıtları." />
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="privacy-banner"><div className="privacy-icon">↺</div><div><b>Kalıcı araç kimliği, plaka değişse de korunur</b><p>Servis kayıtları yalnızca servis tarafından araç geçmişine eklendiğinde görünür. Her kayıt işletme adı ve kilometre bilgisiyle listelenir.</p></div></div>
-    <div className="history-cards">{vehicles.map(v => { const entries = history.filter(h => h.vehicleId === v.id); return <div className="panel vehicle-history-card" key={v.id}><div className="vehicle-card-head"><div className="vehicle-icon">{v.make?.slice(0, 1) || 'A'}</div><div><span className="subtle-label">{v.make || 'ARAÇ'} {v.model || ''}</span><h2>{v.plate}</h2><small>{v.modelYear || 'Model yılı yok'} · {v.vin ? `VIN ${v.vin}` : 'VIN kayıtlı değil'}</small></div><span className="history-count">{entries.length} kayıt</span></div>{entries.length > 0 && <div className="history-summary"><span>Toplam servis <b>{entries.length}</b></span><span>Son ziyaret <b>{date(entries[0].servicedAt)}</b></span><span>Son kilometre <b>{entries[0].mileage ? entries[0].mileage.toLocaleString('tr-TR') + ' km' : '—'}</b></span></div>}{entries.length ? <div className="timeline">{entries.map(h => <div className="timeline-entry" key={h.id}><div className="timeline-point" /><div><div className="timeline-meta"><b>{h.shop}</b><span>{date(h.servicedAt)}</span></div><p>{h.summary}</p><small>{h.mileage ? `${h.mileage.toLocaleString('tr-TR')} km` : 'Kilometre belirtilmedi'}{h.documentsShared ? ' · Belge paylaşıldı' : ''}</small><SharedHistoryDetails entry={h} />{h.documents?.map((d: any) => <a className="portal-doc-link" key={d.id} href={d.url} target="_blank">▤ {d.fileName} · Aç</a>)}</div></div>)}</div> : <div className="vehicle-empty"><span>◷</span><div><b>Paylaşılan servis kaydı yok</b><small>Servisiniz kayıt paylaştığında burada görüntülenecek.</small></div></div>}</div> })}</div>
+    <div className="history-cards">{vehicles.map(v => { const entries = history.filter(h => h.vehicleId === v.id); return <div className="panel vehicle-history-card" key={v.id}><div className="vehicle-card-head"><div className="vehicle-icon">{v.make?.slice(0, 1) || 'A'}</div><div><span className="subtle-label">{v.make || 'ARAÇ'} {v.model || ''}</span><h2>{v.plate}</h2><small>{v.modelYear || 'Model yılı yok'} · {v.vin ? `VIN ${v.vin}` : 'VIN kayıtlı değil'}</small></div><span className="history-count">{entries.length} kayıt</span></div>{entries.length > 0 && <div className="history-summary"><span>Toplam servis <b>{entries.length}</b></span><span>Son ziyaret <b>{date(entries[0].servicedAt)}</b></span><span>Son kilometre <b>{entries[0].mileage ? entries[0].mileage.toLocaleString('tr-TR') + ' km' : '—'}</b></span></div>}{entries.length ? <div className="timeline">{entries.map(h => <div className="timeline-entry" key={h.id}><div className="timeline-point" /><div><div className="timeline-meta"><b>{h.shop}</b><span>{date(h.servicedAt)}</span></div><p>{h.summary}</p><small>{h.mileage ? `${h.mileage.toLocaleString('tr-TR')} km` : 'Kilometre belirtilmedi'}{h.documentsShared ? ' · Belge paylaşıldı' : ''}</small>{h.warranty && <small className="warranty-line">◈ Garanti: {h.warranty.warrantyMonths ? `${h.warranty.warrantyMonths} ay` : 'süre sınırı yok'}{h.warranty.warrantyKmLimit ? ` / ${h.warranty.warrantyKmLimit.toLocaleString('tr-TR')} km` : ''}{h.warranty.warrantyEndsAt ? ` · ${dateOnly(h.warranty.warrantyEndsAt)} tarihine kadar` : ''}</small>}<SharedHistoryDetails entry={h} />{h.documents?.map((d: any) => <a className="portal-doc-link" key={d.id} href={d.url} target="_blank">▤ {d.fileName} · Aç</a>)}</div></div>)}</div> : <div className="vehicle-empty"><span>◷</span><div><b>Paylaşılan servis kaydı yok</b><small>Servisiniz kayıt paylaştığında burada görüntülenecek.</small></div></div>}</div> })}</div>
     {!vehicles.length && <div className="panel"><Empty title="Hesabınıza bağlı araç yok" body="Servisinizden size bir portal daveti göndermesini isteyin." /></div>}
   </>
   return <>

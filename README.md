@@ -16,6 +16,7 @@ Bağımsız sanayi oto servisleri için tenant izolasyonlu, çevrim içi SaaS. S
 - Platform sahibi tarafından işletme/hesap açma; şifreli parola kasası, parola görüntüleme, sıfırlama ve denetim kayıtlı destek girişi.
 - Abonelik denemesi, fatura/ödeme denemeleri, imzalı webhook ve gecikme sonrası salt okunur erişim.
 - Ödeme yöntemli kasa hareketleri, iş emrinde kısmi tahsilat ve kalan tutarın teslimatta otomatik gelir kaydı; sayılan nakit ile karşılaştırmalı, yazdırılabilir gün sonu Z raporu.
+- Teslimde garanti süresi/kilometre kaydı; hızlı kabul, iş emri ve araç listesinde aktif garanti uyarısı, portalda araç sahibine garanti görünürlüğü.
 - PWA: telefona/tablete kurulabilir, çevrimdışı uygulama kabuğu; API yanıtları önbelleğe alınmaz.
 
 ## Yerel geliştirme
@@ -208,6 +209,13 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 - Araç teslim edilirken kalan tutar otomatik gelir kaydı olarak işlenir ve daha önce tahsil edilen tutarlar düşülür; böylece aynı para iki kez sayılmaz. Teslimatta kullanılan ödeme yöntemi teslim onayında seçilir.
 - **Gelir & gider** ekranındaki gün sonu paneli; günün yöntem bazlı netini, kasada beklenen nakdi, sayılan nakdi, farkı ve notu gösterir. Kapatılan gün tekrar kapatılamaz; yalnızca işletme sahibi kapanışı yeniden açabilir. Kapanış ve yeniden açma denetim kaydına yazılır.
 - Z raporu A4 olarak yazdırılabilir (işletme bilgileri, yöntem tablosu, sayım ve imza alanları). Bu belge kasa mutabakatı içindir; malî belge yerine geçmez.
+
+## Garanti takibi
+
+- Araç teslim edilirken **garanti süresi (ay)** ve **kilometre limiti** girilebilir; bitiş tarihi teslim tarihinden hesaplanır. Teslim sonrasında işletme sahibi/yönetici garanti bilgisini düzeltebilir; değişiklik denetim kaydına yazılır.
+- Kilometre limiti teslim kilometresine göredir. Aracın güncel kilometresi limiti aştığında veya bitiş tarihi geçtiğinde garanti kapanır.
+- Aktif garanti; iş emri detayında, plaka ile hızlı kabulde ve araç listesinde uyarı olarak görünür. Portal servis geçmişinde garanti koşulları araç sahibine gösterilir.
+- Garanti kaydı olmayan eski iş emirleri etkilenmez; garanti yalnızca teslim sırasında veya sonrasında bilinçli olarak girildiğinde başlar.
 
 ## KVKK veri sahibi talepleri
 

@@ -170,6 +170,11 @@ public sealed class WorkOrder : TenantEntity
     public DateTimeOffset OpenedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? CompletedAt { get; set; }
     public DateTimeOffset? DeliveredAt { get; set; }
+    /// <summary>Warranty agreed at delivery: duration in months, mileage limit and the computed end date.</summary>
+    public int? WarrantyMonths { get; set; }
+    public int? WarrantyKmLimit { get; set; }
+    public int? WarrantyStartMileage { get; set; }
+    public DateTimeOffset? WarrantyEndsAt { get; set; }
     public List<WorkOrderLine> Lines { get; set; } = [];
 }
 

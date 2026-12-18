@@ -91,6 +91,10 @@ public static class PortalEndpoints
                               orderby record.ServicedAt descending
                               select new { record.Id, record.TenantId, record.WorkOrderId, record.VehicleId, vehicle = db.Vehicles.Where(v => v.Id == record.VehicleId).Select(v => v.Plate).FirstOrDefault(), shop = business.Name, record.Summary, record.Mileage, record.ServicedAt, record.DocumentsShared }).Take(100).ToListAsync();
             var workOrderIds = rows.Select(x => x.WorkOrderId).ToList();
+            var warrantyByOrder = await db.WorkOrders.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => workOrderIds.Contains(x.Id) && (x.WarrantyEndsAt != null || x.WarrantyKmLimit != null))
+                .Select(x => new { x.Id, x.WarrantyMonths, x.WarrantyKmLimit, x.WarrantyEndsAt })
+                .ToListAsync();
             var documents = await db.WorkOrderDocuments.IgnoreQueryFilters().AsNoTracking().Where(x => workOrderIds.Contains(x.WorkOrderId) && x.SharedWithOwner)
                 .Select(x => new { x.TenantId, x.WorkOrderId, x.Id, x.FileName }).ToListAsync();
             var activities = await db.WorkOrderActivities.IgnoreQueryFilters().AsNoTracking().Where(x => workOrderIds.Contains(x.WorkOrderId) && x.ShareWithOwner)
@@ -111,6 +115,7 @@ public static class PortalEndpoints
             return Results.Ok(rows.Select(row => new
             {
                 row.Id, row.WorkOrderId, row.VehicleId, row.vehicle, row.shop, row.Summary, row.Mileage, row.ServicedAt, row.DocumentsShared,
+                warranty = warrantyByOrder.Where(w => w.Id == row.WorkOrderId).Select(w => new { w.WarrantyMonths, w.WarrantyKmLimit, w.WarrantyEndsAt }).FirstOrDefault(),
                 documents = row.DocumentsShared ? documents.Where(d => d.TenantId == row.TenantId && d.WorkOrderId == row.WorkOrderId).Select(d => new { d.Id, d.FileName, url = $"/api/v1/portal/history/{row.Id}/documents/{d.Id}" }) : [],
                 workItems = workItems.Where(x => x.TenantId == row.TenantId && x.WorkOrderId == row.WorkOrderId).Select(x => new { x.Id, x.Type, x.Description, x.Quantity }),
                 activities = activities.Where(x => x.TenantId == row.TenantId && x.WorkOrderId == row.WorkOrderId).Select(x => new { x.Id, x.Type, x.Summary, x.Note, x.DueAt, x.DueAtMileage, x.CreatedAt, actorName = x.CreatedByUserId is Guid userId && actorNames.TryGetValue(userId, out var name) ? name : null, actorJobTitle = x.CreatedByUserId is Guid titleId ? actorTitles.FirstOrDefault(t => t.TenantId == row.TenantId && t.UserId == titleId)?.JobTitle : null }),
