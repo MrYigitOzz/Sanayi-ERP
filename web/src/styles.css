@@ -1172,3 +1172,13 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .row-actions{display:flex;align-items:center;gap:4px}
 .field-hint{font-size:10px;color:#8d98a1;font-weight:400;line-height:1.4}
 :root[data-theme="dark"] .field-hint{color:#9eabb5}
+.auth-layout.auth-layout-single{grid-template-columns:1fr}
+.mfa-secret{display:flex;align-items:center;gap:8px;background:#f4f8f6;border:1px solid #e2ece7;border-radius:8px;padding:10px 12px;margin:0 0 10px}
+.mfa-secret code{flex:1;font:600 12px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.6px;color:#1f4a3a;word-break:break-all}
+.mfa-uri{display:block;font-size:10px;color:#18885b;margin:0 0 16px;word-break:break-all}
+.mfa-codes{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:0 0 12px}
+.mfa-codes code{background:#f4f8f6;border:1px solid #e2ece7;border-radius:6px;padding:8px 9px;text-align:center;font:600 11px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.5px;color:#24413a}
+.mfa-actions{display:flex;gap:8px;margin:0 0 14px}
+.security-flags{display:flex;flex-wrap:wrap;gap:4px}
+.mfa-actions .button{width:100%;justify-content:center}
+:root[data-theme="dark"] .mfa-secret,:root[data-theme="dark"] .mfa-codes code{background:#141d25;border-color:#2b3742;color:#dce6ec}

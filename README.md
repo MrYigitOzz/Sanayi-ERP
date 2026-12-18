@@ -127,11 +127,29 @@ Migration'lar idempotenttir; yine de her sürüm öncesi yedek ve staging geri y
 
 ### 7. Yedekleme ve geri yükleme
 
-- Veritabanı: günlük `pg_dump`; saklama süresi ve şifreleme politikası belirleyin.
-- `data/documents`: servis belgeleri ve araç fotoğrafları.
-- `data/keys`: ASP.NET Data Protection anahtar halkası. **Bu dizin kaybolursa kasada saklanan parolalar okunamaz** (sıfırlama gerekir) ve açık oturumlar geçersiz olur. Veritabanıyla birlikte yedekleyin.
-- Geri yükleme sonrası giriş, belge indirme, portal sahiplenme ve platform parola görüntülemeyi test edin.
-- Şifreleme, offsite/immutable kopya, günlük zamanlama ve geri yükleme testi için [güvenlik yol haritası](docs/security/guvenlik-yol-haritasi.md) Bölüm 10.4'e bakın.
+Üretimde `scripts/backup.sh` kullanın. Yedek; PostgreSQL dump'ını, `data/documents` dizinini, `data/keys` anahtar halkasını ve SHA-256 kontrol listesini tek arşivde toplar.
+
+```bash
+# Sunucuda bir kez: yalnızca root'un okuyabileceği güçlü bir parola dosyası
+sudo install -d -m 700 /etc/servis360
+openssl rand -base64 48 | sudo tee /etc/servis360/backup-passphrase >/dev/null
+sudo chmod 600 /etc/servis360/backup-passphrase
+
+# Günlük yedek (şifreli + offsite)
+BACKUP_ENCRYPTION_PASSPHRASE_FILE=/etc/servis360/backup-passphrase \
+BACKUP_RCLONE_REMOTE=offsite:servis360 \
+BACKUP_DIR=/var/backups/servis360 \
+  ./scripts/backup.sh
+```
+
+- `BACKUP_ENCRYPTION_PASSPHRASE_FILE` verilmezse arşiv **şifresiz** oluşur ve betik uyarır; üretimde zorunlu tutun. Parola dosyasını yedeklerden ayrı bir kasada saklayın; kaybı yedekleri açılamaz hale getirir.
+- `BACKUP_RCLONE_REMOTE` verilmezse yedek yalnızca sunucuda kalır. `rclone config` ile S3/B2/uzak sunucu hedefi tanımlayıp offsite kopyayı açın.
+- Varsayılan saklama 14 gündür (`BACKUP_RETENTION_DAYS`). Offsite tarafta ayrıca ömür/immutability politikası uygulayın.
+- `data/keys`: ASP.NET Data Protection anahtar halkası. **Bu dizin kaybolursa MFA sırları ve eski kasada saklanan parolalar okunamaz**; kullanıcılar MFA'yı yeniden kurar, parolalar sıfırlanır. Veritabanıyla birlikte yedekleyin.
+- Zamanlama örneği (cron): `15 3 * * * cd /opt/servis360 && BACKUP_ENCRYPTION_PASSPHRASE_FILE=/etc/servis360/backup-passphrase BACKUP_RCLONE_REMOTE=offsite:servis360 ./scripts/backup.sh >> /var/log/servis360-backup.log 2>&1`
+- Geri yükleme provası: `scripts/restore-test.sh backups/servis360-....tar.gz.enc`. Betik arşivi çözer, SHA-256 doğrular, geçici bir veritabanına `pg_restore` yapar, tablo sayılarını yazdırır ve geçici veritabanını siler. **Canlı veritabanına dokunmaz.**
+- Gerçek geri yükleme: `RESTORE_DB=oto_servis_restore scripts/restore.sh <arşiv>`. Doğrulama sonrası bakım penceresinde canlı veritabanı ve belge dizini kontrollü şekilde değiştirilir.
+- `scripts/backup.ps1` yalnızca Windows geliştirme makinesi içindir; şifreleme ve offsite kopya içermez. Üretimde kullanmayın.
 
 ### 8. Mobil / PWA
 
@@ -143,11 +161,22 @@ Migration'lar idempotenttir; yine de her sürüm öncesi yedek ve staging geri y
 ## Hesap ve parola modeli
 
 - Genel kayıt kapalıdır; hesaplar platform sahibi tarafından açılır.
-- Parolalar ASP.NET `PasswordHasher` ile hash'lenir. Ayrıca destek amacıyla şifreli `AccountPasswordSecret` kasası tutulur; kasa ASP.NET Data Protection anahtarlarıyla şifrelenir.
-- Parola görüntüleme ve sıfırlama platform panelinden yapılır ve `AuditEvent` olarak kaydedilir.
+- Parolalar ASP.NET `PasswordHasher` ile hash'lenir. Kurtarılabilir `AccountPasswordSecret` kasası varsayılan olarak **kapalıdır** (`ALLOW_PASSWORD_REVEAL=false`); açıkken ASP.NET Data Protection anahtarlarıyla şifrelenir. Kapalıyken yeni parolalar yalnızca hash'lenir ve parola değişiminde eski kasa kaydı silinir.
+- Parola sıfırlama her kurulumda platform panelinden yapılır ve `AuditEvent` olarak kaydedilir. Parola görüntüleme yalnızca `ALLOW_PASSWORD_REVEAL=true` iken kullanılabilir.
 - Sıfırlama `SessionStamp` değerini yeniler; kullanıcının açık oturumları sonraki istekte kapanır.
 - Platform sahibi başka bir platform sahibinin parolasını göremez/sıfırlayamaz.
 - Parolalar hiçbir zaman log'a, tarayıcı `localStorage`'ına veya API yanıtı dışındaki bir yere yazılmaz. Geçici parolayı kopyaladıktan sonra güvenli kanaldan iletin.
+- **İki adımlı doğrulama (TOTP):** platform sahibi, işletme sahibi (Owner) ve yönetici (Manager) hesaplarında zorunludur; ilk girişte authenticator kurulumu istenir. 10 adet tek kullanımlık kurtarma kodu üretilir. Kayıp cihazda platform panelinden **MFA sıfırla** kullanılır; işlem denetim kaydına yazılır ve açık oturumları kapatır.
+- Girişte 5 başarısız denemeden sonra hesap 15 dakika kilitlenir; MFA kodu denemeleri de aynı sayaca dahildir. Kilit, platform panelinden MFA sıfırlama ile kaldırılabilir.
+
+## İzleme ve sağlık kontrolleri
+
+- `GET /api/v1/health` yalnızca sürecin ayakta olduğunu bildirir; bağımlılık denetlemez (liveness).
+- `GET /api/v1/health/ready` PostgreSQL bağlantısını ve belge dizininin yazılabilirliğini denetler (readiness). Ters proxy/uptime izleme bu adresi kullanmalıdır.
+- API her isteği yöntem, yol, durum kodu, süre ve `X-Request-Id` ile loglar. Hata yanıtları `traceId` içerir; kullanıcıdan gelen kimlikle `docker compose logs api` üzerinde eşleştirin.
+- Compose logları `json-file` ile 20 MB × 5 dosya döndürülür. Üretimde logları merkezi bir toplayıcıya (Loki/CloudWatch/Elastic) gönderin; disk dolmasını önleyin.
+- Minimum alarm seti: `/health/ready` 2 dakika boyunca başarısız, 5xx oranı %1 üzeri, yedek betiği başarısız, disk kullanımı %80 üzeri, TLS sertifika bitişine 14 günden az.
+- `X-Request-Id` istemci tarafından gönderilirse yanıt başlığında aynı değer döner; log korelasyonu için kullanılabilir.
 
 ## Denetim kayıtları
 
@@ -175,6 +204,7 @@ Migration'lar idempotenttir; yine de her sürüm öncesi yedek ve staging geri y
 | `CLIENT_ORIGIN` | API'ye izinli tarayıcı origin'i; HTTPS adresi, virgülle çoklu değer. |
 | `PLATFORM_OWNER_EMAIL`, `PLATFORM_OWNER_PASSWORD` | İlk platform sahibi hesabının açılışta oluşturulması. İkisi birlikte gerekir. |
 | `PLATFORM_LOGIN_LOCAL_ONLY` | `true` iken platform yöneticisi girişi yalnızca loopback/özel ağdan kabul edilir. Varsayılan `true`; yalnızca ek bir erişim kapısı varsa kapatın. |
+| `ALLOW_PASSWORD_REVEAL` | `true` iken platform sahibi kasada saklanan parolayı görüntüleyebilir. Üretimde varsayılan `false`; parola sıfırlama akışını kullanın. |
 | `VITE_SHOW_PLATFORM_LOGIN` | Web derlemesinde platform giriş bağlantısını zorla gösterir (`true`) veya gizler (`false`). Boş bırakılırsa yalnızca localhost/özel IP üzerinde görünür. |
 | `WEB_BIND`, `WEB_PORT`, `API_PORT` | Yerel port yayınları. Üretimde web'i `127.0.0.1` üzerinde bırakıp TLS proxy kullanın. |
 | `PAYMENT_WEBHOOK_SECRET` | HMAC-SHA256 webhook imzası için sağlayıcı sırrı. |
@@ -223,10 +253,13 @@ Metinler taslaktır. Yayımlamadan önce şirket bilgileri, alt veri işleyenler
 - [ ] `data/keys` ve `data/documents` yedeği alınıyor; geri yükleme provası yapıldı.
 - [ ] Mobil kurulum ve kamera/barkod tarama HTTPS altında test edildi.
 - [ ] KVKK/sözleşme metinleri hukukçu tarafından incelendi; şirket, sağlayıcı ve pilot bilgileri dolduruldu.
-- [ ] Platform yöneticisi, işletme sahibi ve yönetici hesaplarında MFA zorunlu.
-- [ ] CSP, CSRF token ve genel hız sınırları etkin.
+- [x] Platform yöneticisi, işletme sahibi ve yönetici hesaplarında MFA zorunlu (TOTP + kurtarma kodları).
+- [x] CSRF çift gönderim token'ı, giriş/MFA hız sınırı ve 5 denemede hesap kilidi etkin.
+- [x] Sağlık hazırlık ucu, istek logları ve `X-Request-Id` korelasyonu etkin.
+- [x] `dotnet build/test` ve `npm ci/build` için GitHub Actions CI eklendi.
+- [ ] CSP başlığı ve ters proxy düzeyinde ek hız sınırları etkin.
 - [ ] Merkezi log, minimum alarm seti ve yedek takibi çalışıyor.
-- [ ] Yedekler şifreli/offsite; geri yükleme testi başarıyla tamamlandı.
+- [ ] Yedekler şifreli/offsite; `scripts/restore-test.sh` ile geri yükleme testi başarıyla tamamlandı.
 - [ ] İki kiracılı negatif izolasyon testleri geçti.
 - [ ] Olay müdahale planı ve KVKK bildirim akışı tatbikatı yapıldı.
 - [ ] `[GÜVENLİK E-POSTA]`, `security.txt` ve güvenlik açığı bildirim süreci yayımlandı.

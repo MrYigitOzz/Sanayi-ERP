@@ -10,6 +10,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
     public DbSet<Business> Businesses => Set<Business>();
     public DbSet<UserAccount> Users => Set<UserAccount>();
     public DbSet<AccountPasswordSecret> AccountPasswordSecrets => Set<AccountPasswordSecret>();
+    public DbSet<MfaRecoveryCode> MfaRecoveryCodes => Set<MfaRecoveryCode>();
     public DbSet<Membership> Memberships => Set<Membership>();
     public DbSet<TeamInvite> TeamInvites => Set<TeamInvite>();
     public DbSet<Customer> Customers => Set<Customer>();
@@ -47,6 +48,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
     {
         b.Entity<UserAccount>().HasIndex(x => x.Email).IsUnique();
         b.Entity<AccountPasswordSecret>().HasIndex(x => x.UserId).IsUnique();
+        b.Entity<MfaRecoveryCode>().HasIndex(x => new { x.UserId, x.CodeHash }).IsUnique();
         b.Entity<Business>().HasIndex(x => x.Slug).IsUnique();
         b.Entity<Membership>().HasIndex(x => new { x.TenantId, x.UserId }).IsUnique();
         b.Entity<TeamInvite>().HasIndex(x => x.TokenHash).IsUnique();

@@ -25,7 +25,7 @@ public static class WorkshopEndpoints
     {
         var shop = api.MapGroup("").RequireAuthorization("Shop");
 
-        shop.MapGet("/customers", async (string? q, AppDbContext db) =>
+        shop.MapGet("/customers", async (string? q, int? skip, int? take, AppDbContext db) =>
         {
             var query = db.Customers.AsNoTracking();
             if (!string.IsNullOrWhiteSpace(q))
@@ -35,7 +35,9 @@ public static class WorkshopEndpoints
                     || (x.CompanyName != null && x.CompanyName.ToLower().Contains(search))
                     || (x.Phone != null && x.Phone.Contains(search)) || (x.Email != null && x.Email.ToLower().Contains(search)));
             }
-            var rows = await query.OrderBy(x => x.CompanyName).ThenBy(x => x.FirstName).ThenBy(x => x.LastName).Take(100)
+            var pageSize = Math.Clamp(take ?? 100, 1, 500);
+            var rows = await query.OrderBy(x => x.CompanyName).ThenBy(x => x.FirstName).ThenBy(x => x.LastName)
+                .Skip(Math.Max(0, skip ?? 0)).Take(pageSize)
                 .Select(x => new { x.Id, x.FirstName, x.LastName, x.CompanyName, x.Phone, x.Email, x.Notes }).ToListAsync();
             return Results.Ok(rows.Select(x => new CustomerDto(x.Id, x.FirstName, x.LastName, x.CompanyName, CustomerDisplayName(x.FirstName, x.LastName, x.CompanyName), x.Phone, x.Email, x.Notes)).ToList());
         });
@@ -96,7 +98,7 @@ public static class WorkshopEndpoints
             return Results.NoContent();
         });
 
-        shop.MapGet("/vehicles", async (string? q, AppDbContext db) =>
+        shop.MapGet("/vehicles", async (string? q, int? skip, int? take, AppDbContext db) =>
         {
             var local = db.CustomerVehicles.AsNoTracking();
             if (!string.IsNullOrWhiteSpace(q))
@@ -105,10 +107,12 @@ public static class WorkshopEndpoints
                 var matches = await db.Vehicles.AsNoTracking().Where(v => v.Plate.Replace(" ", "").ToUpper().Contains(search) || (v.Vin != null && v.Vin.ToUpper().Contains(q.Trim().ToUpper()))).Select(v => v.Id).ToListAsync();
                 local = local.Where(x => matches.Contains(x.VehicleId));
             }
+            var pageSize = Math.Clamp(take ?? 100, 1, 500);
             return Results.Ok(await (from link in local
                                      join vehicle in db.Vehicles.AsNoTracking() on link.VehicleId equals vehicle.Id
                                      orderby vehicle.Plate
-                                     select new VehicleTenantDto(vehicle.Id, link.CustomerId, vehicle.Plate, vehicle.Vin, vehicle.Make, vehicle.Model, vehicle.ModelYear)).Distinct().Take(100).ToListAsync());
+                                     select new VehicleTenantDto(vehicle.Id, link.CustomerId, vehicle.Plate, vehicle.Vin, vehicle.Make, vehicle.Model, vehicle.ModelYear))
+                .Distinct().Skip(Math.Max(0, skip ?? 0)).Take(pageSize).ToListAsync());
         });
 
         shop.MapPost("/vehicles", async (VehicleRequest request, AppDbContext db) =>
@@ -883,7 +887,7 @@ public static class WorkshopEndpoints
             });
         });
 
-        shop.MapGet("/work-orders", async (string? status, string? q, AppDbContext db) =>
+        shop.MapGet("/work-orders", async (string? status, string? q, int? skip, int? take, AppDbContext db) =>
         {
             var joined = from w in db.WorkOrders.AsNoTracking()
                          join c in db.Customers.AsNoTracking() on w.CustomerId equals c.Id
@@ -905,9 +909,10 @@ public static class WorkshopEndpoints
                     || (x.v.Make != null && x.v.Make.ToLower().Contains(search))
                     || (x.v.Model != null && x.v.Model.ToLower().Contains(search)));
             }
+            var pageSize = Math.Clamp(take ?? 100, 1, 500);
             var rows = await (from x in joined orderby x.w.OpenedAt descending
                               select new WorkOrderListDto(x.w.Id, x.w.Number, x.c.CompanyName ?? (x.c.LastName == "" ? x.c.FirstName : x.c.FirstName + " " + x.c.LastName), x.v.Plate, x.v.Make, x.v.Model, x.w.Status.ToString(), x.w.Mileage, x.w.OpenedAt, x.w.Lines.Sum(l => l.Quantity * l.UnitPrice), x.w.AssignedUserId, new List<StockShortageDto>()))
-                .Take(100).ToListAsync();
+                .Skip(Math.Max(0, skip ?? 0)).Take(pageSize).ToListAsync();
             var orderIds = rows.Where(x => x.Status == WorkOrderStatus.Approved.ToString()).Select(x => x.Id).ToList();
             var shortageRows = await (from line in db.WorkOrderLines.AsNoTracking()
                                       join part in db.InventoryParts.AsNoTracking() on line.PartId equals (Guid?)part.Id

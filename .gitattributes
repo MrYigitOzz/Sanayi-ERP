@@ -1,2 +1,5 @@
-# Auto detect text files and perform LF normalization
-* text=auto
+# Shell scripts are executed inside Linux containers and production hosts.
+*.sh text eol=lf
+Dockerfile text eol=lf
+deploy/*.conf text eol=lf
+deploy/*.example text eol=lf

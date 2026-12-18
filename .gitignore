@@ -4,8 +4,10 @@
 **/dist/
 .env
 .dotnet-cli/
+.dotnet-cli-home/
 .data-protection-keys/
 /data/
+/backups/
 *.user
 *.suo
 *.log

@@ -178,7 +178,7 @@ public static class PlatformEndpoints
             });
         });
 
-        platform.MapGet("/businesses/{businessId:guid}/users", async (Guid businessId, AppDbContext db) =>
+        platform.MapGet("/businesses/{businessId:guid}/users", async (Guid businessId, AppDbContext db, PasswordVaultService vault) =>
         {
             if (!await db.Businesses.AnyAsync(x => x.Id == businessId)) return Results.NotFound();
             var memberships = await db.Memberships.IgnoreQueryFilters().AsNoTracking()
@@ -201,6 +201,9 @@ public static class PlatformEndpoints
                     m.IsActive,
                     joinedAt = m.CreatedAt,
                     hasStoredPassword = secretUserIds.Contains(user.Id),
+                    passwordRevealEnabled = vault.Enabled,
+                    mfaEnabled = user.MfaEnabled,
+                    lockedUntil = user.LockoutEnd,
                     user.IsPlatformOwner
                 };
             }));
@@ -278,6 +281,11 @@ public static class PlatformEndpoints
 
         platform.MapPost("/users/{userId:guid}/password/reveal", async (Guid userId, AppDbContext db, PasswordVaultService vault, ClaimsPrincipal actor) =>
         {
+            if (!vault.Enabled)
+                return Results.Json(new
+                {
+                    message = "Parola görüntüleme bu kurulumda kapalı. Kullanıcı için parola sıfırlama akışını kullanın."
+                }, statusCode: StatusCodes.Status403Forbidden);
             var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Id == userId);
             if (user is null) return Results.NotFound();
             if (user.IsPlatformOwner && UserId(actor) != user.Id)
@@ -318,6 +326,33 @@ public static class PlatformEndpoints
             });
             await db.SaveChangesAsync();
             return Results.Ok(new { password, message = "Parola yenilendi. Kullanıcının açık oturumları kapatıldı." });
+        });
+
+        // Recovery path when an owner loses their authenticator and recovery codes.
+        // This is audited and deliberately does not require the old TOTP code.
+        platform.MapPost("/users/{userId:guid}/mfa/reset", async (Guid userId, AppDbContext db, ClaimsPrincipal actor, CancellationToken cancellationToken) =>
+        {
+            var user = await db.Users.SingleOrDefaultAsync(x => x.Id == userId, cancellationToken);
+            if (user is null) return Results.NotFound();
+            if (user.IsPlatformOwner && UserId(actor) != user.Id)
+                return Results.Json(new { message = "Başka bir platform yöneticisinin MFA ayarı sıfırlanamaz." }, statusCode: StatusCodes.Status403Forbidden);
+            if (!user.MfaEnabled && user.TotpSecretProtected is null && user.LockoutEnd is null)
+                return Results.Conflict(new { message = "Bu hesapta sıfırlanacak MFA veya kilit kaydı yok." });
+
+            await MfaService.ResetMfaAsync(user, db, cancellationToken);
+            db.AuditEvents.Add(new AuditEvent
+            {
+                UserId = UserId(actor),
+                EntityType = "User",
+                EntityId = userId,
+                FieldName = "MfaReset",
+                Reason = "Platform sahibi tarafından MFA ve hesap kilidi sıfırlandı; açık oturumlar geçersiz kılındı."
+            });
+            await db.SaveChangesAsync(cancellationToken);
+            return Results.Ok(new
+            {
+                message = "MFA sıfırlandı. Kullanıcı bir sonraki girişinde yeniden kurulum yapacak."
+            });
         });
 
         platform.MapPost("/users/{userId:guid}/support-login", async (Guid userId, SupportLoginRequest request, AppDbContext db, HttpContext http, ClaimsPrincipal actor) =>

@@ -36,7 +36,7 @@ public static class OperationsEndpoints
             return Results.Ok(new { today, openOrders, awaitingApproval = awaiting, completedToday, monthIncome, lowStock, nextAppointments });
         });
 
-        shop.MapGet("/inventory", async (string? q, AppDbContext db) =>
+        shop.MapGet("/inventory", async (string? q, int? skip, int? take, AppDbContext db) =>
         {
             var parts = db.InventoryParts.AsNoTracking();
             if (!string.IsNullOrWhiteSpace(q))
@@ -44,10 +44,11 @@ public static class OperationsEndpoints
                 var value = q.Trim().ToLower();
                 parts = parts.Where(x => x.Sku.ToLower().Contains(value) || x.Name.ToLower().Contains(value) || (x.Size != null && x.Size.ToLower().Contains(value)) || (x.Barcode != null && x.Barcode.ToLower().Contains(value)));
             }
-            return Results.Ok(await parts.OrderBy(x => x.Name).ThenBy(x => x.Size).Take(250).Select(x => new InventoryPartDto(x.Id, x.Sku, x.Barcode, x.Name, x.Size, x.Unit, x.UnitsPerPackage, x.QuantityOnHand, x.ReorderLevel, x.CostPrice, x.SalePrice)).ToListAsync());
+            var pageSize = Math.Clamp(take ?? 100, 1, 500);
+            return Results.Ok(await parts.OrderBy(x => x.Name).ThenBy(x => x.Size).Skip(Math.Max(0, skip ?? 0)).Take(pageSize).Select(x => new InventoryPartDto(x.Id, x.Sku, x.Barcode, x.Name, x.Size, x.Unit, x.UnitsPerPackage, x.QuantityOnHand, x.ReorderLevel, x.CostPrice, x.SalePrice)).ToListAsync());
         }).RequireAuthorization("Finance");
 
-        shop.MapGet("/inventory/catalog", async (string? q, AppDbContext db) =>
+        shop.MapGet("/inventory/catalog", async (string? q, int? skip, int? take, AppDbContext db) =>
         {
             var parts = db.InventoryParts.AsNoTracking();
             if (!string.IsNullOrWhiteSpace(q))
@@ -55,7 +56,8 @@ public static class OperationsEndpoints
                 var value = q.Trim().ToLower();
                 parts = parts.Where(x => x.Sku.ToLower().Contains(value) || x.Name.ToLower().Contains(value) || (x.Size != null && x.Size.ToLower().Contains(value)) || (x.Barcode != null && x.Barcode.ToLower().Contains(value)));
             }
-            return Results.Ok(await parts.OrderBy(x => x.Name).ThenBy(x => x.Size).Take(250).Select(x => new InventoryCatalogDto(x.Id, x.Sku, x.Barcode, x.Name, x.Size, x.Unit, x.UnitsPerPackage, x.QuantityOnHand, x.SalePrice)).ToListAsync());
+            var pageSize = Math.Clamp(take ?? 100, 1, 500);
+            return Results.Ok(await parts.OrderBy(x => x.Name).ThenBy(x => x.Size).Skip(Math.Max(0, skip ?? 0)).Take(pageSize).Select(x => new InventoryCatalogDto(x.Id, x.Sku, x.Barcode, x.Name, x.Size, x.Unit, x.UnitsPerPackage, x.QuantityOnHand, x.SalePrice)).ToListAsync());
         });
 
         shop.MapGet("/inventory/lookup", async (string? code, AppDbContext db) =>

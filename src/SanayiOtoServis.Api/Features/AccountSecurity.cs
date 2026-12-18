@@ -49,8 +49,18 @@ public sealed class PasswordVaultService
 {
     private readonly IDataProtector _protector;
 
-    public PasswordVaultService(IDataProtectionProvider provider) =>
+    public PasswordVaultService(IDataProtectionProvider provider, IConfiguration configuration)
+    {
         _protector = provider.CreateProtector("SanayiOtoServis.AccountPasswordVault.v1");
+        Enabled = string.Equals(configuration["ALLOW_PASSWORD_REVEAL"], "true", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Recoverable password storage is opt-in. It is disabled by default because a
+    /// support password vault turns a single server/key compromise into every user's
+    /// plaintext password. The reset flow remains available when this is off.
+    /// </summary>
+    public bool Enabled { get; }
 
     public string Protect(string password) => _protector.Protect(password);
 
@@ -78,6 +88,13 @@ public static class AccountProvisioning
     {
         user.PasswordHash = Hasher.HashPassword(user, password);
         if (revokeSessions) user.SessionStamp = Guid.NewGuid().ToString("N");
+
+        if (!vault.Enabled)
+        {
+            // Remove any legacy recoverable copy as soon as a password is changed.
+            if (secret is not null) db.AccountPasswordSecrets.Remove(secret);
+            return;
+        }
 
         var now = DateTimeOffset.UtcNow;
         if (secret is null)

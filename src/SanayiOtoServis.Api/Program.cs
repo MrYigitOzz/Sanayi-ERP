@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using SanayiOtoServis.Api.Data;
 using SanayiOtoServis.Api.Domain;
 using SanayiOtoServis.Api.Features;
@@ -20,6 +21,11 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<TenantScope>();
 builder.Services.AddSingleton<IDocumentStorage, LocalPrivateDocumentStorage>();
 builder.Services.AddSingleton<PasswordVaultService>();
+builder.Services.AddSingleton<MfaSecretProtector>();
+builder.Services.AddSingleton<MfaChallengeService>();
+builder.Services.AddHealthChecks()
+    .AddCheck<DatabaseHealthCheck>("database")
+    .AddCheck<DocumentStorageHealthCheck>("documents");
 var dataProtectionPath = builder.Configuration["DATA_PROTECTION_PATH"];
 if (string.IsNullOrWhiteSpace(dataProtectionPath))
     dataProtectionPath = Path.Combine(builder.Environment.ContentRootPath, ".data-protection-keys");
@@ -77,6 +83,24 @@ builder.Services.AddHostedService<EmailOutboxWorker>();
 builder.Services.AddSingleton<IPaymentGateway, UnconfiguredPaymentGateway>();
 
 var app = builder.Build();
+app.Use(async (context, next) =>
+{
+    var started = System.Diagnostics.Stopwatch.GetTimestamp();
+    var incomingRequestId = context.Request.Headers["X-Request-Id"].ToString().Trim();
+    if (incomingRequestId.Length is > 0 and <= 128 && !incomingRequestId.Any(char.IsControl))
+        context.TraceIdentifier = incomingRequestId;
+    context.Response.Headers["X-Request-Id"] = context.TraceIdentifier;
+    try
+    {
+        await next();
+    }
+    finally
+    {
+        var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        app.Logger.LogInformation("HTTP {Method} {Path} {StatusCode} {ElapsedMs}ms request={RequestId}",
+            context.Request.Method, context.Request.Path, context.Response.StatusCode, Math.Round(elapsed), context.TraceIdentifier);
+    }
+});
 app.UseForwardedHeaders();
 app.UseExceptionHandler(error => error.Run(async context =>
 {
@@ -101,6 +125,9 @@ app.Use(async (context, next) =>
         context.Response.Headers["X-Content-Type-Options"] = "nosniff";
         context.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
         context.Response.Headers["X-Frame-Options"] = "DENY";
+        context.Response.Headers["Cross-Origin-Opener-Policy"] = "same-origin";
+        if (!app.Environment.IsDevelopment() && context.Request.IsHttps)
+            context.Response.Headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
         if (context.Request.Path.StartsWithSegments("/api")) context.Response.Headers["Cache-Control"] = "private, no-store";
         return Task.CompletedTask;
     });
@@ -115,6 +142,21 @@ app.Use(async (context, next) =>
     await next();
 });
 app.UseCors("client");
+app.Use(async (context, next) =>
+{
+    var sessionPresent = context.Request.Cookies.ContainsKey("oto-servis-session");
+    if (sessionPresent) Csrf.EnsureCookie(context);
+
+    var isWrite = !HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method) && !HttpMethods.IsOptions(context.Request.Method);
+    if (isWrite && sessionPresent && context.Request.Path.StartsWithSegments("/api") && !IsCsrfExempt(context.Request.Path)
+        && !Csrf.IsValid(context))
+    {
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        await context.Response.WriteAsJsonAsync(new { message = "Güvenlik doğrulaması başarısız. Sayfayı yenileyip tekrar deneyin." }, context.RequestAborted);
+        return;
+    }
+    await next();
+});
 app.UseRateLimiter();
 app.UseAuthentication();
 app.Use(async (context, next) =>
@@ -125,7 +167,7 @@ app.Use(async (context, next) =>
     var userClaim = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
     tenant.UserId = Guid.TryParse(userClaim, out var userId) ? userId : null;
 
-    if (!context.Request.Path.StartsWithSegments("/api/v1/auth") && tenant.UserId is Guid activeUser)
+    if (!IsSessionStampExempt(context.Request.Path) && tenant.UserId is Guid activeUser)
     {
         var db = context.RequestServices.GetRequiredService<AppDbContext>();
         var stamp = context.User.FindFirstValue("session_stamp");
@@ -209,6 +251,24 @@ app.Use(async (context, next) =>
 
 var api = app.MapGroup("/api/v1");
 api.MapGet("/health", () => Results.Ok(new { status = "ok", service = "sanayi-oto-servis-api" })).AllowAnonymous();
+api.MapHealthChecks("/health/ready", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
+{
+    Predicate = _ => true,
+    ResponseWriter = async (context, report) =>
+    {
+        context.Response.ContentType = "application/json";
+        await context.Response.WriteAsJsonAsync(new
+        {
+            status = report.Status.ToString(),
+            checks = report.Entries.Select(x => new
+            {
+                name = x.Key,
+                status = x.Value.Status.ToString(),
+                description = x.Value.Description
+            })
+        });
+    }
+}).AllowAnonymous();
 api.MapGet("/me", async (HttpContext context, AppDbContext db) =>
 {
     var role = context.User.FindFirstValue("app_role");
@@ -241,6 +301,26 @@ api.MapPortalEndpoints();
 api.MapProfileEndpoints();
 api.MapPlatformEndpoints();
 PaymentWebhookEndpoints.Map(api);
+
+// Login/registration and challenge-token endpoints must work before a valid session
+// exists. Everything else, including MFA management, is subject to session-stamp
+// invalidation after a password reset or forced logout.
+static bool IsSessionStampExempt(PathString path) =>
+    path.StartsWithSegments("/api/v1/auth/login")
+    || path.StartsWithSegments("/api/v1/auth/logout")
+    || path.StartsWithSegments("/api/v1/auth/portal-register")
+    || path.StartsWithSegments("/api/v1/auth/portal-claim")
+    || path.StartsWithSegments("/api/v1/auth/team-register")
+    || path.StartsWithSegments("/api/v1/auth/mfa/verify")
+    || path.StartsWithSegments("/api/v1/auth/mfa/enable");
+
+static bool IsCsrfExempt(PathString path) =>
+    path.StartsWithSegments("/api/v1/auth/login")
+    || path.StartsWithSegments("/api/v1/auth/portal-claim")
+    || path.StartsWithSegments("/api/v1/auth/team-register")
+    || path.StartsWithSegments("/api/v1/auth/mfa/verify")
+    || path.StartsWithSegments("/api/v1/auth/mfa/enable")
+    || path.StartsWithSegments("/api/v1/payments/webhook");
 
 static string? RequiredPlanFeature(string path)
 {

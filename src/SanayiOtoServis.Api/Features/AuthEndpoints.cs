@@ -26,12 +26,28 @@ public static class AuthEndpoints
             message = "Hesap oluşturma kapatıldı. İşletme hesabınızı platform yöneticisinden talep edin."
         }, statusCode: StatusCodes.Status403Forbidden)).RequireRateLimiting("auth");
 
-        group.MapPost("/login", async (LoginRequest request, AppDbContext db, HttpContext http, IConfiguration configuration) =>
+        group.MapPost("/login", async (LoginRequest request, AppDbContext db, HttpContext http, IConfiguration configuration,
+            MfaChallengeService challenges, MfaSecretProtector secrets, CancellationToken cancellationToken) =>
         {
             var email = NormalizeEmail(request.Email);
-            var user = await db.Users.SingleOrDefaultAsync(x => x.Email == email);
+            var user = await db.Users.SingleOrDefaultAsync(x => x.Email == email, cancellationToken);
+            if (user is not null && MfaService.IsLocked(user, out var lockedUntil)) return MfaGate.Locked(lockedUntil);
             if (user is null || Hasher.VerifyHashedPassword(user, user.PasswordHash, request.Password) == PasswordVerificationResult.Failed)
+            {
+                if (user is not null)
+                {
+                    var locked = await MfaService.RegisterFailureAsync(user, db, cancellationToken);
+                    if (locked) return MfaGate.Locked(user.LockoutEnd!.Value);
+                }
                 return Results.Unauthorized();
+            }
+            // A correct password must not clear MFA failures. Only a completed MFA
+            // challenge (or a non-MFA account) resets the shared lockout counter.
+            if (!user.MfaEnabled)
+            {
+                MfaService.ResetFailures(user);
+                await db.SaveChangesAsync(cancellationToken);
+            }
 
             var platformMode = string.Equals(request.Mode, "platform", StringComparison.OrdinalIgnoreCase);
             var portalMode = string.Equals(request.Mode, "portal", StringComparison.OrdinalIgnoreCase);
@@ -41,7 +57,8 @@ public static class AuthEndpoints
                 if (!user.IsPlatformOwner) return Results.Unauthorized();
                 if (!IsPlatformLoginAllowed(http, configuration))
                     return Results.Json(new { message = "Platform yöneticisi girişi yalnızca yerel ağdan yapılabilir." }, statusCode: StatusCodes.Status403Forbidden);
-                await SignIn(http, user, "PlatformOwner", null, platformOwner: true);
+                var gate = await MfaGate.BeginAsync(http, user, "PlatformOwner", null, "", true, null, db, challenges, secrets, cancellationToken);
+                if (gate is not null) return gate;
                 return Results.Ok(new
                 {
                     userId = user.Id, user.DisplayName, user.Email, role = "PlatformOwner", platformOwner = true
@@ -50,8 +67,9 @@ public static class AuthEndpoints
 
             if (portalMode)
             {
-                if (!await db.VehicleOwnerships.AnyAsync(x => x.UserId == user.Id && x.ValidTo == null)) return Results.Unauthorized();
-                await SignIn(http, user, "Portal", null);
+                if (!await db.VehicleOwnerships.AnyAsync(x => x.UserId == user.Id && x.ValidTo == null, cancellationToken)) return Results.Unauthorized();
+                var gate = await MfaGate.BeginAsync(http, user, "Portal", null, "", false, null, db, challenges, secrets, cancellationToken);
+                if (gate is not null) return gate;
                 return Results.Ok(new { userId = user.Id, user.DisplayName, user.Email, role = "Portal", platformOwner = false });
             }
 
@@ -59,9 +77,10 @@ public static class AuthEndpoints
             var membership = await db.Memberships.IgnoreQueryFilters()
                 .Where(x => x.UserId == user.Id && x.IsActive)
                 .Join(db.Businesses, m => m.TenantId, b => b.Id, (m, b) => new { m, b })
-                .SingleOrDefaultAsync(x => x.b.Slug == slug);
+                .SingleOrDefaultAsync(x => x.b.Slug == slug, cancellationToken);
             if (membership is null) return Results.Unauthorized();
-            await SignIn(http, user, "Shop", membership.m.TenantId, membership.m.Role);
+            var shopGate = await MfaGate.BeginAsync(http, user, "Shop", membership.m.TenantId, membership.m.Role, false, null, db, challenges, secrets, cancellationToken);
+            if (shopGate is not null) return shopGate;
             return Results.Ok(new { userId = user.Id, user.DisplayName, user.Email, businessName = membership.b.Name, businessSlug = membership.b.Slug, role = membership.m.Role, platformOwner = user.IsPlatformOwner });
         }).RequireRateLimiting("auth");
 
@@ -98,46 +117,59 @@ public static class AuthEndpoints
         // Existing accounts (for example a workshop employee who is also a vehicle owner) can claim
         // a vehicle with their current credentials. Portal login alone cannot start this flow because
         // an active vehicle ownership is required after sign-in.
-        group.MapPost("/portal-claim", async (PortalClaimLoginRequest request, AppDbContext db, HttpContext http) =>
+        group.MapPost("/portal-claim", async (PortalClaimLoginRequest request, AppDbContext db, HttpContext http,
+            MfaChallengeService challenges, MfaSecretProtector secrets, CancellationToken cancellationToken) =>
         {
             var email = NormalizeEmail(request.Email);
             if (!IsValidEmail(email) || string.IsNullOrWhiteSpace(request.Password) || string.IsNullOrWhiteSpace(request.InviteToken))
                 return Results.BadRequest(new { message = "Geçerli e-posta, parola ve bağlantı kodu gerekli." });
 
-            var user = await db.Users.SingleOrDefaultAsync(x => x.Email == email);
+            var user = await db.Users.SingleOrDefaultAsync(x => x.Email == email, cancellationToken);
+            if (user is not null && MfaService.IsLocked(user, out var lockedUntil)) return MfaGate.Locked(lockedUntil);
             if (user is null || Hasher.VerifyHashedPassword(user, user.PasswordHash, request.Password) == PasswordVerificationResult.Failed)
+            {
+                if (user is not null)
+                {
+                    var locked = await MfaService.RegisterFailureAsync(user, db, cancellationToken);
+                    if (locked) return MfaGate.Locked(user.LockoutEnd!.Value);
+                }
                 return Results.Unauthorized();
+            }
+            if (!user.MfaEnabled) MfaService.ResetFailures(user);
 
             var invite = await db.PortalInvites.IgnoreQueryFilters()
-                .SingleOrDefaultAsync(x => x.TokenHash == HashToken(request.InviteToken.Trim()));
+                .SingleOrDefaultAsync(x => x.TokenHash == HashToken(request.InviteToken.Trim()), cancellationToken);
             if (invite is null) return Results.BadRequest(new { message = "Bağlantı geçersiz veya süresi dolmuş." });
 
             var error = await RedeemPortalInviteAsync(db, invite, user, email);
             if (error is not null) return Results.Conflict(new { message = error });
 
-            await db.SaveChangesAsync();
-            await SignIn(http, user, "Portal", null);
+            await db.SaveChangesAsync(cancellationToken);
+            var gate = await MfaGate.BeginAsync(http, user, "Portal", null, "", false, null, db, challenges, secrets, cancellationToken);
+            if (gate is not null) return gate;
             return Results.Ok(new { userId = user.Id, user.DisplayName, user.Email, role = "Portal", platformOwner = user.IsPlatformOwner });
         }).RequireRateLimiting("auth");
 
-        group.MapPost("/team-register", async (TeamRegisterRequest request, AppDbContext db, HttpContext http) =>
+        group.MapPost("/team-register", async (TeamRegisterRequest request, AppDbContext db, HttpContext http,
+            MfaChallengeService challenges, MfaSecretProtector secrets, CancellationToken cancellationToken) =>
         {
             var email = NormalizeEmail(request.Email);
             var firstName = request.FirstName?.Trim();
             var lastName = request.LastName?.Trim();
             if ((request.Password?.Length ?? 0) < 12 || !IsValidEmail(email) || string.IsNullOrWhiteSpace(request.InviteToken) || string.IsNullOrWhiteSpace(firstName) || string.IsNullOrWhiteSpace(lastName))
                 return Results.BadRequest(new { message = "Geçerli e-posta, ad, soyad, davet kodu ve en az 12 karakterli parola gerekli." });
-            var invite = await db.TeamInvites.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.TokenHash == HashToken(request.InviteToken));
+            var invite = await db.TeamInvites.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.TokenHash == HashToken(request.InviteToken), cancellationToken);
             if (invite is null || invite.RedeemedAt != null || invite.ExpiresAt <= DateTimeOffset.UtcNow || invite.Email != email)
                 return Results.BadRequest(new { message = "Ekip daveti geçersiz, süresi dolmuş veya e-posta ile eşleşmiyor." });
-            if (await db.Users.AnyAsync(x => x.Email == email)) return Results.Conflict(new { message = "Bu e-posta zaten kayıtlı. İşletme yöneticinizden hesabınıza üyelik eklemesini isteyin." });
+            if (await db.Users.AnyAsync(x => x.Email == email, cancellationToken)) return Results.Conflict(new { message = "Bu e-posta zaten kayıtlı. İşletme yöneticinizden hesabınıza üyelik eklemesini isteyin." });
             var user = new UserAccount { Email = email, FirstName = firstName, LastName = lastName };
             user.PasswordHash = Hasher.HashPassword(user, request.Password!);
             db.Users.Add(user);
             db.Memberships.Add(new Membership { TenantId = invite.TenantId, UserId = user.Id, Role = invite.Role, JobTitle = invite.JobTitle });
             invite.RedeemedAt = DateTimeOffset.UtcNow;
-            await db.SaveChangesAsync();
-            await SignIn(http, user, "Shop", invite.TenantId, invite.Role);
+            await db.SaveChangesAsync(cancellationToken);
+            var gate = await MfaGate.BeginAsync(http, user, "Shop", invite.TenantId, invite.Role, false, null, db, challenges, secrets, cancellationToken);
+            if (gate is not null) return gate;
             return Results.Created("/api/v1/me", new { userId = user.Id, displayName = user.DisplayName, firstName = user.FirstName, lastName = user.LastName, role = invite.Role, jobTitle = invite.JobTitle });
         }).RequireRateLimiting("auth");
 
@@ -150,13 +182,16 @@ public static class AuthEndpoints
                 {
                     await http.SignOutAsync("support-return");
                     await http.SignInAsync("app-cookie", restored.Principal);
+                    Csrf.RotateCookie(http);
                     return Results.Ok(new { supportReturn = true, redirect = "/" });
                 }
             }
             await http.SignOutAsync("app-cookie");
             await http.SignOutAsync("support-return");
+            Csrf.Clear(http);
             return Results.NoContent();
         });
+        group.MapMfaEndpoints();
         return group;
     }
 
@@ -234,6 +269,7 @@ public static class AuthEndpoints
         if (supportActorId is Guid supportActor) claims.Add(new Claim("support_actor_id", supportActor.ToString()));
         if (clearSupportReturn) await http.SignOutAsync("support-return");
         await http.SignInAsync("app-cookie", new ClaimsPrincipal(new ClaimsIdentity(claims, "app-cookie")));
+        Csrf.RotateCookie(http);
     }
 
     /// <summary>

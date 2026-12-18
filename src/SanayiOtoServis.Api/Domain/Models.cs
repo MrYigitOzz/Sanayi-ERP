@@ -40,6 +40,12 @@ public sealed class UserAccount
     public string LastName { get; set; } = "";
     public bool IsPlatformOwner { get; set; }
     public string SessionStamp { get; set; } = Guid.NewGuid().ToString("N");
+    public bool MfaEnabled { get; set; }
+    public string? TotpSecretProtected { get; set; }
+    public long? LastTotpStep { get; set; }
+    public DateTimeOffset? MfaEnabledAt { get; set; }
+    public int FailedLoginCount { get; set; }
+    public DateTimeOffset? LockoutEnd { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
     [NotMapped]
@@ -55,6 +61,15 @@ public sealed class AccountPasswordSecret
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
     public Guid? CreatedByUserId { get; set; }
     public Guid? UpdatedByUserId { get; set; }
+}
+
+public sealed class MfaRecoveryCode
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid UserId { get; set; }
+    public string CodeHash { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? UsedAt { get; set; }
 }
 
 public sealed class Membership : TenantEntity

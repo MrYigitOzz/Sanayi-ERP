@@ -22,7 +22,25 @@ try {
     $keysPath = Join-Path $projectRoot 'data\keys'
     if (Test-Path -LiteralPath $documentsPath) { Copy-Item -LiteralPath $documentsPath -Destination (Join-Path $backupFolder 'documents') -Recurse }
     if (Test-Path -LiteralPath $keysPath) { Copy-Item -LiteralPath $keysPath -Destination (Join-Path $backupFolder 'keys') -Recurse }
-    Write-Output "Yedek oluşturuldu: $backupFolder"
+
+    $manifest = @(
+        'Servis360 backup',
+        "created_at=$stamp",
+        "host=$env:COMPUTERNAME",
+        'database=oto_servis'
+    )
+    Set-Content -LiteralPath (Join-Path $backupFolder 'MANIFEST.txt') -Value $manifest -Encoding utf8
+    Get-ChildItem -LiteralPath $backupFolder -Recurse -File | Where-Object { $_.Name -ne 'SHA256SUMS' } |
+        ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.FullName.Substring($backupFolder.Length + 1).Replace('\', '/'))" } |
+        Set-Content -LiteralPath (Join-Path $backupFolder 'SHA256SUMS') -Encoding ascii
+
+    $archive = Join-Path $backupRoot "servis360-$stamp.zip"
+    Compress-Archive -LiteralPath (Get-ChildItem -LiteralPath $backupFolder | ForEach-Object FullName) -DestinationPath $archive
+    "$((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLower())  $([System.IO.Path]::GetFileName($archive))" |
+        Set-Content -LiteralPath "$archive.sha256" -Encoding ascii
+    Remove-Item -LiteralPath $backupFolder -Recurse -Force
+    Write-Output "Yedek oluşturuldu: $archive"
+    Write-Output 'UYARI: Bu yerel yedek şifrelenmez ve sunucu dışına kopyalanmaz. Üretimde scripts/backup.sh kullanın.'
 }
 finally {
     Pop-Location

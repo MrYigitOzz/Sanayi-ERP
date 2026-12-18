@@ -2,6 +2,7 @@ namespace SanayiOtoServis.Api.Features;
 
 public interface IDocumentStorage
 {
+    string RootPath { get; }
     Task<(string Key, long Size)> SaveAsync(Stream source, string contentType, CancellationToken cancellationToken);
     string GetPath(string key);
     void Delete(string key);
@@ -11,6 +12,8 @@ public sealed class LocalPrivateDocumentStorage(IConfiguration configuration) : 
 {
     private const long MaxBytes = 10 * 1024 * 1024;
     private readonly string _root = Path.GetFullPath(configuration["DOCUMENT_STORAGE_PATH"] ?? Path.Combine(AppContext.BaseDirectory, "private-documents"));
+
+    public string RootPath => _root;
 
     public async Task<(string Key, long Size)> SaveAsync(Stream source, string contentType, CancellationToken cancellationToken)
     {

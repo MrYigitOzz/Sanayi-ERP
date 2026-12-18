@@ -4,6 +4,10 @@ import { Bell, CalendarDays, CarFront, Check, ClipboardCheck, ClipboardList, Cre
 
 const API = import.meta.env.VITE_API_URL || '/api/v1'
 type Session = { userId: string; displayName: string; email: string; role: 'Shop' | 'Portal' | 'PlatformOwner'; tenantId?: string; membershipRole?: string; platformOwner?: boolean; supportSession?: boolean; planCode?: string; planName?: string; billingCycle?: string; planFeatures?: string[]; maxUsers?: number | null }
+type MfaState =
+  | { kind: 'verify'; token: string }
+  | { kind: 'setup'; token: string; secret: string; uri: string }
+  | { kind: 'codes'; codes: string[]; response: any }
 type NavItem = { key: string; label: string; icon: ReactNode; group?: string }
 type Act = (work: () => Promise<any>, success?: string | ((result: any) => string | undefined)) => Promise<boolean>
 type ConfirmRequest = { title: string; body: string; confirmLabel: string; run: () => Promise<void> }
@@ -180,12 +184,20 @@ function platformLoginAvailable() {
     || /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host)
 }
 
+function csrfToken() {
+  const match = document.cookie.match(/(?:^|;\s*)oto-servis-csrf=([^;]+)/)
+  return match ? decodeURIComponent(match[1]) : ''
+}
+function csrfHeaders(method = 'GET'): Record<string, string> {
+  const token = csrfToken()
+  return token && !['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase()) ? { 'X-CSRF-Token': token } : {}
+}
 async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
   const controller = new AbortController()
   const timeout = window.setTimeout(() => controller.abort(), 15000)
   const signal = init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal
   let response: Response
-  try { response = await fetch(`${API}${path}`, { credentials: 'include', cache: 'no-store', ...init, signal, headers: { ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...init.headers } }) }
+  try { response = await fetch(`${API}${path}`, { credentials: 'include', cache: 'no-store', ...init, signal, headers: { ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...csrfHeaders(init.method), ...init.headers } }) }
   finally { window.clearTimeout(timeout) }
   if (!response.ok) {
     let message = `İstek başarısız (${response.status})`
@@ -406,8 +418,101 @@ function SettingsPage({ isPortal, session, onProfileSaved }: { isPortal: boolean
         {error && <div className="form-error">{error}</div>}{saved && <div className="settings-saved"><Check size={16} /> Bilgiler kaydedildi.</div>}
         <div className="modal-actions"><button className="button button-primary" disabled={busy}>{busy ? 'Kaydediliyor…' : 'Değişiklikleri kaydet'}</button></div>
       </form>
-      <aside className="panel settings-side"><span className="subtle-label">HESAP ERİŞİMİ</span><h2>{isPortal ? 'Araç sahibi hesabı' : roleLabels[profile?.membershipRole || session.membershipRole || ''] || profile?.membershipRole || session.membershipRole}</h2><p>{profile?.email || session.email}</p>{!isPortal && <><div className="settings-divider" /><span className="subtle-label">ABONELİK</span><h3>{profile?.subscription?.planName || (profile?.subscription?.status === 'Trial' ? 'Deneme sürüyor' : profile?.subscription?.status === 'Active' ? 'Aktif abonelik' : profile?.subscription?.status || 'Abonelik bilgisi yok')}</h3><p>{profile?.subscription ? `${profile.subscription.planName ? `${profile.subscription.planName} · ` : ''}${money(profile.subscription.monthlyPrice)} / ${cycleUnit(profile.subscription.billingCycle)} · ${profile.subscription.billingCycle === 'Yearly' ? 'yıllık yenileme' : 'yenileme her ayın 5’i'}` : 'Paket bilgisi bulunamadı.'}</p>{profile?.subscription?.status === 'Trial' && <small>Deneme bitişi: {date(profile.subscription.trialEndsAt)}</small>}</>}</aside>
+      <aside className="panel settings-side"><span className="subtle-label">HESAP ERİŞİMİ</span><h2>{isPortal ? 'Araç sahibi hesabı' : roleLabels[profile?.membershipRole || session.membershipRole || ''] || profile?.membershipRole || session.membershipRole}</h2><p>{profile?.email || session.email}</p>{!isPortal && <><div className="settings-divider" /><span className="subtle-label">ABONELİK</span><h3>{profile?.subscription?.planName || (profile?.subscription?.status === 'Trial' ? 'Deneme sürüyor' : profile?.subscription?.status === 'Active' ? 'Aktif abonelik' : profile?.subscription?.status || 'Abonelik bilgisi yok')}</h3><p>{profile?.subscription ? `${profile.subscription.planName ? `${profile.subscription.planName} · ` : ''}${money(profile.subscription.monthlyPrice)} / ${cycleUnit(profile.subscription.billingCycle)} · ${profile.subscription.billingCycle === 'Yearly' ? 'yıllık yenileme' : 'yenileme her ayın 5’i'}` : 'Paket bilgisi bulunamadı.'}</p>{profile?.subscription?.status === 'Trial' && <small>Deneme bitişi: {date(profile.subscription.trialEndsAt)}</small>}</>}
+        <MfaSettingsCard required={session.role === 'PlatformOwner' || ['Owner', 'Manager'].includes(session.membershipRole || '')} />
+      </aside>
     </div>}
+  </>
+}
+
+function MfaSettingsCard({ required }: { required: boolean }) {
+  const [status, setStatus] = useState<any>(null)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [mode, setMode] = useState<'' | 'enable' | 'disable' | 'renew'>('')
+  const [setup, setSetup] = useState<{ token: string; secret: string; uri: string } | null>(null)
+  const [codes, setCodes] = useState<string[] | null>(null)
+  const [password, setPassword] = useState('')
+  const [code, setCode] = useState('')
+  const load = async () => {
+    try { setStatus(await api('/auth/mfa/status')) }
+    catch (e) { setError(e instanceof Error ? e.message : 'MFA durumu yüklenemedi.') }
+  }
+  useEffect(() => { void load() }, [])
+  const reset = () => { setMode(''); setSetup(null); setPassword(''); setCode(''); setError('') }
+  const startEnable = async () => {
+    setBusy(true); setError(''); setNotice('')
+    try {
+      const result = await api<any>('/auth/mfa/setup', { method: 'POST' })
+      setSetup({ token: result.setupToken, secret: result.secret, uri: result.otpauthUri })
+      setMode('enable')
+    } catch (e) { setError(e instanceof Error ? e.message : 'MFA kurulumu başlatılamadı.') } finally { setBusy(false) }
+  }
+  const confirmEnable = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (!setup) return
+    setBusy(true); setError(''); setNotice('')
+    try {
+      const result = await api<any>('/auth/mfa/enable', json({ setupToken: setup.token, code }))
+      setCodes(result.recoveryCodes || [])
+      setNotice('MFA etkinleştirildi. Kurtarma kodlarını güvenli bir yere kaydedin.')
+      setMode(''); setSetup(null); setCode('')
+      await load()
+    } catch (e) { setError(e instanceof Error ? e.message : 'MFA etkinleştirilemedi.') } finally { setBusy(false) }
+  }
+  const confirmDisable = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    setBusy(true); setError(''); setNotice('')
+    try {
+      await api('/auth/mfa/disable', json({ password, code }))
+      window.location.reload()
+    } catch (e) { setError(e instanceof Error ? e.message : 'MFA kapatılamadı.') } finally { setBusy(false) }
+  }
+  const renewCodes = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    setBusy(true); setError(''); setNotice('')
+    try {
+      const result = await api<any>('/auth/mfa/recovery-codes', json({ password, code }))
+      setCodes(result.recoveryCodes || [])
+      setNotice('Yeni kurtarma kodları oluşturuldu; eski kodlar geçersiz.')
+      setMode(''); setPassword(''); setCode('')
+      await load()
+    } catch (e) { setError(e instanceof Error ? e.message : 'Kurtarma kodları yenilenemedi.') } finally { setBusy(false) }
+  }
+  const codeList = codes && <div className="mfa-codes">{codes.map(value => <code key={value}>{value}</code>)}</div>
+  return <>
+    <div className="settings-divider" />
+    <span className="subtle-label">İKİ ADIMLI DOĞRULAMA</span>
+    {!status && !error && <p>MFA durumu yükleniyor…</p>}
+    {status && <>
+      <h3>{status.enabled ? 'MFA etkin' : required ? 'MFA kurulumu gerekli' : 'MFA kapalı'}</h3>
+      <p>{status.enabled
+        ? `Girişte authenticator kodu istenir. Kalan kurtarma kodu: ${status.recoveryCodesRemaining ?? 0}.`
+        : required
+          ? 'Yönetici hesapları için iki adımlı doğrulama zorunludur. Kurulumu şimdi tamamlayın.'
+          : 'Hesabınızı authenticator uygulamasıyla koruyun.'}</p>
+      {!status.enabled && !setup && <button type="button" className="button button-primary button-wide" disabled={busy} onClick={() => void startEnable()}>MFA’yı etkinleştir</button>}
+      {status.enabled && mode === '' && <div className="mfa-actions">
+        <button type="button" className="button button-light button-small" onClick={() => { setMode('renew'); setNotice(''); setError('') }}>Kurtarma kodlarını yenile</button>
+        {!required && <button type="button" className="button button-light button-small" onClick={() => { setMode('disable'); setNotice(''); setError('') }}>MFA’yı kapat</button>}
+      </div>}
+    </>}
+    {setup && <form className="form-stack" onSubmit={confirmEnable}>
+      <div className="mfa-secret"><code>{setup.secret}</code><CopyButton value={setup.secret} label="Kopyala" className="button button-light button-small" /></div>
+      <a className="mfa-uri" href={setup.uri}>Authenticator uygulamasında aç</a>
+      <label>Uygulamadaki 6 haneli kod<input value={code} onChange={e => setCode(e.target.value)} required inputMode="numeric" autoComplete="one-time-code" placeholder="000000" /></label>
+      <div className="modal-actions"><button type="button" className="button button-light" disabled={busy} onClick={reset}>Vazgeç</button><button className="button button-primary" disabled={busy}>{busy ? 'Etkinleştiriliyor…' : 'Etkinleştir'}</button></div>
+    </form>}
+    {(mode === 'disable' || mode === 'renew') && <form className="form-stack" onSubmit={mode === 'disable' ? confirmDisable : renewCodes}>
+      <label>Parolanız<input type="password" value={password} onChange={e => setPassword(e.target.value)} required autoComplete="current-password" /></label>
+      <label>Authenticator kodu<input value={code} onChange={e => setCode(e.target.value)} required inputMode="numeric" autoComplete="one-time-code" placeholder="000000" /></label>
+      <div className="modal-actions"><button type="button" className="button button-light" disabled={busy} onClick={reset}>Vazgeç</button><button className={mode === 'disable' ? 'button button-danger' : 'button button-primary'} disabled={busy}>{busy ? 'İşleniyor…' : mode === 'disable' ? 'MFA’yı kapat' : 'Kodları yenile'}</button></div>
+    </form>}
+    {codeList}
+    {codeList && <div className="mfa-actions"><CopyButton value={(codes || []).join('\n')} label="Tümünü kopyala" /></div>}
+    {notice && <div className="settings-saved"><Check size={16} /> {notice}</div>}
+    {error && <div className="form-error">{error}</div>}
   </>
 }
 
@@ -423,6 +528,40 @@ function AuthScreen({ onSession }: { onSession: (session: Session) => void }) {
   const [mode, setMode] = useState<'Shop' | 'Portal' | 'Platform'>(initialInvite === 'portal' ? 'Portal' : 'Shop')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [mfa, setMfa] = useState<MfaState | null>(null)
+  const [mfaCode, setMfaCode] = useState('')
+  async function finish(response: any, role: Session['role'], fallback: Partial<Session> = {}) {
+    const me = await api<Session>('/me').catch(() => null)
+    onSession(me ?? {
+      userId: response.userId,
+      displayName: response.displayName || fallback.displayName || '',
+      email: response.email || fallback.email || '',
+      role,
+      tenantId: response.businessId,
+      membershipRole: role === 'Shop' ? response.role : undefined,
+      platformOwner: role === 'PlatformOwner' || Boolean(response.platformOwner)
+    })
+    window.history.replaceState({}, '', window.location.pathname)
+  }
+  const verifyMfa = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (!mfa || mfa.kind !== 'verify') return
+    setBusy(true); setError('')
+    try {
+      const result = await api<any>('/auth/mfa/verify', json({ challengeToken: mfa.token, code: mfaCode }))
+      await finish(result, result.role === 'PlatformOwner' ? 'PlatformOwner' : result.role === 'Portal' ? 'Portal' : 'Shop')
+    } catch (e) { setError(e instanceof Error ? e.message : 'Doğrulama başarısız.') } finally { setBusy(false) }
+  }
+  const enableMfa = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (!mfa || mfa.kind !== 'setup') return
+    setBusy(true); setError('')
+    try {
+      const result = await api<any>('/auth/mfa/enable', json({ setupToken: mfa.token, code: mfaCode }))
+      setMfa({ kind: 'codes', codes: result.recoveryCodes || [], response: result })
+      setMfaCode('')
+    } catch (e) { setError(e instanceof Error ? e.message : 'MFA etkinleştirilemedi.') } finally { setBusy(false) }
+  }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault(); setError(''); setBusy(true)
     const data = Object.fromEntries(new FormData(e.currentTarget).entries()) as Record<string, string>
@@ -441,19 +580,53 @@ function AuthScreen({ onSession }: { onSession: (session: Session) => void }) {
       const role: Session['role'] = inviteKind === 'portal' || (mode === 'Portal' && !register)
         ? 'Portal'
         : mode === 'Platform' || response.role === 'PlatformOwner' ? 'PlatformOwner' : 'Shop'
+      if (response.mfaRequired) {
+        setMfa({ kind: 'verify', token: response.challengeToken })
+        setMfaCode('')
+        return
+      }
+      if (response.mfaSetupRequired) {
+        setMfa({ kind: 'setup', token: response.setupToken, secret: response.secret, uri: response.otpauthUri })
+        setMfaCode('')
+        return
+      }
       const personName = `${data.firstName || ''} ${data.lastName || ''}`.trim()
-      const me = await api<Session>('/me').catch(() => null)
-      onSession(me ?? {
-        userId: response.userId,
-        displayName: response.displayName || personName,
-        email: response.email || data.email,
-        role,
-        tenantId: response.businessId,
-        membershipRole: role === 'Shop' ? response.role : undefined,
-        platformOwner: role === 'PlatformOwner' || Boolean(response.platformOwner)
-      })
-      window.history.replaceState({}, '', window.location.pathname)
+      await finish(response, role, { displayName: response.displayName || personName, email: response.email || data.email })
     } catch (e) { setError(e instanceof Error ? e.message : 'Giriş yapılamadı.') } finally { setBusy(false) }
+  }
+  if (mfa) {
+    const roleFor = (response: any): Session['role'] => response.role === 'PlatformOwner' ? 'PlatformOwner' : response.role === 'Portal' ? 'Portal' : 'Shop'
+    return <div className="auth-layout auth-layout-single"><div className="auth-panel"><div className="auth-form-wrap">
+      <div className="welcome-icon">{mfa.kind === 'verify' ? '⌘' : mfa.kind === 'setup' ? '▣' : '✓'}</div>
+      <h2>{mfa.kind === 'verify' ? 'İki adımlı doğrulama' : mfa.kind === 'setup' ? 'İki adımlı doğrulamayı kurun' : 'Kurtarma kodlarınız'}</h2>
+      {mfa.kind === 'verify' && <>
+        <p>Authenticator uygulamanızdaki 6 haneli kodu veya daha önce kaydettiğiniz bir kurtarma kodunu girin.</p>
+        <form className="form-stack" onSubmit={verifyMfa}>
+          <label>Doğrulama kodu<input value={mfaCode} onChange={e => setMfaCode(e.target.value)} autoFocus required inputMode="numeric" autoComplete="one-time-code" placeholder="000000" /></label>
+          {error && <div className="form-error">{error}</div>}
+          <button className="button button-primary button-wide" disabled={busy}>{busy ? 'Doğrulanıyor…' : 'Doğrula ve giriş yap'}<span>→</span></button>
+        </form>
+        <div className="auth-bottom"><button type="button" onClick={() => { setMfa(null); setError(''); setMfaCode('') }}>← Giriş ekranına dön</button></div>
+      </>}
+      {mfa.kind === 'setup' && <>
+        <p>Bu hesap yönetici yetkisine sahip olduğu için iki adımlı doğrulama zorunludur. Google Authenticator, Microsoft Authenticator veya 1Password gibi bir uygulamaya aşağıdaki anahtarı ekleyin.</p>
+        <div className="mfa-secret"><code>{mfa.secret}</code><CopyButton value={mfa.secret} label="Kopyala" className="button button-light button-small" /></div>
+        <a className="mfa-uri" href={mfa.uri}>Authenticator uygulamasında aç</a>
+        <form className="form-stack" onSubmit={enableMfa}>
+          <label>Uygulamadaki 6 haneli kod<input value={mfaCode} onChange={e => setMfaCode(e.target.value)} autoFocus required inputMode="numeric" autoComplete="one-time-code" placeholder="000000" /></label>
+          {error && <div className="form-error">{error}</div>}
+          <button className="button button-primary button-wide" disabled={busy}>{busy ? 'Etkinleştiriliyor…' : 'MFA’yı etkinleştir'}<span>→</span></button>
+        </form>
+        <div className="auth-bottom"><button type="button" onClick={() => { setMfa(null); setError(''); setMfaCode('') }}>← Giriş ekranına dön</button></div>
+      </>}
+      {mfa.kind === 'codes' && <>
+        <p>MFA etkinleştirildi. Aşağıdaki kurtarma kodlarını güvenli bir yere kaydedin. Her kod yalnızca bir kez kullanılabilir ve bu ekran kapandıktan sonra tekrar gösterilmez.</p>
+        <div className="mfa-codes">{mfa.codes.map(code => <code key={code}>{code}</code>)}</div>
+        <div className="mfa-actions"><CopyButton value={mfa.codes.join('\n')} label="Tümünü kopyala" /></div>
+        {error && <div className="form-error">{error}</div>}
+        <button type="button" className="button button-primary button-wide" onClick={() => void finish(mfa.response, roleFor(mfa.response))}>Kodları kaydettim, devam et<span>→</span></button>
+      </>}
+    </div></div></div>
   }
   const title = inviteKind === 'portal'
     ? (register ? 'Araç sahibi hesabınızı açın' : 'Araç sahibi girişi')
@@ -637,7 +810,7 @@ function DocumentUploader({ orderId, phase, act, onUploaded }: { orderId: string
     try {
       const saved = await act(async () => {
         const query = new URLSearchParams({ fileName: file.name, category: String(data.get('category')), sharedWithOwner: String(data.get('sharedWithOwner') === 'on') })
-        const response = await fetch(`${API}/work-orders/${orderId}/documents?${query}`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': file.type }, body: file })
+        const response = await fetch(`${API}/work-orders/${orderId}/documents?${query}`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': file.type, ...csrfHeaders('POST') }, body: file })
         if (!response.ok) {
           let reason = 'Dosya yüklenemedi.'
           try { reason = (await response.json()).message || reason } catch { /* response body is optional */ }
@@ -753,6 +926,8 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
   const [statusFilter, setStatusFilter] = useState('')
   const [loadError, setLoadError] = useState('')
   const [loadingData, setLoadingData] = useState(false)
+  const [listLimits, setListLimits] = useState({ orders: 100, customers: 100, vehicles: 100, parts: 100 })
+  const loadMore = (key: keyof typeof listLimits) => setListLimits(current => ({ ...current, [key]: current[key] + 100 }))
   const intakeUploads = useRef(new Map<string, { orderId: string; uploadedFiles: Set<string> }>())
   const canFinance = ['Owner', 'Manager', 'Accountant'].includes(session.membershipRole || '')
   const canChangePlan = ['Owner', 'Manager'].includes(session.membershipRole || '')
@@ -772,8 +947,8 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
         else failures.push(label)
       }
       if (view === 'overview') {
-        const requests: Promise<any>[] = [api('/dashboard'), api('/work-orders'), api('/customers'), api('/vehicles')]
-        if (canUseInventory) requests.push(api(canFinance ? '/inventory' : '/inventory/catalog'))
+        const requests: Promise<any>[] = [api('/dashboard'), api(`/work-orders?take=${listLimits.orders}`), api(`/customers?take=${listLimits.customers}`), api(`/vehicles?take=${listLimits.vehicles}`)]
+        if (canUseInventory) requests.push(api(`${canFinance ? '/inventory' : '/inventory/catalog'}?take=${listLimits.parts}`))
         if (canUseTeam) requests.push(api('/team/technicians'))
         const results = await Promise.allSettled(requests)
         record(results[0], 'Ana sayfa özeti yüklenemedi.', setDashboard); record(results[1], 'İş emirleri yüklenemedi.', setOrders)
@@ -783,8 +958,11 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
         if (canUseTeam) record(results[index], 'Usta listesi yüklenemedi; diğer kayıtlar kullanılabilir.', setTechnicians); else setTechnicians([])
       }
       if (view === 'orders') {
-        const requests: Promise<any>[] = [api(`/work-orders${search ? `?q=${encodeURIComponent(search)}` : ''}`), api('/customers'), api('/vehicles')]
-        if (canUseInventory) requests.push(api(canFinance ? '/inventory' : '/inventory/catalog'))
+        const orderQuery = new URLSearchParams({ take: String(listLimits.orders) })
+        if (search) orderQuery.set('q', search)
+        if (statusFilter) orderQuery.set('status', statusFilter)
+        const requests: Promise<any>[] = [api(`/work-orders?${orderQuery}`), api(`/customers?take=${listLimits.customers}`), api(`/vehicles?take=${listLimits.vehicles}`)]
+        if (canUseInventory) requests.push(api(`${canFinance ? '/inventory' : '/inventory/catalog'}?take=${listLimits.parts}`))
         if (canUseTeam) requests.push(api('/team/technicians'))
         const results = await Promise.allSettled(requests)
         record(results[0], 'İş emirleri yüklenemedi.', setOrders); record(results[1], 'Müşteriler yüklenemedi.', setCustomers)
@@ -794,12 +972,19 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
         if (canUseTeam) record(results[index], 'Usta listesi yüklenemedi; müşteri ve araç kayıtları kullanılabilir.', setTechnicians); else setTechnicians([])
       }
       if (view === 'customers') {
-        const results = await Promise.allSettled([api('/customers'), api('/vehicles')])
+        const customerQuery = new URLSearchParams({ take: String(listLimits.customers) })
+        const vehicleQuery = new URLSearchParams({ take: String(listLimits.vehicles) })
+        if (search) { customerQuery.set('q', search); vehicleQuery.set('q', search) }
+        const results = await Promise.allSettled([api(`/customers?${customerQuery}`), api(`/vehicles?${vehicleQuery}`)])
         record(results[0], 'Müşteri listesi yüklenemedi.', setCustomers); record(results[1], 'Araç listesi yüklenemedi.', setVehicles)
       }
-      if (view === 'inventory') record(await Promise.allSettled([api(`/inventory${search ? `?q=${encodeURIComponent(search)}` : ''}`)]).then(x => x[0]), 'Stok listesi yüklenemedi.', setParts)
+      if (view === 'inventory') {
+        const inventoryQuery = new URLSearchParams({ take: String(listLimits.parts) })
+        if (search) inventoryQuery.set('q', search)
+        record(await Promise.allSettled([api(`/inventory?${inventoryQuery}`)]).then(x => x[0]), 'Stok listesi yüklenemedi.', setParts)
+      }
       if (view === 'appointments') {
-        const results = await Promise.allSettled([api('/appointments'), api('/customers'), api('/vehicles')])
+        const results = await Promise.allSettled([api('/appointments'), api(`/customers?take=${listLimits.customers}`), api(`/vehicles?take=${listLimits.vehicles}`)])
         record(results[0], 'Randevular yüklenemedi.', setAppointments); record(results[1], 'Müşteriler yüklenemedi.', setCustomers); record(results[2], 'Araçlar yüklenemedi.', setVehicles)
       }
       if (view === 'finance') record(await Promise.allSettled([api('/cash-entries')]).then(x => x[0]), 'Gelir ve gider kayıtları yüklenemedi.', setCash)
@@ -807,7 +992,7 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
       if (view === 'team') record(await Promise.allSettled([api('/team')]).then(x => x[0]), 'Ekip bilgileri yüklenemedi.', setTeam)
       setLoadError(failures.join(' '))
     } finally { setLoadingData(false) }
-  }, [view, search, canFinance, canUseInventory, canUseTeam])
+  }, [view, search, statusFilter, listLimits, canFinance, canUseInventory, canUseTeam])
   useEffect(() => { void load() }, [load, refreshKey])
   useEffect(() => {
     const tick = () => setGreeting(greetingForNow())
@@ -852,7 +1037,7 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
       const fileKey = `${file.name}:${file.size}:${file.lastModified}`
       if (uploadState.uploadedFiles.has(fileKey)) continue
       const query = new URLSearchParams({ fileName: file.name, category: 'VehiclePhoto', sharedWithOwner: 'false' })
-      const response = await fetch(`${API}/work-orders/${created.id}/documents?${query}`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': file.type }, body: file })
+      const response = await fetch(`${API}/work-orders/${created.id}/documents?${query}`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': file.type, ...csrfHeaders('POST') }, body: file })
       if (!response.ok) throw new Error(`İş emri açıldı ancak ${file.name} fotoğrafı yüklenemedi.`)
       uploadState.uploadedFiles.add(fileKey)
     }
@@ -947,7 +1132,7 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
         <button type="button" className="button button-light" onClick={() => void load()} disabled={loadingData}>↻ Yenile</button>
       </div>
     </section>
-    <div className="panel table-panel"><div className="panel-head"><div><h2>Tüm işler <span className="count-pill">{visibleOrders.length}</span></h2><p>{search ? `“${search}” araması · ${visibleOrders.length} sonuç` : statusFilter ? `${statusLabels[statusFilter] || statusFilter} durumundaki işler` : 'En son güncellenenler üstte'}</p></div></div><OrderTable orders={visibleOrders} onOpen={id => void openOrder(id)} emptyTitle={search ? 'Aramanızla eşleşen iş emri yok' : statusFilter ? 'Bu durumda iş emri yok' : 'Gösterilecek iş emri yok'} emptyBody={search ? `“${search}” için müşteri adı, telefon, plaka veya iş emri numarasıyla sonuç bulunamadı.` : statusFilter ? 'Farklı bir durum filtresi seçerek tekrar deneyin.' : 'Yeni bir iş emri oluşturarak servis akışını başlatın.'} /></div>
+    <div className="panel table-panel"><div className="panel-head"><div><h2>Tüm işler <span className="count-pill">{visibleOrders.length}</span></h2><p>{search ? `“${search}” araması · ${visibleOrders.length} sonuç` : statusFilter ? `${statusLabels[statusFilter] || statusFilter} durumundaki işler` : 'En son güncellenenler üstte'}</p></div></div><OrderTable orders={visibleOrders} onOpen={id => void openOrder(id)} emptyTitle={search ? 'Aramanızla eşleşen iş emri yok' : statusFilter ? 'Bu durumda iş emri yok' : 'Gösterilecek iş emri yok'} emptyBody={search ? `“${search}” için müşteri adı, telefon, plaka veya iş emri numarasıyla sonuç bulunamadı.` : statusFilter ? 'Farklı bir durum filtresi seçerek tekrar deneyin.' : 'Yeni bir iş emri oluşturarak servis akışını başlatın.'} />{orders.length >= listLimits.orders && <div className="panel-foot"><span>{orders.length} kayıt gösteriliyor</span><button type="button" className="text-button" disabled={loadingData} onClick={() => loadMore('orders')}>{loadingData ? 'Yükleniyor…' : 'Daha fazla yükle'}</button></div>}</div>
     {modal === 'new-order' && <QuickIntakeModal close={() => setModal('')} customers={customers} vehicles={vehicles} parts={parts} technicians={technicians} canOverrideMileage={['Owner', 'Manager'].includes(session.membershipRole || '')} canUseInventory={canUseInventory} autoAssignee={session.maxUsers === 1 ? { userId: session.userId, displayName: session.displayName } : null} onSubmit={async (e, key) => { let succeeded = false; await act(async () => { await createOrder(e, key); succeeded = true }, 'Araç kabulü ve iş emri oluşturuldu.'); return succeeded }} />}
     {modal === 'instant-intake' && <InstantIntakeModal close={() => setModal('')} act={act} onCreated={() => void load()} vehicles={vehicles} customers={customers} />}
     {orderDetailModal}
@@ -957,7 +1142,7 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
     <PageHeading eyebrow="MÜŞTERİ & ARAÇ KAYITLARI" title="Müşteri ve araçlar" description="Müşteri ilişkilerinizi ve servis verdiğiniz araçları tek yerde tutun." action={<button className="button button-primary" onClick={() => setModal('customer')}>＋ Müşteri ekle</button>} />
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="toolbar"><div className="search-box"><span>⌕</span><input value={search} onChange={e => setSearch(e.target.value)} placeholder="İsim, telefon veya plaka ara" /></div><span className="toolbar-count">{customers.length} müşteri · {vehicles.length} araç</span></div>
-    <div className="panel table-panel"><div className="panel-head"><div><h2>Müşteri listesi <span className="count-pill">{customers.length}</span></h2><p>Servisinizde kayıtlı müşteriler</p></div></div>{customers.length ? <div className="table-scroll"><table><thead><tr><th>MÜŞTERİ</th><th>TELEFON</th><th>E-POSTA</th><th>KAYITLI ARAÇLAR</th><th>İŞLEM</th></tr></thead><tbody>{customers.filter(c => !search || `${c.name} ${c.phone} ${c.email}`.toLowerCase().includes(search.toLowerCase())).map(c => <tr key={c.id}><td><div className="person-cell"><div className="person-avatar">{c.name.slice(0, 1)}</div><b>{c.name}</b></div></td><td>{c.phone || '—'}</td><td>{c.email || '—'}</td><td>{vehicles.filter(v => v.customerId === c.id).map(v => v.plate).slice(0, 2).join(', ') || '—'}</td><td><button className="button button-light button-small" onClick={() => setModal(`invite:${c.id}`)}>Portal daveti</button></td></tr>)}</tbody></table></div> : <Empty title="Henüz müşteri kaydı yok" body="İlk müşterinizi ekleyerek servis akışını başlatın." />}</div>
+    <div className="panel table-panel"><div className="panel-head"><div><h2>Müşteri listesi <span className="count-pill">{customers.length}</span></h2><p>Servisinizde kayıtlı müşteriler</p></div></div>{customers.length ? <div className="table-scroll"><table><thead><tr><th>MÜŞTERİ</th><th>TELEFON</th><th>E-POSTA</th><th>KAYITLI ARAÇLAR</th><th>İŞLEM</th></tr></thead><tbody>{customers.filter(c => !search || `${c.name} ${c.phone} ${c.email}`.toLowerCase().includes(search.toLowerCase())).map(c => <tr key={c.id}><td><div className="person-cell"><div className="person-avatar">{c.name.slice(0, 1)}</div><b>{c.name}</b></div></td><td>{c.phone || '—'}</td><td>{c.email || '—'}</td><td>{vehicles.filter(v => v.customerId === c.id).map(v => v.plate).slice(0, 2).join(', ') || '—'}</td><td><button className="button button-light button-small" onClick={() => setModal(`invite:${c.id}`)}>Portal daveti</button></td></tr>)}</tbody></table></div> : <Empty title="Henüz müşteri kaydı yok" body="İlk müşterinizi ekleyerek servis akışını başlatın." />}{customers.length >= listLimits.customers && <div className="panel-foot"><span>{customers.length} müşteri gösteriliyor</span><button type="button" className="text-button" disabled={loadingData} onClick={() => loadMore('customers')}>{loadingData ? 'Yükleniyor…' : 'Daha fazla yükle'}</button></div>}</div>
     <VehicleListPanel vehicles={vehicles.filter(v => !search || `${v.plate} ${v.vin} ${v.make} ${v.model}`.toLowerCase().includes(search.toLowerCase()))} onHistory={id => setModal(`history:${id}`)} />
     {modal === 'customer' && <CustomerModal close={() => setModal('')} onSubmit={async payload => { if (await act(() => api('/customers', json(payload)), payload.plate ? 'Müşteri ve araç kaydedildi.' : 'Müşteri kaydedildi.')) setModal('') }} />}
     {modal.startsWith('invite:') && <PortalInviteModal customer={customers.find(c => c.id === modal.slice(7))} vehicles={vehicles.filter(v => v.customerId === modal.slice(7))} close={() => setModal('')} act={act} />}
@@ -969,7 +1154,7 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="stats-grid stats-three"><StatCard label="Toplam parça kartı" value={parts.length} icon="▧" tone="blue" /><StatCard label="Kritik stok" value={parts.filter(p => p.quantityOnHand <= p.reorderLevel).length} icon="◷" tone="amber" /><StatCard label="Depo değeri" value={money(parts.reduce((sum, p) => sum + p.quantityOnHand * p.costPrice, 0))} icon="₺" tone="purple" /></div>
     <div className="toolbar"><div className="search-box"><Search size={17} /><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Parça adı, boyut, stok kodu veya barkod" /></div><button className="button button-light" onClick={() => void load()}>Yenile</button></div>
-    <div className="panel table-panel"><div className="panel-head"><div><h2>Parça listesi</h2><p>Stok miktarı, boyut, ambalaj ve fiyat bilgisi</p></div></div>{parts.length ? <div className="table-scroll"><table><thead><tr><th>STOK KODU</th><th>BARKOD</th><th>PARÇA</th><th>STOK</th><th>ALIŞ</th><th>SATIŞ</th><th>DURUM</th><th></th></tr></thead><tbody>{parts.map(p => <tr key={p.id}><td className="mono">{p.sku}</td><td className="mono">{p.barcode || '—'}</td><td><div className="stack-cell"><b>{p.name}</b>{partMeta(p) && <small>{partMeta(p)}</small>}</div></td><td><div className="stack-cell"><b>{qty(p.quantityOnHand)} {p.unit || 'adet'}</b>{p.unitsPerPackage ? <small>{qty(Number(p.quantityOnHand) * Number(p.unitsPerPackage))} adet</small> : null}</div></td><td>{money(p.costPrice)}</td><td>{money(p.salePrice)}</td><td><span className={`stock-state ${p.quantityOnHand <= p.reorderLevel ? 'stock-low' : 'stock-ok'}`}><i />{p.quantityOnHand <= p.reorderLevel ? 'Stok az' : 'Stokta'}</span></td><td><div className="row-actions"><button className="button button-light button-small" onClick={() => setModal(`part-edit:${p.id}`)}>Düzenle</button><button className="row-more" title="Stok hareketi" aria-label={`${p.name} stok hareketi`} onClick={() => setModal(`adjust:${p.id}`)}>···</button></div></td></tr>)}</tbody></table></div> : <Empty title="Stok kartı bulunamadı" body="İlk parçanızı ekleyerek stok takibine başlayın." />}</div>
+    <div className="panel table-panel"><div className="panel-head"><div><h2>Parça listesi</h2><p>Stok miktarı, boyut, ambalaj ve fiyat bilgisi</p></div></div>{parts.length ? <div className="table-scroll"><table><thead><tr><th>STOK KODU</th><th>BARKOD</th><th>PARÇA</th><th>STOK</th><th>ALIŞ</th><th>SATIŞ</th><th>DURUM</th><th></th></tr></thead><tbody>{parts.map(p => <tr key={p.id}><td className="mono">{p.sku}</td><td className="mono">{p.barcode || '—'}</td><td><div className="stack-cell"><b>{p.name}</b>{partMeta(p) && <small>{partMeta(p)}</small>}</div></td><td><div className="stack-cell"><b>{qty(p.quantityOnHand)} {p.unit || 'adet'}</b>{p.unitsPerPackage ? <small>{qty(Number(p.quantityOnHand) * Number(p.unitsPerPackage))} adet</small> : null}</div></td><td>{money(p.costPrice)}</td><td>{money(p.salePrice)}</td><td><span className={`stock-state ${p.quantityOnHand <= p.reorderLevel ? 'stock-low' : 'stock-ok'}`}><i />{p.quantityOnHand <= p.reorderLevel ? 'Stok az' : 'Stokta'}</span></td><td><div className="row-actions"><button className="button button-light button-small" onClick={() => setModal(`part-edit:${p.id}`)}>Düzenle</button><button className="row-more" title="Stok hareketi" aria-label={`${p.name} stok hareketi`} onClick={() => setModal(`adjust:${p.id}`)}>···</button></div></td></tr>)}</tbody></table></div> : <Empty title="Stok kartı bulunamadı" body="İlk parçanızı ekleyerek stok takibine başlayın." />}{parts.length >= listLimits.parts && <div className="panel-foot"><span>{parts.length} parça gösteriliyor</span><button type="button" className="text-button" disabled={loadingData} onClick={() => loadMore('parts')}>{loadingData ? 'Yükleniyor…' : 'Daha fazla yükle'}</button></div>}</div>
     {modal === 'part' && <PartCardModal close={() => setModal('')} onSubmit={async payload => { await api('/inventory', json(payload)); await act(async () => undefined, 'Stok kartı oluşturuldu.'); setModal('') }} />}
     {modal.startsWith('part-edit:') && parts.find(p => p.id === modal.slice('part-edit:'.length)) && <PartCardModal part={parts.find(p => p.id === modal.slice('part-edit:'.length))} close={() => setModal('')} onSubmit={async payload => { await api(`/inventory/${modal.slice('part-edit:'.length)}`, { method: 'PUT', body: JSON.stringify(payload) }); await act(async () => undefined, 'Parça kartı güncellendi.'); setModal('') }} />}
     {modal.startsWith('adjust:') && <StockModal part={parts.find(p => p.id === modal.split(':')[1])} close={() => setModal('')} onSubmit={async payload => { if (await act(() => api(`/inventory/${modal.split(':')[1]}/adjustments`, json({ ...payload, idempotencyKey: crypto.randomUUID() })), 'Stok hareketi kaydedildi.')) setModal('') }} />}
@@ -1289,6 +1474,16 @@ function PlatformPage({ act, session }: { act: Act; session: Session }) {
     finally { setBusy(false) }
   }
 
+  const resetMfa = async (user: any) => {
+    setBusy(true); setUserError('')
+    try {
+      await api(`/platform/users/${user.userId}/mfa/reset`, { method: 'POST' })
+      if (selected) await loadUsers(selected.id)
+      setUserError(`${user.displayName} için MFA ve hesap kilidi sıfırlandı. Kullanıcı bir sonraki girişinde yeniden kuracak.`)
+    } catch (e) { setUserError(e instanceof Error ? e.message : 'MFA sıfırlanamadı.') }
+    finally { setBusy(false) }
+  }
+
   const supportLogin = async (user: any) => {
     if (!selected) return
     const ok = await act(() => api('/platform/users/' + user.userId + '/support-login', json({ tenantId: selected.id })))
@@ -1320,16 +1515,17 @@ function PlatformPage({ act, session }: { act: Act; session: Session }) {
       <section className="panel platform-users">
         {!selected ? <Empty title="Bir işletme seçin" body="Kullanıcıları, parola işlemlerini ve destek girişini görmek için soldaki listeden bir işletme seçin." /> : <>
           <div className="panel-head"><div><h2>{selected.name} <span className="count-pill">{users.length}</span></h2><p>{selected.ownerEmail || 'Sahip e-postası yok'} · {selected.slug}</p></div><button className="button button-primary button-small" onClick={() => { setCredential(null); setModal('user') }}>＋ Kullanıcı ekle</button></div>
-          <div className="platform-security-note"><span>⌘</span><p>Parolalar şifreli kasada saklanır. Görüntüleme ve sıfırlama işlemleri denetim kaydına yazılır. Destek girişi, işletme sahibinin hesabına erişir; işiniz bitince çıkış yapın.</p></div>
+          <div className="platform-security-note"><span>⌘</span><p>Parola görüntüleme varsayılan olarak kapalıdır; gerektiğinde sıfırlama akışını kullanın. MFA sıfırlama ve destek girişi dahil tüm kritik işlemler denetim kaydına yazılır. Destek girişi işletme sahibinin hesabına erişir; işiniz bitince çıkış yapın.</p></div>
           {userError && <div className="form-error" role="alert">{userError}</div>}
           {usersLoading ? <div className="platform-loading">Kullanıcılar yükleniyor…</div> : users.length ? <div className="table-scroll"><table className="responsive-table platform-users-table"><thead><tr><th>KULLANICI</th><th>YETKİ</th><th>MESLEK</th><th>PAROLA</th><th>İŞLEM</th></tr></thead><tbody>{users.map(user => <tr key={user.userId}>
             <td data-label="Kullanıcı"><div className="person-cell"><div className="person-avatar">{user.displayName.slice(0, 1)}</div><div><b>{user.displayName}</b><small>{user.email}{user.isPlatformOwner ? ' · Platform sahibi' : ''}</small></div></div></td>
             <td data-label="Yetki"><span className={`role-chip role-${String(user.role).toLowerCase()}`}>{roleLabels[user.role] || user.role}</span></td>
             <td data-label="Meslek">{user.jobTitle ? jobTitleLabels[user.jobTitle] || user.jobTitle : '—'}</td>
-            <td data-label="Parola">{user.hasStoredPassword ? <span className="stock-state stock-ok"><i />Kasada</span> : <span className="stock-state stock-low"><i />Yok</span>}</td>
+            <td data-label="Güvenlik"><div className="security-flags"><span className={`stock-state ${user.mfaEnabled ? 'stock-ok' : 'stock-low'}`}><i />{user.mfaEnabled ? 'MFA açık' : 'MFA kapalı'}</span>{user.lockedUntil && new Date(user.lockedUntil).getTime() > Date.now() && <span className="stock-state stock-low"><i />Kilitli</span>}{user.hasStoredPassword ? <span className="stock-state stock-ok"><i />Parola kasada</span> : <span className="stock-state stock-low"><i />Parola yok</span>}</div></td>
             <td data-label="İşlem"><div className="platform-row-actions">
-              <button type="button" className="button button-light button-small" disabled={busy || !user.hasStoredPassword} onClick={() => void revealPassword(user)}>Parolayı göster</button>
+              {user.passwordRevealEnabled === true && <button type="button" className="button button-light button-small" disabled={busy || !user.hasStoredPassword} onClick={() => void revealPassword(user)}>Parolayı göster</button>}
               <button type="button" className="button button-light button-small" disabled={busy} onClick={() => setConfirmRequest({ title: 'Parola sıfırlansın mı?', body: `${user.displayName} için yeni bir geçici parola üretilecek ve açık oturumları kapatılacak. Yeni parolayı güvenli bir kanaldan iletin.`, confirmLabel: 'Parolayı sıfırla', run: () => resetPassword(user) })}>Sıfırla</button>
+              {(user.mfaEnabled || user.lockedUntil) && <button type="button" className="button button-light button-small" disabled={busy} onClick={() => setConfirmRequest({ title: 'MFA sıfırlansın mı?', body: `${user.displayName} için authenticator kaydı ve varsa hesap kilidi kaldırılacak. Kullanıcı bir sonraki girişinde MFA’yı yeniden kuracak.`, confirmLabel: 'MFA’yı sıfırla', run: () => resetMfa(user) })}>MFA sıfırla</button>}
               {!user.isPlatformOwner && <button type="button" className="button button-primary button-small" disabled={busy || !user.isActive} onClick={() => setConfirmRequest({ title: 'Destek girişi yapılsın mı?', body: `${selected.name} işletmesine ${user.displayName} hesabıyla destek girişi yapılacak. Bu işlem denetim kaydına yazılır; işiniz bitince çıkış yapın.`, confirmLabel: 'Destek girişi yap', run: () => supportLogin(user) })}>Destek girişi</button>}
             </div></td>
           </tr>)}</tbody></table></div> : <Empty title="Bu işletmede kullanıcı yok" body="İşletme sahibi veya ekip üyesi ekleyin." />}
@@ -1500,7 +1696,7 @@ function InstantIntakeModal({ close, act, onCreated, vehicles, customers }: { cl
       const photos = f.getAll('photos').filter((x): x is File => x instanceof File && x.size > 0)
       for (const file of photos) {
         const query = new URLSearchParams({ fileName: file.name, category: 'VehiclePhoto', sharedWithOwner: 'false' })
-        const response = await fetch(`${API}/work-orders/${created.id}/documents?${query}`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': file.type }, body: file })
+        const response = await fetch(`${API}/work-orders/${created.id}/documents?${query}`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': file.type, ...csrfHeaders('POST') }, body: file })
         if (!response.ok) throw new Error(`${file.name} yüklenemedi; iş emri ve bağlantı yine de oluşturuldu.`)
       }
     } catch (e) { setError(e instanceof Error ? e.message : 'Hızlı kabul tamamlanamadı.') }
