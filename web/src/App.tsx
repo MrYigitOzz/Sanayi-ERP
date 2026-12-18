@@ -1111,7 +1111,7 @@ function AuditLogPanel({ businesses, initialTenantId, onClose }: { businesses: a
   useEffect(() => { void load() }, [load])
   return <section className="panel audit-panel">
     <div className="panel-head"><div><h2>Denetim kaydı <span className="count-pill">{events.length}</span></h2><p>PostgreSQL AuditEvents tablosundaki son kritik işlemler</p></div><div className="panel-head-actions"><label className="audit-filter">İşletme<select value={tenantId} onChange={e => setTenantId(e.target.value)} aria-label="İşletmeye göre filtrele"><option value="">Tüm işletmeler</option>{businesses.map(business => <option key={business.id} value={business.id}>{business.name}</option>)}</select></label><button type="button" className="button button-light button-small" onClick={() => void load()} disabled={loading}>↻ Yenile</button><button type="button" className="button button-light button-small" onClick={onClose}>Kapat</button></div></div>
-    <div className="audit-note"><span>i</span> Parola görüntüleme, destek girişi, plan değişikliği, iş emri durumu ve müşteri/araç düzenlemeleri burada izlenir. Kayıtlar yalnızca platform sahibi tarafından görülebilir.</div>
+    <div className="audit-note"><span>i</span> Parola görüntüleme, destek girişi, plan değişikliği, iş emri durumu, iş kalemi değişiklikleri ve müşteri/araç düzenlemeleri burada izlenir. Kayıtlar yalnızca platform sahibi tarafından görülebilir.</div>
     {error && <div className="form-error" role="alert">{error}</div>}
     {loading ? <div className="platform-loading">Denetim kayıtları yükleniyor…</div> : events.length ? <div className="table-scroll"><table className="responsive-table audit-table"><thead><tr><th>ZAMAN</th><th>İŞLETME</th><th>KULLANICI</th><th>KAYIT</th><th>ALAN</th><th>DEĞİŞİM</th><th>AÇIKLAMA</th></tr></thead><tbody>{events.map(event => <tr key={event.id}>
       <td data-label="Zaman">{date(event.changedAt)}</td>
@@ -2128,6 +2128,25 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, onP
         </form>}
       </div>}
     </DetailSection>
+    {order.lineHistory?.length > 0 && <DetailSection title="Kalem hareketleri" subtitle="Kim, ne zaman, hangi kalemi nasıl değiştirdi" icon={<ClipboardList size={16} />} badge={`${order.lineHistory.length} kayıt`} defaultOpen={false}>
+      <div className="line-history">
+        {order.lineHistory.map((entry: any, index: number) => {
+          const action = entry.action === 'Added' ? 'Kalem eklendi' : entry.action === 'Deleted' ? 'Kalem silindi' : 'Kalem güncellendi'
+          return <div className="line-history-row" key={`${entry.changedAt}-${index}`}>
+            <span className={`line-history-dot ${String(entry.action || '').toLowerCase()}`} />
+            <div className="line-history-content">
+              <div className="line-history-main"><b>{action}</b><small>{date(entry.changedAt)}</small></div>
+              <div className="order-history-actor">{entry.actorName || 'Sistem'}{entry.actorJobTitle ? ` · ${jobTitleLabels[entry.actorJobTitle] || entry.actorJobTitle}` : ''}</div>
+              {(entry.beforeValue || entry.afterValue) && <div className="line-history-values">
+                {entry.beforeValue && <small><span>Önce</span>{entry.beforeValue}</small>}
+                {entry.afterValue && <b><span>Sonra</span>{entry.afterValue}</b>}
+              </div>}
+              {entry.reason && <p className="order-history-note">{entry.reason}</p>}
+            </div>
+          </div>
+        })}
+      </div>
+    </DetailSection>}
     <DetailSection title="Arıza tespiti & servis günlüğü" subtitle="Kontroller, yapılan işlemler ve değişen parçalar" icon={<ClipboardList size={16} />} badge={`${(order.diagnoses?.length || 0) + (order.activities?.length || 0)} kayıt`} defaultOpen={['Diagnosis', 'InProgress', 'QualityCheck'].includes(order.status)}>
       <WorkOrderServiceLog order={order} canDiagnose={['Owner', 'Manager', 'Technician'].includes(session.membershipRole || '')} canUseInventory={canUseInventory} parts={parts} onPartUsed={onPartUsed} onOrderUpdated={onOrderUpdated} />
     </DetailSection>

@@ -10,6 +10,8 @@ namespace SanayiOtoServis.Api.Features;
 
 public static class WorkshopEndpoints
 {
+    private static readonly System.Globalization.CultureInfo TurkishCulture = System.Globalization.CultureInfo.GetCultureInfo("tr-TR");
+
     private static readonly (string Code, string Label)[] QualityCheckItems =
     [
         ("leaks", "Sıvı ve yağ kaçağı kontrolü"),
@@ -323,7 +325,7 @@ public static class WorkshopEndpoints
 
         // Add a new labor/part line to an existing work order. Multiple parts are common in one visit,
         // so the detail screen can append lines without reopening the intake form.
-        shop.MapPost("/work-orders/{id:guid}/lines", async (Guid id, WorkOrderLineRequest request, AppDbContext db) =>
+        shop.MapPost("/work-orders/{id:guid}/lines", async (Guid id, WorkOrderLineRequest request, AppDbContext db, TenantScope scope) =>
         {
             var order = await db.WorkOrders.Include(x => x.Lines).SingleOrDefaultAsync(x => x.Id == id);
             if (order is null) return Results.NotFound();
@@ -384,6 +386,19 @@ public static class WorkshopEndpoints
                     IdempotencyKey = $"order-line:{line.Id}"
                 });
             }
+            var auditReason = $"İş emri {order.Number} için iş kalemi eklendi.";
+            if (deductNow)
+                auditReason += $" {part!.Name} stoğundan {request.Quantity.ToString("0.###", TurkishCulture)} düşüldü.";
+            db.AuditEvents.Add(new AuditEvent
+            {
+                TenantId = scope.TenantId,
+                UserId = scope.UserId,
+                EntityType = "WorkOrder",
+                EntityId = order.Id,
+                FieldName = "LineAdded",
+                AfterValue = DescribeLine(line, part),
+                Reason = auditReason
+            });
             await db.SaveChangesAsync();
             await tx.CommitAsync();
             return Results.Created($"/api/v1/work-orders/{id}/lines/{line.Id}", new WorkOrderLineDto(line.Id, line.Type.ToString(), line.Description, line.Quantity, line.UnitPrice, line.PartId, line.StockDeducted));
@@ -392,7 +407,7 @@ public static class WorkshopEndpoints
         // Edit a line in place. Quantities, prices and the selected stock part can change while the
         // order is open; stock is restored/re-deducted inside one serializable transaction so the
         // inventory never drifts from the line total.
-        shop.MapPut("/work-orders/{id:guid}/lines/{lineId:guid}", async (Guid id, Guid lineId, WorkOrderLineRequest request, AppDbContext db) =>
+        shop.MapPut("/work-orders/{id:guid}/lines/{lineId:guid}", async (Guid id, Guid lineId, WorkOrderLineRequest request, AppDbContext db, TenantScope scope) =>
         {
             var order = await db.WorkOrders.Include(x => x.Lines).SingleOrDefaultAsync(x => x.Id == id);
             if (order is null) return Results.NotFound();
@@ -412,6 +427,10 @@ public static class WorkshopEndpoints
             if (request.Type == WorkLineType.Part && request.PartId is not null && !inventoryEnabled)
                 return Results.BadRequest(new { message = "Stok takibi bu planda kapalı. Parçayı açıklama olarak yazın." });
 
+            var requestedPartId = request.Type == WorkLineType.Part ? request.PartId : null;
+            if (line.Type == request.Type && line.Description == description && line.Quantity == request.Quantity && line.UnitPrice == request.UnitPrice && line.PartId == requestedPartId)
+                return Results.Ok(new WorkOrderLineDto(line.Id, line.Type.ToString(), line.Description, line.Quantity, line.UnitPrice, line.PartId, line.StockDeducted));
+
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
 
             InventoryPart? newPart = null;
@@ -421,12 +440,15 @@ public static class WorkshopEndpoints
                 if (newPart is null) return Results.BadRequest(new { message = "Seçilen stok parçası bu işletmede bulunamadı." });
             }
 
+            InventoryPart? oldPart = null;
+            if (line.PartId is Guid oldPartId)
+                oldPart = await db.InventoryParts.SingleOrDefaultAsync(x => x.Id == oldPartId);
+            var beforeValue = DescribeLine(line, oldPart);
+            var oldQuantity = line.Quantity;
+
             var movement = await db.StockMovements.SingleOrDefaultAsync(x => x.WorkOrderLineId == line.Id);
-            if (line.StockDeducted && line.PartId is Guid oldPartId)
-            {
-                var oldPart = await db.InventoryParts.SingleOrDefaultAsync(x => x.Id == oldPartId);
-                if (oldPart is not null) oldPart.QuantityOnHand += line.Quantity;
-            }
+            if (line.StockDeducted && oldPart is not null)
+                oldPart.QuantityOnHand += oldQuantity;
 
             var deductNow = newPart is not null && order.Status is WorkOrderStatus.InProgress or WorkOrderStatus.QualityCheck;
             if (deductNow && newPart!.QuantityOnHand < request.Quantity)
@@ -437,9 +459,14 @@ public static class WorkshopEndpoints
                     stockShortages = new[] { new StockShortageDto(newPart.Id, newPart.Name, request.Quantity, newPart.QuantityOnHand, Math.Max(0, request.Quantity - newPart.QuantityOnHand), order.Id) }
                 });
 
+            var stockNotes = new List<string>();
+            if (line.StockDeducted && oldPart is not null)
+                stockNotes.Add($"{oldPart.Name} stoğuna {oldQuantity.ToString("0.###", TurkishCulture)} geri eklendi.");
+
             if (deductNow)
             {
                 newPart!.QuantityOnHand -= request.Quantity;
+                stockNotes.Add($"{newPart.Name} stoğundan {request.Quantity.ToString("0.###", TurkishCulture)} düşüldü.");
                 if (movement is null)
                 {
                     movement = new StockMovement { WorkOrderId = order.Id, WorkOrderLineId = line.Id, IdempotencyKey = $"order-line:{line.Id}" };
@@ -461,6 +488,17 @@ public static class WorkshopEndpoints
             line.PartId = newPart?.Id;
             line.StockDeducted = deductNow;
 
+            db.AuditEvents.Add(new AuditEvent
+            {
+                TenantId = scope.TenantId,
+                UserId = scope.UserId,
+                EntityType = "WorkOrder",
+                EntityId = order.Id,
+                FieldName = "LineUpdated",
+                BeforeValue = beforeValue,
+                AfterValue = DescribeLine(line, newPart),
+                Reason = $"İş emri {order.Number} kalemi güncellendi. {string.Join(' ', stockNotes)}".Trim()
+            });
             await db.SaveChangesAsync();
             await tx.CommitAsync();
             return Results.Ok(new WorkOrderLineDto(line.Id, line.Type.ToString(), line.Description, line.Quantity, line.UnitPrice, line.PartId, line.StockDeducted));
@@ -468,7 +506,7 @@ public static class WorkshopEndpoints
 
         // Removing a line also rolls back any stock it already consumed, so a mistaken part entry
         // does not leave the inventory permanently short.
-        shop.MapDelete("/work-orders/{id:guid}/lines/{lineId:guid}", async (Guid id, Guid lineId, AppDbContext db) =>
+        shop.MapDelete("/work-orders/{id:guid}/lines/{lineId:guid}", async (Guid id, Guid lineId, AppDbContext db, TenantScope scope) =>
         {
             var order = await db.WorkOrders.Include(x => x.Lines).SingleOrDefaultAsync(x => x.Id == id);
             if (order is null) return Results.NotFound();
@@ -478,14 +516,26 @@ public static class WorkshopEndpoints
             if (line is null) return Results.NotFound();
 
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-            if (line.StockDeducted && line.PartId is Guid partId)
-            {
-                var part = await db.InventoryParts.SingleOrDefaultAsync(x => x.Id == partId);
-                if (part is not null) part.QuantityOnHand += line.Quantity;
-            }
+            InventoryPart? part = null;
+            if (line.PartId is Guid partId)
+                part = await db.InventoryParts.SingleOrDefaultAsync(x => x.Id == partId);
+            var beforeValue = DescribeLine(line, part);
+            var stockRestored = line.StockDeducted && part is not null;
+            if (stockRestored)
+                part!.QuantityOnHand += line.Quantity;
             var movement = await db.StockMovements.SingleOrDefaultAsync(x => x.WorkOrderLineId == line.Id);
             if (movement is not null) db.StockMovements.Remove(movement);
             db.WorkOrderLines.Remove(line);
+            db.AuditEvents.Add(new AuditEvent
+            {
+                TenantId = scope.TenantId,
+                UserId = scope.UserId,
+                EntityType = "WorkOrder",
+                EntityId = order.Id,
+                FieldName = "LineDeleted",
+                BeforeValue = beforeValue,
+                Reason = $"İş emri {order.Number} kaleminden silindi.{(stockRestored ? $" {part!.Name} stoğuna {line.Quantity.ToString("0.###", TurkishCulture)} geri eklendi." : string.Empty)}"
+            });
             await db.SaveChangesAsync();
             await tx.CommitAsync();
             return Results.NoContent();
@@ -745,7 +795,12 @@ public static class WorkshopEndpoints
             var diagnoses = await db.WorkOrderDiagnoses.AsNoTracking().Where(x => x.WorkOrderId == id).OrderBy(x => x.CreatedAt).ToListAsync();
             var activities = await db.WorkOrderActivities.AsNoTracking().Where(x => x.WorkOrderId == id).OrderBy(x => x.CreatedAt).ToListAsync();
             var qualityChecks = await db.WorkOrderQualityCheckItems.AsNoTracking().Where(x => x.WorkOrderId == id).OrderBy(x => x.Code).ToListAsync();
-            var actorIds = historyRows.Select(x => x.CreatedByUserId).Concat(diagnoses.Select(x => x.CreatedByUserId)).Concat(activities.Select(x => x.CreatedByUserId)).Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToList();
+            var lineAuditRows = await db.AuditEvents.AsNoTracking()
+                .Where(x => x.TenantId == order.TenantId && x.EntityType == "WorkOrder" && x.EntityId == id && (x.FieldName == "LineAdded" || x.FieldName == "LineUpdated" || x.FieldName == "LineDeleted"))
+                .OrderByDescending(x => x.ChangedAt)
+                .Take(100)
+                .ToListAsync();
+            var actorIds = historyRows.Select(x => x.CreatedByUserId).Concat(diagnoses.Select(x => x.CreatedByUserId)).Concat(activities.Select(x => x.CreatedByUserId)).Concat(lineAuditRows.Select(x => x.UserId)).Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToList();
             var actorNameRows = await db.Users.AsNoTracking().Where(x => actorIds.Contains(x.Id)).Select(x => new { x.Id, x.FirstName, x.LastName }).ToListAsync();
             var actorNames = actorNameRows.ToDictionary(x => x.Id, x => $"{x.FirstName} {x.LastName}".Trim());
             var actorTitles = await db.Memberships.AsNoTracking().Where(x => actorIds.Contains(x.UserId) && x.IsActive).ToDictionaryAsync(x => x.UserId, x => x.JobTitle);
@@ -754,11 +809,16 @@ public static class WorkshopEndpoints
             var activityPartIds = activities.Where(x => x.PartId.HasValue).Select(x => x.PartId!.Value).Distinct().ToList();
             var activityPartNames = activityPartIds.Count == 0 ? new Dictionary<Guid, string>() : await db.InventoryParts.AsNoTracking().Where(x => activityPartIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name);
             var activityDtos = activities.Select(x => new WorkOrderActivityDto(x.Id, x.Type, x.Summary, x.Note, x.ShareWithOwner, x.DueAtMileage, x.DueAt, x.CreatedAt, x.CreatedByUserId is Guid userId && actorNames.TryGetValue(userId, out var name) ? name : null, x.CreatedByUserId is Guid titleUser && actorTitles.TryGetValue(titleUser, out var title) ? title : null, x.PartId, x.PartId is Guid partId && activityPartNames.TryGetValue(partId, out var partName) ? partName : null, x.Quantity)).ToList();
+            var lineHistory = lineAuditRows.Select(x => new WorkOrderLineHistoryDto(
+                x.FieldName == "LineAdded" ? "Added" : x.FieldName == "LineDeleted" ? "Deleted" : "Updated",
+                x.BeforeValue, x.AfterValue, x.Reason, x.ChangedAt,
+                x.UserId is Guid lineUserId && actorNames.TryGetValue(lineUserId, out var lineUserName) ? lineUserName : null,
+                x.UserId is Guid lineTitleUser && actorTitles.TryGetValue(lineTitleUser, out var lineTitle) ? lineTitle : null)).ToList();
             var stockShortages = await GetStockShortages(db, order);
             var checks = await MapQualityChecks(db, qualityChecks);
             var historyPublished = await db.SharedServiceRecords.AsNoTracking().AnyAsync(x => x.WorkOrderId == id);
             var deliveryIncomeRecorded = await db.CashEntries.AsNoTracking().AnyAsync(x => x.WorkOrderId == id && x.SourceKey != null);
-            return Results.Ok(new WorkOrderDetailDto(order.Id, order.Number, order.Status.ToString(), new CustomerDto(customer.Id, customer.FirstName, customer.LastName, customer.CompanyName, customer.Name, customer.Phone, customer.Email, customer.Notes), new VehicleDto(vehicle.Id, vehicle.Plate, vehicle.Vin, vehicle.Make, vehicle.Model, vehicle.ModelYear), order.Mileage, order.CustomerComplaint, order.DamageNotes, order.InternalNotes, order.OpenedAt, order.CompletedAt, order.DeliveredAt, order.AssignedUserId, assignedUserName, order.Lines.Select(l => new WorkOrderLineDto(l.Id, l.Type.ToString(), l.Description, l.Quantity, l.UnitPrice, l.PartId, l.StockDeducted)).ToList(), history, diagnosisDtos, activityDtos, checks, stockShortages, historyPublished, deliveryIncomeRecorded));
+            return Results.Ok(new WorkOrderDetailDto(order.Id, order.Number, order.Status.ToString(), new CustomerDto(customer.Id, customer.FirstName, customer.LastName, customer.CompanyName, customer.Name, customer.Phone, customer.Email, customer.Notes), new VehicleDto(vehicle.Id, vehicle.Plate, vehicle.Vin, vehicle.Make, vehicle.Model, vehicle.ModelYear), order.Mileage, order.CustomerComplaint, order.DamageNotes, order.InternalNotes, order.OpenedAt, order.CompletedAt, order.DeliveredAt, order.AssignedUserId, assignedUserName, order.Lines.Select(l => new WorkOrderLineDto(l.Id, l.Type.ToString(), l.Description, l.Quantity, l.UnitPrice, l.PartId, l.StockDeducted)).ToList(), history, diagnosisDtos, activityDtos, checks, stockShortages, historyPublished, deliveryIncomeRecorded, lineHistory));
         });
 
         shop.MapGet("/work-orders/{id:guid}/quality-check", async (Guid id, AppDbContext db) =>
@@ -1102,6 +1162,15 @@ public static class WorkshopEndpoints
             x.CheckedByUserId is Guid titleId && titles.TryGetValue(titleId, out var title) ? title : null)).ToList();
     }
 
+    private static string DescribeLine(WorkOrderLine line, InventoryPart? part)
+    {
+        var type = line.Type == WorkLineType.Part ? "Parça" : "İşçilik";
+        var summary = $"{type}: {line.Description} · {line.Quantity.ToString("0.###", TurkishCulture)} × {line.UnitPrice.ToString("N2", TurkishCulture)} TL";
+        if (part is not null)
+            summary += $" · {part.Name} · {(line.StockDeducted ? "stok düşüldü" : "stok düşülecek")}";
+        return summary;
+    }
+
     public static string NormalizePlate(string value) => new(value.Trim().Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
     private static string NewPortalToken() =>
         Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
@@ -1138,7 +1207,8 @@ public sealed record StatusHistoryDto(string? From, string To, string? Note, Dat
 public sealed record StockShortageDto(Guid? PartId, string PartName, decimal RequiredQuantity, decimal AvailableQuantity, decimal MissingQuantity, Guid? WorkOrderId = null);
 public sealed record WorkOrderDiagnosisDto(Guid Id, string VehicleArea, string IssueType, string Outcome, string? Note, bool ShareWithOwner, DateTimeOffset CreatedAt, string? ActorName, string? ActorJobTitle);
 public sealed record WorkOrderActivityDto(Guid Id, string Type, string Summary, string? Note, bool ShareWithOwner, int? DueAtMileage, DateTimeOffset? DueAt, DateTimeOffset CreatedAt, string? ActorName, string? ActorJobTitle, Guid? PartId = null, string? PartName = null, decimal Quantity = 1);
-public sealed record WorkOrderDetailDto(Guid Id, string Number, string Status, CustomerDto Customer, VehicleDto Vehicle, int? Mileage, string? CustomerComplaint, string? DamageNotes, string? InternalNotes, DateTimeOffset OpenedAt, DateTimeOffset? CompletedAt, DateTimeOffset? DeliveredAt, Guid? AssignedUserId, string? AssignedUserName, List<WorkOrderLineDto> Lines, List<StatusHistoryDto> History, List<WorkOrderDiagnosisDto> Diagnoses, List<WorkOrderActivityDto> Activities, List<QualityCheckItemDto> QualityChecks, List<StockShortageDto> StockShortages, bool HistoryPublished = false, bool DeliveryIncomeRecorded = false);
+public sealed record WorkOrderLineHistoryDto(string Action, string? BeforeValue, string? AfterValue, string Reason, DateTimeOffset ChangedAt, string? ActorName = null, string? ActorJobTitle = null);
+public sealed record WorkOrderDetailDto(Guid Id, string Number, string Status, CustomerDto Customer, VehicleDto Vehicle, int? Mileage, string? CustomerComplaint, string? DamageNotes, string? InternalNotes, DateTimeOffset OpenedAt, DateTimeOffset? CompletedAt, DateTimeOffset? DeliveredAt, Guid? AssignedUserId, string? AssignedUserName, List<WorkOrderLineDto> Lines, List<StatusHistoryDto> History, List<WorkOrderDiagnosisDto> Diagnoses, List<WorkOrderActivityDto> Activities, List<QualityCheckItemDto> QualityChecks, List<StockShortageDto> StockShortages, bool HistoryPublished = false, bool DeliveryIncomeRecorded = false, List<WorkOrderLineHistoryDto>? LineHistory = null);
 public sealed record StatusChangeRequest(string Status, string? Note);
 public sealed record QualityCheckItemUpdate(string Code, string Result, string? Note, bool ShareWithOwner = false);
 public sealed record QualityCheckUpdateRequest(List<QualityCheckItemUpdate> Items);
