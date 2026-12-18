@@ -43,6 +43,16 @@ const platformNav: NavItem[] = [
   { key: 'settings', label: 'Hesap & ayarlar', icon: <Settings /> },
 ]
 const statusLabels: Record<string, string> = { Received: 'Kabul edildi', Diagnosis: 'Arıza tespiti', AwaitingApproval: 'Onay bekliyor', Approved: 'Onaylandı', InProgress: 'İşlemde', QualityCheck: 'Kalite kontrolü', Completed: 'Tamamlandı', Delivered: 'Teslim edildi', Cancelled: 'İptal edildi' }
+const changeFieldLabels: Record<string, string> = { LineAdded: 'Kalem eklendi', LineUpdated: 'Kalem güncellendi', LineDeleted: 'Kalem silindi', Mileage: 'Kilometre güncellendi', CustomerComplaint: 'Müşteri şikâyeti güncellendi', DamageNotes: 'Hasar / kabul notu güncellendi', InternalNotes: 'Servis içi not güncellendi', AssignedUser: 'Usta ataması güncellendi' }
+const documentCategoryLabels: Record<string, string> = {
+  VehiclePhoto: 'Araç fotoğrafı',
+  Estimate: 'Teklif',
+  Report: 'Servis raporu',
+  Other: 'Diğer',
+  AfterServicePhoto: 'İşlem sonrası fotoğraf',
+  AfterServiceReport: 'İşlem sonrası rapor',
+  AfterServiceOther: 'İşlem sonrası belge',
+}
 const diagnosisOutcomeLabels: Record<string, string> = { Found: 'Arıza bulundu', NotFound: 'Arıza bulunamadı ama nedeni var', NoFault: 'Arıza yok' }
 const activityTypeLabels: Record<string, string> = { WorkPerformed: 'Yapılan işlem', PartReplaced: 'Değişen parça', Finding: 'Tespit', Note: 'Not', FollowUp: 'Sonraki bakım' }
 const workOrderFlow = ['Received', 'Diagnosis', 'AwaitingApproval', 'Approved', 'InProgress', 'QualityCheck', 'Completed', 'Delivered']
@@ -594,6 +604,50 @@ function FilePicker({ name, accept, multiple = false, required = false, hint }: 
     <span className="upload-file-copy"><b>{title}</b><small>{detail}</small></span>
   </span>
 }
+function DocumentUploader({ orderId, phase, act, onUploaded }: { orderId: string; phase: 'before' | 'after'; act: Act; onUploaded: (documents: any[]) => void }) {
+  const [file, setFile] = useState<File | null>(null)
+  const [busy, setBusy] = useState(false)
+  const afterService = phase === 'after'
+  const upload = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!file?.size || busy) return
+    const form = event.currentTarget
+    const data = new FormData(form)
+    setBusy(true)
+    try {
+      const saved = await act(async () => {
+        const query = new URLSearchParams({ fileName: file.name, category: String(data.get('category')), sharedWithOwner: String(data.get('sharedWithOwner') === 'on') })
+        const response = await fetch(`${API}/work-orders/${orderId}/documents?${query}`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': file.type }, body: file })
+        if (!response.ok) {
+          let reason = 'Dosya yüklenemedi.'
+          try { reason = (await response.json()).message || reason } catch { /* response body is optional */ }
+          throw new Error(reason)
+        }
+        onUploaded(await api(`/work-orders/${orderId}/documents`))
+        form.reset()
+      }, afterService ? 'İşlem sonrası belge yüklendi.' : 'Belge güvenli depoya yüklendi.')
+      if (saved) setFile(null)
+    } finally { setBusy(false) }
+  }
+  return <form className="upload-row" onSubmit={e => void upload(e)}>
+    <label className={`upload-file-picker${file ? ' has-file' : ''}`}>
+      <input name="file" type="file" required accept="application/pdf,image/jpeg,image/png,image/webp" onChange={e => setFile(e.currentTarget.files?.[0] || null)} />
+      <span className="upload-file-icon" aria-hidden="true">＋</span>
+      <span className="upload-file-copy">
+        <b>{file ? file.name : 'Dosya seç'}</b>
+        <small>{file ? `${Math.max(1, Math.round(file.size / 1024))} KB · yüklemeye hazır` : 'PDF, JPG, PNG veya WEBP · en fazla 10 MB'}</small>
+      </span>
+    </label>
+    <label className="upload-category">
+      <span>Belge türü</span>
+      {afterService
+        ? <select name="category"><option value="AfterServicePhoto">İşlem sonrası fotoğraf</option><option value="AfterServiceReport">İşlem sonrası rapor</option><option value="AfterServiceOther">İşlem sonrası belge</option></select>
+        : <select name="category"><option value="VehiclePhoto">Araç fotoğrafı</option><option value="Estimate">Teklif</option><option value="Report">Servis raporu</option><option value="Other">Diğer</option></select>}
+    </label>
+    <label className="upload-share"><input type="checkbox" name="sharedWithOwner" /> <span>Araç sahibi görsün</span></label>
+    <button className="button button-primary upload-submit" disabled={busy || !file}>{busy ? 'Yükleniyor…' : 'Yükle'}</button>
+  </form>
+}
 function ComingSoon({ children, label = 'Yakında', className = '' }: { children: ReactNode; label?: string; className?: string }) {
   return <span className={`coming-soon ${className}`.trim()} aria-disabled="true">
     {children}
@@ -789,7 +843,7 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
   const applyOrderUpdate = (detail: any) => {
     setSelectedOrder((current: any) => current ? { ...current, ...detail, documents: current.documents || [] } : current)
     setOrders((current: any[]) => current.map(order => order.id === detail.id
-      ? { ...order, status: detail.status, total: (detail.lines || []).reduce((sum: number, line: any) => sum + line.quantity * line.unitPrice, 0), assignedUserId: detail.assignedUserId }
+      ? { ...order, status: detail.status, total: (detail.lines || []).reduce((sum: number, line: any) => sum + line.quantity * line.unitPrice, 0), assignedUserId: detail.assignedUserId, mileage: detail.mileage }
       : order))
   }
   const quickIntakeByPlate = async (e: FormEvent<HTMLFormElement>) => {
@@ -826,14 +880,14 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
   const weekAppointmentCount = upcomingAppointments.filter(appointment => new Date(appointment.startsAt) < weekLimit).length
   const nextAppointment = upcomingAppointments[0]
   const orderDetailModal = modal === 'order' && selectedOrder
-    ? <OrderDetailModal order={selectedOrder} close={() => setModal('')} changeStatus={changeStatus} act={act} session={session} parts={parts} onPartUsed={(partId, quantity) => setParts(old => old.map(part => part.id === partId ? { ...part, quantityOnHand: Math.max(0, Number(part.quantityOnHand) - quantity) } : part))} onOrderUpdated={applyOrderUpdate} onStockRefresh={() => { if (canUseInventory) void api(canFinance ? '/inventory' : '/inventory/catalog').then(setParts).catch(() => undefined) }} />
+    ? <OrderDetailModal order={selectedOrder} close={() => setModal('')} changeStatus={changeStatus} act={act} session={session} parts={parts} technicians={technicians} onPartUsed={(partId, quantity) => setParts(old => old.map(part => part.id === partId ? { ...part, quantityOnHand: Math.max(0, Number(part.quantityOnHand) - quantity) } : part))} onOrderUpdated={applyOrderUpdate} onStockRefresh={() => { if (canUseInventory) void api(canFinance ? '/inventory' : '/inventory/catalog').then(setParts).catch(() => undefined) }} />
     : null
 
   if (view === 'overview') return <>
-    <PageHeading eyebrow={new Intl.DateTimeFormat('tr-TR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date()).toLocaleUpperCase('tr-TR')} title={greeting} description="Servisinizde bugün olup bitenlere hızlıca göz atın." action={<button className="button button-primary" onClick={() => setModal('new-order')}><b>＋</b> Yeni iş emri</button>} />
+    <PageHeading eyebrow={new Intl.DateTimeFormat('tr-TR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date()).toLocaleUpperCase('tr-TR')} title={greeting} description="Servisinizde bugün olup bitenlere hızlıca göz atın." action={<button className="button button-primary" onClick={() => setModal('instant-intake')}><b>＋</b> Yeni iş emri</button>} />
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="stats-grid"><StatCard label="Açık iş emri" value={dashboard?.openOrders ?? '—'} delta="Servisteki araçlar" icon="▤" tone="blue" /><StatCard label="Onay bekliyor" value={dashboard?.awaitingApproval ?? '—'} delta="Müşteri yanıtı gerekli" icon="◷" tone="amber" /><StatCard label="Bugün tamamlanan" value={dashboard?.completedToday ?? '—'} delta="Teslime hazır" icon="✓" tone="green" />{canUseFinance ? <StatCard label="Bu ay tahsilat" value={dashboard?.monthIncome == null ? '—' : money(dashboard.monthIncome)} delta="Kayıtlı gelir" icon="₺" tone="purple" /> : <StatCard label="Kayıtlı müşteri" value={customers.length} delta="Müşteri ve araç kartları" icon="♙" tone="purple" />}</div>
-    <div className="dashboard-grid"><div className="panel orders-panel"><div className="panel-head"><div><h2>Son iş emirleri</h2><p>Servis akışındaki güncel işler</p></div><button className="text-button" onClick={() => window.location.hash = '#orders'}>Tümünü gör <span>→</span></button></div><OrderTable orders={orders.slice(0, 6)} onOpen={id => void openOrder(id)} compact /><div className="panel-foot"><span>{orders.length} kayıt gösteriliyor</span><button className="text-button" onClick={() => setModal('new-order')}>＋ İş emri oluştur</button></div></div>
+    <div className="dashboard-grid"><div className="panel orders-panel"><div className="panel-head"><div><h2>Son iş emirleri</h2><p>Servis akışındaki güncel işler</p></div><button className="text-button" onClick={() => window.location.hash = '#orders'}>Tümünü gör <span>→</span></button></div><OrderTable orders={orders.slice(0, 6)} onOpen={id => void openOrder(id)} compact /><div className="panel-foot"><span>{orders.length} kayıt gösteriliyor</span><button className="text-button" onClick={() => setModal('instant-intake')}>＋ İş emri oluştur</button></div></div>
       {canUseAppointments ? <div className="panel side-panel"><div className="panel-head"><div><h2>Yaklaşan randevular</h2><p>Bugün ve sıradaki servisler</p></div><button className="text-button" onClick={() => window.location.hash = '#appointments'}>Tümünü gör</button></div>{dashboard?.nextAppointments?.length ? <div className="appointment-mini-list">{dashboard.nextAppointments.map((a: any) => { const startsAt = new Date(a.startsAt); return <div className="appointment-mini" key={a.id}><div className="date-chip"><b>{startsAt.getDate()}</b><small>{new Intl.DateTimeFormat('tr-TR', { month: 'short' }).format(startsAt)}</small></div><div><b>{a.name}</b><small>{new Intl.DateTimeFormat('tr-TR', { hour: '2-digit', minute: '2-digit' }).format(startsAt)}{a.plate ? ` · ${a.plate}` : ''} · {a.reason}</small></div><span className="mini-arrow">›</span></div> })}</div> : <div className="appointment-side-empty"><span><CalendarDays size={18} /></span><b>Yaklaşan randevu yok</b><small>İlk randevuyu oluşturarak servis takvimini başlatın.</small><button type="button" className="text-button" onClick={() => setModal('new-appointment')}>＋ Randevu oluştur</button></div>}<button className="button button-light button-wide" onClick={() => window.location.hash = '#appointments'}>Randevu takvimine git <span>→</span></button></div>
         : <div className="panel side-panel appointment-upsell">
           <div className="appointment-upsell-top"><span className="appointment-upsell-icon"><CalendarDays size={19} /></span><span className="appointment-plan-tag">PROFESYONEL</span></div>
@@ -854,7 +908,7 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
   </>
 
   if (view === 'orders') return <>
-    <PageHeading eyebrow="SERVİS OPERASYONU" title="İş emirleri" description="Araç kabulünden teslimata kadar tüm servis işlerini yönetin." action={<button className="button button-primary" onClick={() => setModal('new-order')}>＋ Yeni iş emri</button>} />
+    <PageHeading eyebrow="SERVİS OPERASYONU" title="İş emirleri" description="Araç kabulünden teslimata kadar tüm servis işlerini yönetin." action={<button className="button button-primary" onClick={() => setModal('instant-intake')}>＋ Yeni iş emri</button>} />
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <section className="panel quick-intake-panel">
       <div className="quick-intake-copy"><span className="quick-intake-icon"><CarFront size={20} /></span><div><b>Plaka ile hızlı kabul</b><small>Plakayı yazıp Enter'a basın; iş emri anında açılır. Müşteri bilgileri sonra tamamlanabilir.</small></div></div>
@@ -863,7 +917,7 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
         <datalist id="quick-intake-plates">{vehicles.slice(0, 200).map(v => <option key={v.id} value={v.plate}>{`${v.make || ''} ${v.model || ''}`.trim()}</option>)}</datalist>
         <button className="button button-primary" disabled={quickBusy || !quickPlate.trim()}>{quickBusy ? 'Açılıyor…' : 'Kabul et'}</button>
       </form>
-      <button type="button" className="button button-light" onClick={() => setModal('instant-intake')}>Ayrıntılı kabul</button>
+      <button type="button" className="button button-light" onClick={() => setModal('new-order')}>Ayrıntılı kabul</button>
     </section>
     <section className="panel quick-intake-panel search-panel">
       <div className="quick-intake-copy"><span className="quick-intake-icon"><Search size={19} /></span><div><b>İş emirlerinde ara</b><small>İş emri numarası, müşteri adı, telefon veya plaka ile arayın.</small></div></div>
@@ -1111,7 +1165,7 @@ function AuditLogPanel({ businesses, initialTenantId, onClose }: { businesses: a
   useEffect(() => { void load() }, [load])
   return <section className="panel audit-panel">
     <div className="panel-head"><div><h2>Denetim kaydı <span className="count-pill">{events.length}</span></h2><p>PostgreSQL AuditEvents tablosundaki son kritik işlemler</p></div><div className="panel-head-actions"><label className="audit-filter">İşletme<select value={tenantId} onChange={e => setTenantId(e.target.value)} aria-label="İşletmeye göre filtrele"><option value="">Tüm işletmeler</option>{businesses.map(business => <option key={business.id} value={business.id}>{business.name}</option>)}</select></label><button type="button" className="button button-light button-small" onClick={() => void load()} disabled={loading}>↻ Yenile</button><button type="button" className="button button-light button-small" onClick={onClose}>Kapat</button></div></div>
-    <div className="audit-note"><span>i</span> Parola görüntüleme, destek girişi, plan değişikliği, iş emri durumu, iş kalemi değişiklikleri ve müşteri/araç düzenlemeleri burada izlenir. Kayıtlar yalnızca platform sahibi tarafından görülebilir.</div>
+    <div className="audit-note"><span>i</span> Parola görüntüleme, destek girişi, plan değişikliği, iş emri durumu, iş emri bilgi ve kalem değişiklikleri ve müşteri/araç düzenlemeleri burada izlenir. Kayıtlar yalnızca platform sahibi tarafından görülebilir.</div>
     {error && <div className="form-error" role="alert">{error}</div>}
     {loading ? <div className="platform-loading">Denetim kayıtları yükleniyor…</div> : events.length ? <div className="table-scroll"><table className="responsive-table audit-table"><thead><tr><th>ZAMAN</th><th>İŞLETME</th><th>KULLANICI</th><th>KAYIT</th><th>ALAN</th><th>DEĞİŞİM</th><th>AÇIKLAMA</th></tr></thead><tbody>{events.map(event => <tr key={event.id}>
       <td data-label="Zaman">{date(event.changedAt)}</td>
@@ -1335,7 +1389,7 @@ function QuickIntakeModal({ close, customers, vehicles, parts, technicians, canO
     finally { setBusy(false) }
   }
   const presets = [['Periyodik bakım', 'Periyodik bakım talebi', 'Periyodik bakım işçiliği'], ['Arıza tespiti', 'Arıza tespiti talebi', 'Arıza tespit işçiliği'], ['Fren', 'Fren sistemi kontrolü / onarımı', 'Fren sistemi işçiliği'], ['Lastik', 'Lastik ve basınç kontrolü', 'Lastik işçiliği']]
-  return <Modal title="Hızlı araç kabulü" close={close} wide><form className="modal-form intake-form" onSubmit={e => void submitForm(e)}>
+  return <Modal title="Ayrıntılı araç kabulü" close={close} wide><form className="modal-form intake-form" onSubmit={e => void submitForm(e)}>
     <input type="hidden" name="customerMode" value={customerMode} /><input type="hidden" name="vehicleMode" value={vehicleMode} />
     <div className="intake-steps"><span className="step-active">1 <b>Müşteri & araç</b></span><i /><span className="step-active">2 <b>Kabul bilgileri</b></span><i /><span className="step-active">3 <b>İş emri</b></span></div>
     <div className="form-section-title"><span>01</span><div><b>Müşteri ve araç</b><small>Plaka, VIN veya telefonla hızlıca bulun</small></div></div>
@@ -1846,29 +1900,22 @@ function WorkOrderServiceLog({ order, canDiagnose, canUseInventory, parts, onPar
   </section>
 }
 
-function OrderDetailModal({ order, close, changeStatus, act, session, parts, onPartUsed, onOrderUpdated, onStockRefresh }: { order: any; close: () => void; changeStatus: (status: string, note?: string) => Promise<void>; act: Act; session: Session; parts: any[]; onPartUsed?: (partId: string, quantity: number) => void; onOrderUpdated?: (detail: any) => void; onStockRefresh?: () => void }) {
+function OrderDetailModal({ order, close, changeStatus, act, session, parts, technicians, onPartUsed, onOrderUpdated, onStockRefresh }: { order: any; close: () => void; changeStatus: (status: string, note?: string) => Promise<void>; act: Act; session: Session; parts: any[]; technicians: any[]; onPartUsed?: (partId: string, quantity: number) => void; onOrderUpdated?: (detail: any) => void; onStockRefresh?: () => void }) {
   const total = order.lines.reduce((s: number, l: any) => s + l.quantity * l.unitPrice, 0)
   const currentIndex = workOrderFlow.indexOf(order.status)
   const canManuallyApprove = ['Owner', 'Manager'].includes(session.membershipRole || '')
   const [approvalNote, setApprovalNote] = useState('')
   const [approvalBusy, setApprovalBusy] = useState(false)
-  const [uploadFile, setUploadFile] = useState<File | null>(null)
-  const [uploadBusy, setUploadBusy] = useState(false)
-  const upload = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault(); const form = e.currentTarget; const data = new FormData(form); const file = data.get('file') as File
-    if (!file?.size) return
-    setUploadBusy(true)
-    try {
-      const saved = await act(async () => {
-        const query = new URLSearchParams({ fileName: file.name, category: String(data.get('category')), sharedWithOwner: String(data.get('sharedWithOwner') === 'on') })
-        const response = await fetch(`${API}/work-orders/${order.id}/documents?${query}`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': file.type }, body: file })
-        if (!response.ok) { let reason = 'Dosya yüklenemedi.'; try { reason = (await response.json()).message || reason } catch { /* ignored */ } throw new Error(reason) }
-        setDocuments(await api(`/work-orders/${order.id}/documents`)); form.reset()
-      }, 'Belge güvenli depoya yüklendi.')
-      if (saved) setUploadFile(null)
-    } finally { setUploadBusy(false) }
-  }
   const [documents, setDocuments] = useState<any[]>(order.documents || [])
+  const beforeDocuments = documents.filter((document: any) => !String(document.category || '').startsWith('AfterService'))
+  const afterDocuments = documents.filter((document: any) => String(document.category || '').startsWith('AfterService'))
+  const isReceived = order.status === 'Received'
+  const diagnosisCount = (order.diagnoses?.length || 0) + (order.activities?.length || 0)
+  const showDiagnosis = !isReceived || diagnosisCount > 0
+  const showLines = !isReceived || order.lines.length > 0
+  const showAfterDocuments = ['QualityCheck', 'Completed', 'Delivered'].includes(order.status)
+  const showChangeHistory = order.changeHistory?.length > 0
+  const documentRows = (items: any[]) => <div className="doc-list">{items.map((document: any) => <div className="doc-row" key={document.id}><span className="doc-icon">{document.contentType.startsWith('image/') ? '▧' : '▤'}</span><b>{document.fileName}</b><small>{documentCategoryLabels[document.category] || document.category} · {(document.sizeBytes / 1024).toFixed(0)} KB</small>{document.sharedWithOwner && <span className="shared-tag">Araç sahibiyle paylaşılıyor</span>}<a href={`/api/v1/work-orders/${order.id}/documents/${document.id}`} target="_blank">Aç ↗</a></div>)}</div>
   const [portalInvite, setPortalInvite] = useState<any>(null)
   const [qualityChecks, setQualityChecks] = useState<any[]>([])
   const [qualityError, setQualityError] = useState('')
@@ -1940,6 +1987,57 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, onP
         : 'İş emri tutarı sıfır olduğu için gelir kaydı oluşturulmayacak.'
   const canUseInventory = planAllows(session, 'inventory')
   const canAddLine = !['Completed', 'Delivered', 'Cancelled'].includes(order.status)
+  const canEditHeader = !['Delivered', 'Cancelled'].includes(order.status)
+  const canOverrideMileage = ['Owner', 'Manager'].includes(session.membershipRole || '')
+  const assigneeOptions = [...technicians]
+  if (order.assignedUserId && !assigneeOptions.some((item: any) => item.userId === order.assignedUserId))
+    assigneeOptions.push({ userId: order.assignedUserId, displayName: order.assignedUserName || 'Atanmış usta' })
+  const [editingHeader, setEditingHeader] = useState(false)
+  const [headerBusy, setHeaderBusy] = useState(false)
+  const [headerError, setHeaderError] = useState('')
+  const [headerMileage, setHeaderMileage] = useState('')
+  const [headerComplaint, setHeaderComplaint] = useState('')
+  const [headerDamage, setHeaderDamage] = useState('')
+  const [headerInternal, setHeaderInternal] = useState('')
+  const [headerAssignee, setHeaderAssignee] = useState('')
+  const [headerReason, setHeaderReason] = useState('')
+  const [headerMileageReason, setHeaderMileageReason] = useState('')
+  useEffect(() => { setEditingHeader(false); setHeaderError('') }, [order.id])
+  const startHeaderEdit = () => {
+    setEditingHeader(true); setHeaderError('')
+    setHeaderMileage(order.mileage == null ? '' : String(order.mileage))
+    setHeaderComplaint(order.customerComplaint || '')
+    setHeaderDamage(order.damageNotes || '')
+    setHeaderInternal(order.internalNotes || '')
+    setHeaderAssignee(order.assignedUserId || '')
+    setHeaderReason('')
+    setHeaderMileageReason('')
+  }
+  const saveHeader = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (headerBusy) return
+    const mileage = headerMileage.trim() === '' ? null : Number(headerMileage)
+    if (mileage !== null && (!Number.isFinite(mileage) || mileage < 0)) { setHeaderError('Kilometre sıfırdan küçük olamaz.'); return }
+    setHeaderBusy(true); setHeaderError('')
+    const saved = await act(async () => {
+      await api(`/work-orders/${order.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          mileage: mileage === null ? null : Math.trunc(mileage),
+          customerComplaint: headerComplaint.trim() || null,
+          damageNotes: headerDamage.trim() || null,
+          internalNotes: headerInternal.trim() || null,
+          assignedUserId: headerAssignee || null,
+          changeReason: headerReason.trim() || null,
+          mileageOverrideReason: headerMileageReason.trim() || null
+        })
+      })
+      const detail = await api(`/work-orders/${order.id}`)
+      onOrderUpdated?.(detail)
+    }, 'İş emri bilgileri güncellendi.')
+    if (saved) setEditingHeader(false)
+    setHeaderBusy(false)
+  }
   const [lineFormType, setLineFormType] = useState<'Part' | 'Labor' | ''>('')
   const [lineBusy, setLineBusy] = useState(false)
   const [lineError, setLineError] = useState('')
@@ -2060,7 +2158,7 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, onP
       <div><span>İş kalemi</span><b>{order.lines.length}</b></div>
     </div>
     {order.stockShortages?.length > 0 && <div className="stock-shortages"><b>Stok bekliyor</b><span>İşlem başlamadan önce aşağıdaki parçalar tamamlanmalı:</span>{order.stockShortages.map((item: any) => <small key={item.partId || item.partName}>{item.partName}: gerekli {item.requiredQuantity}, mevcut {item.availableQuantity}, eksik {item.missingQuantity}</small>)}</div>}
-    <DetailSection title="Süreç takibi" subtitle={statusLabels[order.status] || order.status} icon={<ClipboardList size={16} />} badge={order.status === 'Cancelled' ? 'İptal' : `${currentIndex + 1} / ${workOrderFlow.length}`} defaultOpen={false}>
+    <DetailSection title="Süreç takibi" subtitle={statusLabels[order.status] || order.status} icon={<ClipboardList size={16} />} badge={order.status === 'Cancelled' ? 'İptal' : `${currentIndex + 1} / ${workOrderFlow.length}`} defaultOpen={isReceived}>
       <section className="order-roadmap-panel">
         <div className="roadmap-head"><div><span className="subtle-label">İŞ EMRİ YOL HARİTASI</span><h3>{statusLabels[order.status] || order.status}</h3></div><span className="roadmap-count">{order.status === 'Cancelled' ? 'İptal' : `${currentIndex + 1} / ${workOrderFlow.length}`}</span></div>
         <div className={`order-roadmap${order.status === 'Cancelled' ? ' is-cancelled' : ''}`}>{workOrderFlow.map((step, index) => {
@@ -2071,18 +2169,39 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, onP
         <div className={`roadmap-hint${order.status === 'Cancelled' ? ' cancelled' : ''}`}><span>i</span><p>{workOrderStepHints[order.status]}</p></div>
       </section>
     </DetailSection>
-    {order.status === 'AwaitingApproval' && <section className="approval-panel">
-      <div className="approval-panel-head"><span>◷</span><div><b>Müşteri onayı bekleniyor</b><p>Onay alınmadan işleme başlanamaz. Portal hesabı olan müşteri teklifi kendi ekranından onaylar veya reddeder. Portal hesabı yoksa telefon, imza gibi bir yolla alınan onayı işletme sahibi ya da yönetici aşağıya not ederek kaydeder.</p></div></div>
-      {canManuallyApprove ? <>
-        <label>Onay notu (zorunlu)<textarea value={approvalNote} onChange={e => setApprovalNote(e.target.value)} rows={2} placeholder="Örn. Müşteri 25.11.2026 saat 14:30'da telefonla onay verdi." /></label>
-        <div className="approval-panel-actions"><button type="button" className="button button-primary" disabled={!approvalNote.trim() || approvalBusy} onClick={() => void approveManually()}>{approvalBusy ? 'Kaydediliyor…' : 'Müşteri onayını kaydet'}</button></div>
-      </> : <div className="inline-note"><span>i</span> Onayı portal müşterisi veya işletme sahibi/yöneticisi kaydedebilir. Yetkiniz yoksa müşteriden portal üzerinden onay vermesini isteyin.</div>}
-    </section>}
-    <DetailSection title="Servis özeti" subtitle="Şikâyet, kabul notu ve servis içi not" icon={<CarFront size={16} />} defaultOpen>
-      <div className="detail-columns"><div><span className="subtle-label">MÜŞTERİ ŞİKÂYETİ</span><p>{order.customerComplaint || 'Belirtilmedi'}</p></div><div><span className="subtle-label">HASAR / KABUL</span><p>{order.damageNotes || 'Belirtilmedi'}</p></div></div>
-      {order.internalNotes && <div className="internal-note"><b>🔒 Servis içi not</b><p>{order.internalNotes}</p></div>}
+    <DetailSection title="Servis özeti" subtitle="Şikâyet, kabul notu ve servis içi not" icon={<CarFront size={16} />} defaultOpen={isReceived}>
+      {editingHeader ? <form className="header-edit-form" onSubmit={e => void saveHeader(e)}>
+        <div className="header-edit-head"><b>İş emri bilgilerini düzenle</b><small>Değişiklikler kim, ne zaman ve önce/sonra değerleriyle denetim kaydına yazılır.</small></div>
+        <div className="form-grid">
+          <label>Kilometre<input type="number" min="0" step="1" value={headerMileage} onChange={e => setHeaderMileage(e.target.value)} placeholder="128500" /></label>
+          {session.maxUsers === 1 ? <div className="auto-assignee"><span className="field-label">Usta ataması</span><b>{session.displayName}</b><small>Tek kullanıcılı pakette işler otomatik olarak size atanır.</small></div>
+            : <label>Usta ataması<select value={headerAssignee} onChange={e => setHeaderAssignee(e.target.value)}><option value="">Henüz atanmadı</option>{assigneeOptions.map((item: any) => <option key={item.userId} value={item.userId}>{item.displayName}</option>)}</select></label>}
+          <label className="span-two">Müşteri şikâyeti<textarea rows={2} maxLength={2000} value={headerComplaint} onChange={e => setHeaderComplaint(e.target.value)} placeholder="Araç kabulünde aktarılan şikâyet" /></label>
+          <label className="span-two">Hasar / kabul notu<textarea rows={2} maxLength={2000} value={headerDamage} onChange={e => setHeaderDamage(e.target.value)} placeholder="Görülen hasar ve teslim alınan eşyalar" /></label>
+          <label className="span-two">Servis içi not <span className="optional">Müşteriye gösterilmez</span><textarea rows={2} maxLength={2000} value={headerInternal} onChange={e => setHeaderInternal(e.target.value)} placeholder="Usta veya servis ekibi için" /></label>
+          {canOverrideMileage && <label className="span-two">Kilometre düzeltme gerekçesi <span className="optional">Yalnızca önceki kayıttan düşükse zorunlu</span><input maxLength={500} value={headerMileageReason} onChange={e => setHeaderMileageReason(e.target.value)} placeholder="Örn. kilometre sayacı değiştirildi" /></label>}
+          <label className="span-two">Değişiklik notu <span className="optional">Denetim kaydına eklenir</span><input maxLength={500} value={headerReason} onChange={e => setHeaderReason(e.target.value)} placeholder="Örn. müşteri telefonla şikâyetini güncelledi" /></label>
+        </div>
+        {headerError && <div className="form-error" role="alert">{headerError}</div>}
+        <div className="line-add-actions"><button type="button" className="button button-light" disabled={headerBusy} onClick={() => setEditingHeader(false)}>Vazgeç</button><button className="button button-primary" disabled={headerBusy}>{headerBusy ? 'Kaydediliyor…' : 'Bilgileri kaydet'}</button></div>
+      </form> : <>
+        <div className="detail-columns"><div><span className="subtle-label">MÜŞTERİ ŞİKÂYETİ</span><p>{order.customerComplaint || 'Belirtilmedi'}</p></div><div><span className="subtle-label">HASAR / KABUL</span><p>{order.damageNotes || 'Belirtilmedi'}</p></div></div>
+        {order.internalNotes && <div className="internal-note"><b>🔒 Servis içi not</b><p>{order.internalNotes}</p></div>}
+        {canEditHeader && <div className="detail-edit-bar"><button type="button" className="button button-light button-small" onClick={startHeaderEdit}>✎ Bilgileri düzenle</button><small>Kilometre, şikâyet, notlar ve usta ataması</small></div>}
+      </>}
     </DetailSection>
-    <DetailSection title="İş kalemleri & tutar" subtitle={`${order.lines.length} kalem · birden fazla parça ekleyebilirsiniz`} icon={<Wrench size={16} />} badge={`${order.lines.length} kalem`} defaultOpen>
+    <DetailSection title="Belgeler ve fotoğraflar (işlem öncesi)" subtitle="Kabul fotoğrafları, teklifler ve servis raporları" icon={<Package size={16} />} badge={`${beforeDocuments.length} dosya`} defaultOpen={isReceived}>
+      <div className="docs-block docs-block-inline">
+        {beforeDocuments.length > 0
+          ? documentRows(beforeDocuments)
+          : <div className="line-empty">Henüz işlem öncesi belge yok. Fotoğraf veya belge eklemek isteğe bağlıdır.</div>}
+        <DocumentUploader orderId={order.id} phase="before" act={act} onUploaded={setDocuments} />
+      </div>
+    </DetailSection>
+    {showDiagnosis && <DetailSection title="Arıza tespiti ve servis günlüğü" subtitle="Kontroller, yapılan işlemler ve değişen parçalar" icon={<ClipboardList size={16} />} badge={`${diagnosisCount} kayıt`} defaultOpen={['Diagnosis', 'InProgress'].includes(order.status)}>
+      <WorkOrderServiceLog order={order} canDiagnose={['Owner', 'Manager', 'Technician'].includes(session.membershipRole || '')} canUseInventory={canUseInventory} parts={parts} onPartUsed={onPartUsed} onOrderUpdated={onOrderUpdated} />
+    </DetailSection>}
+    {showLines && <DetailSection title="İş kalemleri ve tutar" subtitle={`${order.lines.length} kalem · birden fazla parça ekleyebilirsiniz`} icon={<Wrench size={16} />} badge={`${order.lines.length} kalem`} defaultOpen={!isReceived}>
       <div className="line-list line-list-v2">{order.lines.map((l: any) => editingLineId === l.id
         ? <form className="line-add-form line-edit-form" key={l.id} onSubmit={e => void saveLine(e, l)}>
             <div className="line-edit-head"><span className={`line-type line-type-${editType.toLowerCase()}`}>{editType === 'Labor' ? 'İşçilik' : 'Parça'}</span><b>Kalemi düzenle</b></div>
@@ -2127,51 +2246,24 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, onP
           <div className="line-add-actions"><button type="button" className="button button-light" disabled={lineBusy} onClick={() => setLineFormType('')}>Vazgeç</button><button className="button button-primary" disabled={lineBusy}>{lineBusy ? 'Ekleniyor…' : 'Kalemi ekle'}</button></div>
         </form>}
       </div>}
-    </DetailSection>
-    {order.lineHistory?.length > 0 && <DetailSection title="Kalem hareketleri" subtitle="Kim, ne zaman, hangi kalemi nasıl değiştirdi" icon={<ClipboardList size={16} />} badge={`${order.lineHistory.length} kayıt`} defaultOpen={false}>
-      <div className="line-history">
-        {order.lineHistory.map((entry: any, index: number) => {
-          const action = entry.action === 'Added' ? 'Kalem eklendi' : entry.action === 'Deleted' ? 'Kalem silindi' : 'Kalem güncellendi'
-          return <div className="line-history-row" key={`${entry.changedAt}-${index}`}>
-            <span className={`line-history-dot ${String(entry.action || '').toLowerCase()}`} />
-            <div className="line-history-content">
-              <div className="line-history-main"><b>{action}</b><small>{date(entry.changedAt)}</small></div>
-              <div className="order-history-actor">{entry.actorName || 'Sistem'}{entry.actorJobTitle ? ` · ${jobTitleLabels[entry.actorJobTitle] || entry.actorJobTitle}` : ''}</div>
-              {(entry.beforeValue || entry.afterValue) && <div className="line-history-values">
-                {entry.beforeValue && <small><span>Önce</span>{entry.beforeValue}</small>}
-                {entry.afterValue && <b><span>Sonra</span>{entry.afterValue}</b>}
-              </div>}
-              {entry.reason && <p className="order-history-note">{entry.reason}</p>}
-            </div>
-          </div>
-        })}
+    </DetailSection>}
+    {order.status === 'AwaitingApproval' && <section className="approval-panel">
+      <div className="approval-panel-head"><span>◷</span><div><b>Müşteri onayı bekleniyor</b><p>Onay alınmadan işleme başlanamaz. Portal hesabı olan müşteri teklifi kendi ekranından onaylar veya reddeder. Portal hesabı yoksa telefon, imza gibi bir yolla alınan onayı işletme sahibi ya da yönetici aşağıya not ederek kaydeder.</p></div></div>
+      {canManuallyApprove ? <>
+        <label>Onay notu (zorunlu)<textarea value={approvalNote} onChange={e => setApprovalNote(e.target.value)} rows={2} placeholder="Örn. Müşteri 25.11.2026 saat 14:30'da telefonla onay verdi." /></label>
+        <div className="approval-panel-actions"><button type="button" className="button button-primary" disabled={!approvalNote.trim() || approvalBusy} onClick={() => void approveManually()}>{approvalBusy ? 'Kaydediliyor…' : 'Müşteri onayını kaydet'}</button></div>
+      </> : <div className="inline-note"><span>i</span> Onayı portal müşterisi veya işletme sahibi/yöneticisi kaydedebilir. Yetkiniz yoksa müşteriden portal üzerinden onay vermesini isteyin.</div>}
+    </section>}
+    {order.status === 'QualityCheck' && <section className="quality-panel"><div className="quality-heading"><div><span className="subtle-label">TESLİM ÖNCESİ KONTROL</span><h3>Kalite kontrol listesi</h3><p>Her maddeyi işaretleyin. “Dikkat” seçimine açıklama ekleyin.</p></div><ClipboardCheck size={23} /></div>{qualityChecks.length ? qualityChecks.map(item => <div className="quality-row" key={item.code}><div><b>{item.label}</b>{item.checkedAt && <><small>Son kontrol: {date(item.checkedAt)}</small>{item.checkedByName && <small>Kontrol eden: {item.checkedByName}{item.checkedByJobTitle ? ' · ' + (jobTitleLabels[item.checkedByJobTitle] || item.checkedByJobTitle) : ''}</small>}</>}</div><select aria-label={`${item.label} sonucu`} value={item.result} onChange={e => { setQualityChecks(old => old.map(x => x.code === item.code ? { ...x, result: e.target.value, checkedAt: null } : x)); setQualitySaved(false) }}><option value="Pending">Seçin</option><option value="Pass">Geçti</option><option value="Attention">Dikkat</option><option value="NotApplicable">Uygulanamaz</option></select><label className="quality-share"><input type="checkbox" checked={Boolean(item.shareWithOwner)} onChange={e => { setQualityChecks(old => old.map(x => x.code === item.code ? { ...x, shareWithOwner: e.target.checked, checkedAt: null } : x)); setQualitySaved(false) }} /> Araç sahibi görsün</label>{item.result === 'Attention' && <input value={item.note || ''} onChange={e => { setQualityChecks(old => old.map(x => x.code === item.code ? { ...x, note: e.target.value, checkedAt: null } : x)); setQualitySaved(false) }} placeholder="Kontrol notu zorunlu" />}</div>) : <div className="empty">Kontrol maddeleri yükleniyor…</div>}{qualityError && <div className="form-error">{qualityError}</div>}<div className="quality-footer"><span>{qualitySaved ? 'Kontrol listesi kaydedildi.' : 'Değişiklikleri kaydedin; ardından iş tamamlanabilir.'}</span><button className="button button-primary" type="button" disabled={!qualityChecks.length || qualityBusy || qualityChecks.some(x => x.result === 'Pending' || (x.result === 'Attention' && !x.note?.trim()))} onClick={() => void saveQuality()}>{qualityBusy ? 'Kaydediliyor…' : qualitySaved ? 'Kontrolü güncelle' : 'Kontrolü kaydet'}</button></div></section>}
+    {showAfterDocuments && <DetailSection title="Belgeler ve fotoğraflar (işlem sonrası)" subtitle="Kalite kontrol ve teslim fotoğrafları · isteğe bağlı" icon={<Package size={16} />} badge={`${afterDocuments.length} dosya`} defaultOpen={order.status === 'QualityCheck'}>
+      <div className="docs-block docs-block-inline">
+        {afterDocuments.length > 0
+          ? documentRows(afterDocuments)
+          : <div className="line-empty">Henüz işlem sonrası belge yok. Bu bölüm isteğe bağlıdır.</div>}
+        <div className="inline-note"><span>i</span> Kalite kontrol ve teslim sonrası fotoğraf veya belge ekleyebilirsiniz; bu adım zorunlu değildir.</div>
+        <DocumentUploader orderId={order.id} phase="after" act={act} onUploaded={setDocuments} />
       </div>
     </DetailSection>}
-    <DetailSection title="Arıza tespiti & servis günlüğü" subtitle="Kontroller, yapılan işlemler ve değişen parçalar" icon={<ClipboardList size={16} />} badge={`${(order.diagnoses?.length || 0) + (order.activities?.length || 0)} kayıt`} defaultOpen={['Diagnosis', 'InProgress', 'QualityCheck'].includes(order.status)}>
-      <WorkOrderServiceLog order={order} canDiagnose={['Owner', 'Manager', 'Technician'].includes(session.membershipRole || '')} canUseInventory={canUseInventory} parts={parts} onPartUsed={onPartUsed} onOrderUpdated={onOrderUpdated} />
-    </DetailSection>
-    {order.status === 'QualityCheck' && <section className="quality-panel"><div className="quality-heading"><div><span className="subtle-label">TESLİM ÖNCESİ KONTROL</span><h3>Kalite kontrol listesi</h3><p>Her maddeyi işaretleyin. “Dikkat” seçimine açıklama ekleyin.</p></div><ClipboardCheck size={23} /></div>{qualityChecks.length ? qualityChecks.map(item => <div className="quality-row" key={item.code}><div><b>{item.label}</b>{item.checkedAt && <><small>Son kontrol: {date(item.checkedAt)}</small>{item.checkedByName && <small>Kontrol eden: {item.checkedByName}{item.checkedByJobTitle ? ' · ' + (jobTitleLabels[item.checkedByJobTitle] || item.checkedByJobTitle) : ''}</small>}</>}</div><select aria-label={`${item.label} sonucu`} value={item.result} onChange={e => { setQualityChecks(old => old.map(x => x.code === item.code ? { ...x, result: e.target.value, checkedAt: null } : x)); setQualitySaved(false) }}><option value="Pending">Seçin</option><option value="Pass">Geçti</option><option value="Attention">Dikkat</option><option value="NotApplicable">Uygulanamaz</option></select><label className="quality-share"><input type="checkbox" checked={Boolean(item.shareWithOwner)} onChange={e => { setQualityChecks(old => old.map(x => x.code === item.code ? { ...x, shareWithOwner: e.target.checked, checkedAt: null } : x)); setQualitySaved(false) }} /> Araç sahibi görsün</label>{item.result === 'Attention' && <input value={item.note || ''} onChange={e => { setQualityChecks(old => old.map(x => x.code === item.code ? { ...x, note: e.target.value, checkedAt: null } : x)); setQualitySaved(false) }} placeholder="Kontrol notu zorunlu" />}</div>) : <div className="empty">Kontrol maddeleri yükleniyor…</div>}{qualityError && <div className="form-error">{qualityError}</div>}<div className="quality-footer"><span>{qualitySaved ? 'Kontrol listesi kaydedildi.' : 'Değişiklikleri kaydedin; ardından iş tamamlanabilir.'}</span><button className="button button-primary" type="button" disabled={!qualityChecks.length || qualityBusy || qualityChecks.some(x => x.result === 'Pending' || (x.result === 'Attention' && !x.note?.trim()))} onClick={() => void saveQuality()}>{qualityBusy ? 'Kaydediliyor…' : qualitySaved ? 'Kontrolü güncelle' : 'Kontrolü kaydet'}</button></div></section>}
-    <DetailSection title="Belgeler & fotoğraflar" subtitle="Araç fotoğrafları, teklifler ve servis raporları" icon={<Package size={16} />} badge={`${documents.length} dosya`} defaultOpen={false}>
-      <div className="docs-block docs-block-inline">
-        {documents.length > 0 && <div className="doc-list">{documents.map((d: any) => <div className="doc-row" key={d.id}><span className="doc-icon">{d.contentType.startsWith('image/') ? '▧' : '▤'}</span><b>{d.fileName}</b><small>{d.category} · {(d.sizeBytes / 1024).toFixed(0)} KB</small>{d.sharedWithOwner && <span className="shared-tag">Araç sahibiyle paylaşılıyor</span>}<a href={`/api/v1/work-orders/${order.id}/documents/${d.id}`} target="_blank">Aç ↗</a></div>)}</div>}
-      <form className="upload-row" onSubmit={e => void upload(e)}>
-        <label className={`upload-file-picker${uploadFile ? ' has-file' : ''}`}>
-          <input name="file" type="file" required accept="application/pdf,image/jpeg,image/png,image/webp" onChange={e => setUploadFile(e.currentTarget.files?.[0] || null)} />
-          <span className="upload-file-icon" aria-hidden="true">＋</span>
-          <span className="upload-file-copy">
-            <b>{uploadFile ? uploadFile.name : 'Dosya seç'}</b>
-            <small>{uploadFile ? `${Math.max(1, Math.round(uploadFile.size / 1024))} KB · yüklemeye hazır` : 'PDF, JPG, PNG veya WEBP · en fazla 10 MB'}</small>
-          </span>
-        </label>
-        <label className="upload-category">
-          <span>Belge türü</span>
-          <select name="category"><option value="VehiclePhoto">Araç fotoğrafı</option><option value="Estimate">Teklif</option><option value="Report">Servis raporu</option><option value="Other">Diğer</option></select>
-        </label>
-        <label className="upload-share"><input type="checkbox" name="sharedWithOwner" /> <span>Araç sahibi görsün</span></label>
-        <button className="button button-primary upload-submit" disabled={uploadBusy || !uploadFile}>{uploadBusy ? 'Yükleniyor…' : 'Yükle'}</button>
-      </form>
-      </div>
-    </DetailSection>
     <DetailSection title="Araç sahibi bağlantısı" subtitle="Tek kullanımlık, 7 gün geçerli portal daveti" icon={<UserRound size={16} />} defaultOpen={false}>
       <section className="claim-owner-panel claim-owner-inline">
       <div className="claim-owner-head"><span className="claim-owner-icon">◎</span><div><p>Araç sahibine tek kullanımlık, 7 gün geçerli bir bağlantı verin. Hesap açtığında aracı ve servis geçmişini kendi portalında yönetir; geçmiş paylaşımını istediği an durdurur.</p></div></div>
@@ -2180,6 +2272,29 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, onP
         : <button type="button" className="button button-light" onClick={() => void createClaimLink()} disabled={claimBusy}>{claimBusy ? 'Bağlantı oluşturuluyor…' : 'Araç sahibi bağlantısı oluştur'}</button>}
       </section>
     </DetailSection>
+    {showChangeHistory && <DetailSection title="Değişiklik geçmişi" subtitle="Kalem ve iş emri bilgisi değişiklikleri · en yeniden eskiye" icon={<ClipboardList size={16} />} badge={`${order.changeHistory.length} kayıt`} defaultOpen={false}>
+      <div className="line-history">
+        {order.changeHistory.map((entry: any, index: number) => {
+          const field = String(entry.field || '')
+          const isLineEvent = field.startsWith('Line')
+          const action = changeFieldLabels[field] || field
+          const before = isLineEvent ? entry.beforeValue : (entry.beforeValue ?? 'Boş')
+          const after = isLineEvent ? entry.afterValue : (entry.afterValue ?? 'Boş')
+          return <div className="line-history-row" key={`${entry.changedAt}-${index}`}>
+            <span className={`line-history-dot ${field === 'LineAdded' ? 'added' : field === 'LineDeleted' ? 'deleted' : ''}`} />
+            <div className="line-history-content">
+              <div className="line-history-main"><b>{action}</b><small>{date(entry.changedAt)}</small></div>
+              <div className="order-history-actor">{entry.actorName || 'Sistem'}{entry.actorJobTitle ? ` · ${jobTitleLabels[entry.actorJobTitle] || entry.actorJobTitle}` : ''}</div>
+              {(before || after) && <div className="line-history-values">
+                {before && <small><span>Önce</span>{before}</small>}
+                {after && <b><span>Sonra</span>{after}</b>}
+              </div>}
+              {entry.reason && <p className="order-history-note">{entry.reason}</p>}
+            </div>
+          </div>
+        })}
+      </div>
+    </DetailSection>}
     <DetailSection title="Durum geçmişi" subtitle={`${order.history.length} kayıt · en yeniden eskiye`} icon={<ClipboardList size={16} />} defaultOpen={false}>
       <div className="order-history">
         {[...order.history].reverse().map((h: any, i: number) => <div className="order-history-row" key={i}>

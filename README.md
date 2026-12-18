@@ -5,12 +5,13 @@ Bağımsız sanayi oto servisleri için tenant izolasyonlu, çevrim içi SaaS. S
 ## Öne çıkanlar
 
 - İşletme, ekip/rol, müşteri ve araç kayıtları; plaka geçmişi ve VIN zorunluluğu olmadan kalıcı araç kimliği.
-- İş emri, eklenebilir/düzenlenebilir/silinabilir işçilik ve parça satırları, onay, kalite kontrolü, teslim ve otomatik gelir kaydı.
+- İş emri, eklenebilir/düzenlenebilir/silinabilir işçilik ve parça satırları, sonradan düzeltilebilen kilometre/şikâyet/not/usta bilgileri, onay, kalite kontrolü, teslim ve otomatik gelir kaydı.
 - Randevu müsaitliği, kapasite kontrollü portal randevusu ve dolu saatlerde alternatif öneriler.
 - Stok kartı, depo hareketi, mal kabul ve iş emrinde parça kullanımında atomik stok düşümü; kalem düzenleme/silmede stok iadesi ve yeniden düşüm.
-- İş kalemi ekleme, düzenleme ve silmede kim, ne zaman, eski/yeni değer ve stok etkisi denetim kaydı.
+- İş kalemi ve iş emri üst bilgisi (kilometre, şikâyet, hasar/kabul, servis içi not, usta) değişikliklerinde kim, ne zaman, eski/yeni değer ve stok etkisi denetim kaydı.
 - Portal daveti, araç sahibi hesabı, güncel servis iş emri, paylaşılan servis geçmişi ve süreli/geri alınabilir erişim izni.
-- Plaka ile hızlı kabul; araç sahibine 7 gün geçerli, tek kullanımlık sahiplenme bağlantısı.
+- Plaka ile hızlı kabul; araç sahibine 7 gün geçerli, tek kullanımlık sahiplenme bağlantısı. Genel bakıştaki “Yeni iş emri” ve iş emirleri ekranındaki ana kabul akışı hızlı kabul formunu açar; müşteri, fotoğraf ve ilk kalem için ayrıntılı form ayrıca kullanılabilir.
+- İş emri detayı süreç aşamasına göre düzenlenir: süreç takibi, servis özeti, işlem öncesi belgeler, arıza tespiti, iş kalemleri, araç sahibi bağlantısı, değişiklik ve durum geçmişi. Kalite kontrol ve sonrasında isteğe bağlı işlem sonrası fotoğraf/belge bölümü açılır.
 - Platform sahibi tarafından işletme/hesap açma; şifreli parola kasası, parola görüntüleme, sıfırlama ve denetim kayıtlı destek girişi.
 - Abonelik denemesi, fatura/ödeme denemeleri, imzalı webhook ve gecikme sonrası salt okunur erişim.
 - PWA: telefona/tablete kurulabilir, çevrimdışı uygulama kabuğu; API yanıtları önbelleğe alınmaz.
@@ -152,7 +153,7 @@ Migration'lar idempotenttir; yine de her sürüm öncesi yedek ve staging geri y
 
 - Kritik işlemler PostgreSQL'deki `AuditEvents` tablosuna yazılır. Her kayıt zaman, işletme (`TenantId`), kullanıcı, varlık türü/kimliği, alan adı, önceki/yeni değer ve gerekçe alanlarını taşır.
 - Platform düzeyindeki işlemler `TenantId = null` ile tutulur; işletme işlemleri ilgili işletmeye bağlanır.
-- Kayıtlar sunucu tarafında; parola görüntüleme/sıfırlama, destek girişi, abonelik planı değişikliği, iş emri durumu ve müşteri/araç düzenlemeleri sırasında oluşturulur. Uygulama arayüzünden silinemez.
+- Kayıtlar sunucu tarafında; parola görüntüleme/sıfırlama, destek girişi, abonelik planı değişikliği, iş emri durumu, iş emri bilgi/kalem değişiklikleri ve müşteri/araç düzenlemeleri sırasında oluşturulur. Uygulama arayüzünden silinemez.
 - Platform sahibi, **İşletme yönetimi → Denetim kaydı** ekranından son 200 kaydı görüntüleyebilir ve işletmeye göre filtreleyebilir. `GET /api/v1/platform/audit` ucu yalnızca `PlatformOwner` yetkisiyle açıktır.
 - Saklama süresi ve yedekleme PostgreSQL yedek politikasına bağlıdır; üretimde `AuditEvents` tablosunu diğer işletme verileriyle birlikte yedekleyin.
 

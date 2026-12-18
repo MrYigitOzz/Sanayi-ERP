@@ -1034,6 +1034,17 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .line-add-form input:focus,.line-add-form select:focus{border-color:#76c6a1;box-shadow:0 0 0 3px #20a56d12}
 .line-add-actions{display:flex;justify-content:flex-end;gap:7px;margin-top:10px}
 .line-add-actions .button{height:32px;padding:0 12px;font-size:9px}
+.header-edit-form{padding:11px;border:1px solid #dceee3;border-radius:9px;background:#fafcfc}
+.header-edit-head{display:flex;flex-direction:column;gap:3px;margin-bottom:11px}
+.header-edit-head b{font-size:11px;color:#3e4d57}
+.header-edit-head small{font-size:9px;color:#8e99a2;line-height:1.45}
+.header-edit-form label{display:flex;flex-direction:column;gap:5px;font-size:10px;font-weight:600;color:#53616d}
+.header-edit-form input,.header-edit-form select,.header-edit-form textarea{width:100%;border:1px solid #e0e6ea;border-radius:7px;padding:0 9px;background:#fff;color:#394751;font-size:10px;outline:none;font-family:inherit}
+.header-edit-form input,.header-edit-form select{height:34px}
+.header-edit-form textarea{min-height:56px;padding:8px 9px;resize:vertical;line-height:1.5}
+.header-edit-form input:focus,.header-edit-form select:focus,.header-edit-form textarea:focus{border-color:#76c6a1;box-shadow:0 0 0 3px #20a56d12}
+.detail-edit-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:6px;padding-top:10px;border-top:1px dashed #e5eaee}
+.detail-edit-bar small{font-size:9px;color:#94a0a9}
 .line-actions{display:flex;align-items:center;justify-content:flex-end;gap:4px}
 .line-action{display:grid;place-items:center;width:24px;height:24px;padding:0;border:1px solid #e2e8ec;border-radius:6px;background:#fff;color:#6c7a84;font-size:11px;line-height:1;cursor:pointer}
 .line-action:hover{border-color:#bfe3d0;background:#f2faf6;color:#20895d}
@@ -1100,6 +1111,13 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 :root[data-theme="dark"] .line-action-danger:hover{background:#2a1c1c;border-color:#6b3f3f;color:#f2a1a1}
 :root[data-theme="dark"] .line-edit-form{background:#15262b;border-color:#2f4a41}
 :root[data-theme="dark"] .line-edit-head b{color:#dce6ec}
+:root[data-theme="dark"] .header-edit-form{background:#15202a;border-color:#2b3742}
+:root[data-theme="dark"] .header-edit-form label{color:#b7c3cb}
+:root[data-theme="dark"] .header-edit-form input,:root[data-theme="dark"] .header-edit-form select,:root[data-theme="dark"] .header-edit-form textarea{background:#121a21;border-color:#42515d;color:#eef3f6}
+:root[data-theme="dark"] .header-edit-head b{color:#dce6ec}
+:root[data-theme="dark"] .header-edit-head small{color:#9ba8b3}
+:root[data-theme="dark"] .detail-edit-bar{border-color:#34434d}
+:root[data-theme="dark"] .detail-edit-bar small{color:#9ba8b3}
 :root[data-theme="dark"] .line-empty{color:#8f9ca6}
 :root[data-theme="dark"] .auto-assignee{background:#1b2a23;border-color:#2f4438}
 :root[data-theme="dark"] .auto-assignee .field-label{color:#b7c3cb}
@@ -1130,4 +1148,6 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   .order-history-main{flex-direction:column;gap:1px}
   .order-history-main small{font-size:9px}
   .line-history-main{flex-direction:column;gap:1px}
+  .header-edit-form .form-grid{grid-template-columns:1fr}
+  .header-edit-form .span-two{grid-column:auto}
 }

@@ -323,6 +323,143 @@ public static class WorkshopEndpoints
             return Results.Created($"/api/v1/work-orders/{order.Id}", new { order.Id, order.Number, status = order.Status.ToString(), total = order.Lines.Sum(x => x.Quantity * x.UnitPrice), order.CustomerId, order.VehicleId, duplicate = false });
         });
 
+        // Correct order-level information after intake. Mileage is kept in sync with the vehicle's
+        // odometer reading, and odometer decreases still require an owner/manager override reason.
+        shop.MapPut("/work-orders/{id:guid}", async (Guid id, WorkOrderUpdateRequest request, AppDbContext db, TenantScope scope, CancellationToken ct) =>
+        {
+            var order = await db.WorkOrders.SingleOrDefaultAsync(x => x.Id == id, ct);
+            if (order is null) return Results.NotFound();
+            if (order.Status is WorkOrderStatus.Delivered or WorkOrderStatus.Cancelled)
+                return Results.Conflict(new { message = "Teslim edilen veya iptal edilen iş emrinin bilgileri düzenlenemez." });
+
+            var complaint = NullIfEmpty(request.CustomerComplaint);
+            var damageNotes = NullIfEmpty(request.DamageNotes);
+            var internalNotes = NullIfEmpty(request.InternalNotes);
+            var changeReason = NullIfEmpty(request.ChangeReason);
+            var mileageReason = NullIfEmpty(request.MileageOverrideReason);
+            if ((complaint?.Length ?? 0) > 2000 || (damageNotes?.Length ?? 0) > 2000 || (internalNotes?.Length ?? 0) > 2000)
+                return Results.BadRequest(new { message = "Şikâyet, hasar ve servis içi not alanları en fazla 2000 karakter olabilir." });
+            if ((changeReason?.Length ?? 0) > 500 || (mileageReason?.Length ?? 0) > 500)
+                return Results.BadRequest(new { message = "Değişiklik gerekçesi 500 karakteri aşmamalı." });
+            if (request.Mileage is < 0)
+                return Results.BadRequest(new { message = "Kilometre sıfırdan küçük olamaz." });
+
+            var subscription = await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(ct);
+            var singleUserPlan = SubscriptionPlans.MaxUsersFor(subscription?.PlanCode) == 1
+                || await db.Memberships.CountAsync(x => x.IsActive, ct) == 1;
+            var assignedUserId = singleUserPlan ? scope.UserId : request.AssignedUserId;
+            if (assignedUserId is Guid assigned && !await db.Memberships.AnyAsync(x => x.UserId == assigned && x.IsActive && (x.Role == "Technician" || x.Role == "Owner" || x.Role == "Manager"), ct))
+                return Results.BadRequest(new { message = "Atanan usta bu işletmede etkin bir teknisyen, yönetici veya hesap sahibi değil.", errors = new { assignedUserId = new[] { "Etkin bir teknisyen seçin." } } });
+
+            var newMileage = request.Mileage ?? order.Mileage;
+            var mileageChanged = newMileage != order.Mileage;
+            var isMileageOverride = false;
+
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+
+            if (mileageChanged && newMileage is int requestedMileage)
+            {
+                // The order's own current mileage is the baseline when correcting it; later
+                // readings for the same vehicle (another visit) are an even higher baseline.
+                int? previousMileage = order.Mileage;
+                var otherReadingMileage = await db.VehicleMileageReadings.AsNoTracking()
+                    .Where(x => x.VehicleId == order.VehicleId && x.WorkOrderId != order.Id)
+                    .OrderByDescending(x => x.CreatedAt).Select(x => (int?)x.Mileage).FirstOrDefaultAsync(ct);
+                if (otherReadingMileage is int otherReading && (previousMileage is null || otherReading > previousMileage))
+                    previousMileage = otherReading;
+                if (previousMileage is null)
+                    previousMileage = await db.WorkOrders.AsNoTracking()
+                        .Where(x => x.VehicleId == order.VehicleId && x.Id != order.Id && x.Mileage != null)
+                        .OrderByDescending(x => x.OpenedAt).Select(x => x.Mileage).FirstOrDefaultAsync(ct);
+
+                isMileageOverride = previousMileage is int previous && requestedMileage < previous;
+                if (isMileageOverride)
+                {
+                    if (string.IsNullOrWhiteSpace(mileageReason))
+                        return Results.Conflict(new
+                        {
+                            code = "odometer_decrease",
+                            message = $"Girilen kilometre önceki kayıttan düşük. Son kayıt: {previousMileage:N0} km. Sayaç değişimi veya kayıt düzeltmesi varsa işletme sahibi/yönetici gerekçeyle onaylamalı.",
+                            previousMileage,
+                            requestedMileage
+                        });
+                    var canOverride = await db.Memberships.AnyAsync(x => x.UserId == scope.UserId && x.IsActive && (x.Role == "Owner" || x.Role == "Manager"), ct);
+                    if (!canOverride)
+                        return Results.Json(new { code = "odometer_override_forbidden", message = "Kilometre düzeltmesini yalnızca işletme sahibi veya yönetici gerekçe yazarak onaylayabilir.", previousMileage, requestedMileage }, statusCode: StatusCodes.Status403Forbidden);
+                }
+            }
+
+            var reason = changeReason ?? "İş emri bilgileri güncellendi.";
+            void AddChangeAudit(string field, string? before, string? after, string? auditReason = null)
+            {
+                db.AuditEvents.Add(new AuditEvent
+                {
+                    TenantId = scope.TenantId,
+                    UserId = scope.UserId,
+                    EntityType = "WorkOrder",
+                    EntityId = order.Id,
+                    FieldName = field,
+                    BeforeValue = before,
+                    AfterValue = after,
+                    Reason = auditReason ?? reason
+                });
+            }
+
+            var assigneeIds = new[] { order.AssignedUserId, assignedUserId }.Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToList();
+            var assigneeNames = assigneeIds.Count == 0
+                ? new Dictionary<Guid, string>()
+                : await db.Users.AsNoTracking().Where(x => assigneeIds.Contains(x.Id))
+                    .Select(x => new { x.Id, x.FirstName, x.LastName })
+                    .ToDictionaryAsync(x => x.Id, x => $"{x.FirstName} {x.LastName}".Trim(), ct);
+
+            if (mileageChanged && newMileage is int mileage)
+            {
+                var reading = await db.VehicleMileageReadings.SingleOrDefaultAsync(x => x.WorkOrderId == order.Id, ct);
+                if (reading is null)
+                {
+                    reading = new VehicleMileageReading { VehicleId = order.VehicleId, WorkOrderId = order.Id };
+                    db.VehicleMileageReadings.Add(reading);
+                }
+                reading.Mileage = mileage;
+                reading.IsManagerOverride = isMileageOverride;
+                reading.OverrideReason = isMileageOverride ? mileageReason : null;
+
+                var sharedRecords = await db.SharedServiceRecords.Where(x => x.WorkOrderId == order.Id).ToListAsync(ct);
+                foreach (var record in sharedRecords) record.Mileage = mileage;
+
+                AddChangeAudit("Mileage", order.Mileage?.ToString(), mileage.ToString(), isMileageOverride ? mileageReason : reason);
+                order.Mileage = mileage;
+            }
+
+            if (order.CustomerComplaint != complaint)
+            {
+                AddChangeAudit("CustomerComplaint", order.CustomerComplaint, complaint);
+                order.CustomerComplaint = complaint;
+            }
+            if (order.DamageNotes != damageNotes)
+            {
+                AddChangeAudit("DamageNotes", order.DamageNotes, damageNotes);
+                order.DamageNotes = damageNotes;
+            }
+            if (order.InternalNotes != internalNotes)
+            {
+                AddChangeAudit("InternalNotes", order.InternalNotes, internalNotes);
+                order.InternalNotes = internalNotes;
+            }
+            if (order.AssignedUserId != assignedUserId)
+            {
+                var beforeName = order.AssignedUserId is Guid oldId && assigneeNames.TryGetValue(oldId, out var oldName) ? oldName : null;
+                var afterName = assignedUserId is Guid newId && assigneeNames.TryGetValue(newId, out var newName) ? newName : null;
+                AddChangeAudit("AssignedUser", beforeName ?? "Atanmadı", afterName ?? "Atanmadı");
+                order.AssignedUserId = assignedUserId;
+            }
+
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            var assignedUserName = order.AssignedUserId is Guid currentId && assigneeNames.TryGetValue(currentId, out var currentName) ? currentName : null;
+            return Results.Ok(new { order.Id, order.Mileage, order.CustomerComplaint, order.DamageNotes, order.InternalNotes, order.AssignedUserId, assignedUserName });
+        });
+
         // Add a new labor/part line to an existing work order. Multiple parts are common in one visit,
         // so the detail screen can append lines without reopening the intake form.
         shop.MapPost("/work-orders/{id:guid}/lines", async (Guid id, WorkOrderLineRequest request, AppDbContext db, TenantScope scope) =>
@@ -795,12 +932,15 @@ public static class WorkshopEndpoints
             var diagnoses = await db.WorkOrderDiagnoses.AsNoTracking().Where(x => x.WorkOrderId == id).OrderBy(x => x.CreatedAt).ToListAsync();
             var activities = await db.WorkOrderActivities.AsNoTracking().Where(x => x.WorkOrderId == id).OrderBy(x => x.CreatedAt).ToListAsync();
             var qualityChecks = await db.WorkOrderQualityCheckItems.AsNoTracking().Where(x => x.WorkOrderId == id).OrderBy(x => x.Code).ToListAsync();
-            var lineAuditRows = await db.AuditEvents.AsNoTracking()
-                .Where(x => x.TenantId == order.TenantId && x.EntityType == "WorkOrder" && x.EntityId == id && (x.FieldName == "LineAdded" || x.FieldName == "LineUpdated" || x.FieldName == "LineDeleted"))
+            var changeAuditRows = await db.AuditEvents.AsNoTracking()
+                .Where(x => x.TenantId == order.TenantId && x.EntityType == "WorkOrder" && x.EntityId == id
+                    && (x.FieldName == "LineAdded" || x.FieldName == "LineUpdated" || x.FieldName == "LineDeleted"
+                        || x.FieldName == "Mileage" || x.FieldName == "CustomerComplaint" || x.FieldName == "DamageNotes"
+                        || x.FieldName == "InternalNotes" || x.FieldName == "AssignedUser"))
                 .OrderByDescending(x => x.ChangedAt)
                 .Take(100)
                 .ToListAsync();
-            var actorIds = historyRows.Select(x => x.CreatedByUserId).Concat(diagnoses.Select(x => x.CreatedByUserId)).Concat(activities.Select(x => x.CreatedByUserId)).Concat(lineAuditRows.Select(x => x.UserId)).Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToList();
+            var actorIds = historyRows.Select(x => x.CreatedByUserId).Concat(diagnoses.Select(x => x.CreatedByUserId)).Concat(activities.Select(x => x.CreatedByUserId)).Concat(changeAuditRows.Select(x => x.UserId)).Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToList();
             var actorNameRows = await db.Users.AsNoTracking().Where(x => actorIds.Contains(x.Id)).Select(x => new { x.Id, x.FirstName, x.LastName }).ToListAsync();
             var actorNames = actorNameRows.ToDictionary(x => x.Id, x => $"{x.FirstName} {x.LastName}".Trim());
             var actorTitles = await db.Memberships.AsNoTracking().Where(x => actorIds.Contains(x.UserId) && x.IsActive).ToDictionaryAsync(x => x.UserId, x => x.JobTitle);
@@ -809,16 +949,15 @@ public static class WorkshopEndpoints
             var activityPartIds = activities.Where(x => x.PartId.HasValue).Select(x => x.PartId!.Value).Distinct().ToList();
             var activityPartNames = activityPartIds.Count == 0 ? new Dictionary<Guid, string>() : await db.InventoryParts.AsNoTracking().Where(x => activityPartIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name);
             var activityDtos = activities.Select(x => new WorkOrderActivityDto(x.Id, x.Type, x.Summary, x.Note, x.ShareWithOwner, x.DueAtMileage, x.DueAt, x.CreatedAt, x.CreatedByUserId is Guid userId && actorNames.TryGetValue(userId, out var name) ? name : null, x.CreatedByUserId is Guid titleUser && actorTitles.TryGetValue(titleUser, out var title) ? title : null, x.PartId, x.PartId is Guid partId && activityPartNames.TryGetValue(partId, out var partName) ? partName : null, x.Quantity)).ToList();
-            var lineHistory = lineAuditRows.Select(x => new WorkOrderLineHistoryDto(
-                x.FieldName == "LineAdded" ? "Added" : x.FieldName == "LineDeleted" ? "Deleted" : "Updated",
-                x.BeforeValue, x.AfterValue, x.Reason, x.ChangedAt,
-                x.UserId is Guid lineUserId && actorNames.TryGetValue(lineUserId, out var lineUserName) ? lineUserName : null,
-                x.UserId is Guid lineTitleUser && actorTitles.TryGetValue(lineTitleUser, out var lineTitle) ? lineTitle : null)).ToList();
+            var changeHistory = changeAuditRows.Select(x => new WorkOrderChangeHistoryDto(
+                x.FieldName, x.BeforeValue, x.AfterValue, x.Reason, x.ChangedAt,
+                x.UserId is Guid changeUserId && actorNames.TryGetValue(changeUserId, out var changeUserName) ? changeUserName : null,
+                x.UserId is Guid changeTitleUser && actorTitles.TryGetValue(changeTitleUser, out var changeTitle) ? changeTitle : null)).ToList();
             var stockShortages = await GetStockShortages(db, order);
             var checks = await MapQualityChecks(db, qualityChecks);
             var historyPublished = await db.SharedServiceRecords.AsNoTracking().AnyAsync(x => x.WorkOrderId == id);
             var deliveryIncomeRecorded = await db.CashEntries.AsNoTracking().AnyAsync(x => x.WorkOrderId == id && x.SourceKey != null);
-            return Results.Ok(new WorkOrderDetailDto(order.Id, order.Number, order.Status.ToString(), new CustomerDto(customer.Id, customer.FirstName, customer.LastName, customer.CompanyName, customer.Name, customer.Phone, customer.Email, customer.Notes), new VehicleDto(vehicle.Id, vehicle.Plate, vehicle.Vin, vehicle.Make, vehicle.Model, vehicle.ModelYear), order.Mileage, order.CustomerComplaint, order.DamageNotes, order.InternalNotes, order.OpenedAt, order.CompletedAt, order.DeliveredAt, order.AssignedUserId, assignedUserName, order.Lines.Select(l => new WorkOrderLineDto(l.Id, l.Type.ToString(), l.Description, l.Quantity, l.UnitPrice, l.PartId, l.StockDeducted)).ToList(), history, diagnosisDtos, activityDtos, checks, stockShortages, historyPublished, deliveryIncomeRecorded, lineHistory));
+            return Results.Ok(new WorkOrderDetailDto(order.Id, order.Number, order.Status.ToString(), new CustomerDto(customer.Id, customer.FirstName, customer.LastName, customer.CompanyName, customer.Name, customer.Phone, customer.Email, customer.Notes), new VehicleDto(vehicle.Id, vehicle.Plate, vehicle.Vin, vehicle.Make, vehicle.Model, vehicle.ModelYear), order.Mileage, order.CustomerComplaint, order.DamageNotes, order.InternalNotes, order.OpenedAt, order.CompletedAt, order.DeliveredAt, order.AssignedUserId, assignedUserName, order.Lines.Select(l => new WorkOrderLineDto(l.Id, l.Type.ToString(), l.Description, l.Quantity, l.UnitPrice, l.PartId, l.StockDeducted)).ToList(), history, diagnosisDtos, activityDtos, checks, stockShortages, historyPublished, deliveryIncomeRecorded, changeHistory));
         });
 
         shop.MapGet("/work-orders/{id:guid}/quality-check", async (Guid id, AppDbContext db) =>
@@ -1047,7 +1186,7 @@ public static class WorkshopEndpoints
             var fileName = Path.GetFileName(request.Query["fileName"].ToString()).Trim();
             if (string.IsNullOrWhiteSpace(fileName) || fileName.Length > 160) return Results.BadRequest(new { message = "Dosya adı geçersiz." });
             var category = request.Query["category"].ToString();
-            if (category is not ("VehiclePhoto" or "Estimate" or "Report" or "Other")) category = "Other";
+            if (category is not ("VehiclePhoto" or "Estimate" or "Report" or "Other" or "AfterServicePhoto" or "AfterServiceReport" or "AfterServiceOther")) category = "Other";
             var shared = bool.TryParse(request.Query["sharedWithOwner"], out var parsedShared) && parsedShared;
             string key; long size;
             try { (key, size) = await storage.SaveAsync(request.Body, contentType, request.HttpContext.RequestAborted); }
@@ -1199,6 +1338,7 @@ public sealed record VehicleDto(Guid Id, string Plate, string? Vin, string? Make
 public sealed record VehicleTenantDto(Guid Id, Guid CustomerId, string Plate, string? Vin, string? Make, string? Model, int? ModelYear);
 public sealed record WorkOrderLineRequest(WorkLineType Type, string Description, decimal Quantity, decimal UnitPrice, Guid? PartId);
 public sealed record WorkOrderCreateRequest(Guid? CustomerId, Guid? VehicleId, int? Mileage, string? CustomerComplaint, string? DamageNotes, string? InternalNotes, List<WorkOrderLineRequest>? Lines, Guid? AssignedUserId = null, NewCustomerIntakeRequest? NewCustomer = null, NewVehicleIntakeRequest? NewVehicle = null, string? MileageOverrideReason = null);
+public sealed record WorkOrderUpdateRequest(int? Mileage, string? CustomerComplaint, string? DamageNotes, string? InternalNotes, Guid? AssignedUserId, string? ChangeReason = null, string? MileageOverrideReason = null);
 public sealed record NewCustomerIntakeRequest(string? FirstName, string? LastName, string? CompanyName, string? Phone, string? Email, string? Notes);
 public sealed record NewVehicleIntakeRequest(string Plate, string? Vin, string? Make, string? Model, int? ModelYear);
 public sealed record WorkOrderListDto(Guid Id, string Number, string Customer, string Plate, string? Make, string? Model, string Status, int? Mileage, DateTimeOffset OpenedAt, decimal Total, Guid? AssignedUserId, List<StockShortageDto> StockShortages);
@@ -1207,8 +1347,8 @@ public sealed record StatusHistoryDto(string? From, string To, string? Note, Dat
 public sealed record StockShortageDto(Guid? PartId, string PartName, decimal RequiredQuantity, decimal AvailableQuantity, decimal MissingQuantity, Guid? WorkOrderId = null);
 public sealed record WorkOrderDiagnosisDto(Guid Id, string VehicleArea, string IssueType, string Outcome, string? Note, bool ShareWithOwner, DateTimeOffset CreatedAt, string? ActorName, string? ActorJobTitle);
 public sealed record WorkOrderActivityDto(Guid Id, string Type, string Summary, string? Note, bool ShareWithOwner, int? DueAtMileage, DateTimeOffset? DueAt, DateTimeOffset CreatedAt, string? ActorName, string? ActorJobTitle, Guid? PartId = null, string? PartName = null, decimal Quantity = 1);
-public sealed record WorkOrderLineHistoryDto(string Action, string? BeforeValue, string? AfterValue, string Reason, DateTimeOffset ChangedAt, string? ActorName = null, string? ActorJobTitle = null);
-public sealed record WorkOrderDetailDto(Guid Id, string Number, string Status, CustomerDto Customer, VehicleDto Vehicle, int? Mileage, string? CustomerComplaint, string? DamageNotes, string? InternalNotes, DateTimeOffset OpenedAt, DateTimeOffset? CompletedAt, DateTimeOffset? DeliveredAt, Guid? AssignedUserId, string? AssignedUserName, List<WorkOrderLineDto> Lines, List<StatusHistoryDto> History, List<WorkOrderDiagnosisDto> Diagnoses, List<WorkOrderActivityDto> Activities, List<QualityCheckItemDto> QualityChecks, List<StockShortageDto> StockShortages, bool HistoryPublished = false, bool DeliveryIncomeRecorded = false, List<WorkOrderLineHistoryDto>? LineHistory = null);
+public sealed record WorkOrderChangeHistoryDto(string Field, string? BeforeValue, string? AfterValue, string Reason, DateTimeOffset ChangedAt, string? ActorName = null, string? ActorJobTitle = null);
+public sealed record WorkOrderDetailDto(Guid Id, string Number, string Status, CustomerDto Customer, VehicleDto Vehicle, int? Mileage, string? CustomerComplaint, string? DamageNotes, string? InternalNotes, DateTimeOffset OpenedAt, DateTimeOffset? CompletedAt, DateTimeOffset? DeliveredAt, Guid? AssignedUserId, string? AssignedUserName, List<WorkOrderLineDto> Lines, List<StatusHistoryDto> History, List<WorkOrderDiagnosisDto> Diagnoses, List<WorkOrderActivityDto> Activities, List<QualityCheckItemDto> QualityChecks, List<StockShortageDto> StockShortages, bool HistoryPublished = false, bool DeliveryIncomeRecorded = false, List<WorkOrderChangeHistoryDto>? ChangeHistory = null);
 public sealed record StatusChangeRequest(string Status, string? Note);
 public sealed record QualityCheckItemUpdate(string Code, string Result, string? Note, bool ShareWithOwner = false);
 public sealed record QualityCheckUpdateRequest(List<QualityCheckItemUpdate> Items);
