@@ -225,6 +225,14 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 - **Satın alma önerileri** paneli kritik seviyeye inen parçaları tedarikçiye göre gruplar. Önerilen miktar, kritik seviyenin iki katına tamamlanacak şekilde hesaplanır (seviye tanımlı değilse en az bir adet) ve tahmini maliyetle birlikte gösterilir. Sipariş listesi tek düğmeyle panoya kopyalanır.
 - **Mal kabulü** arayüzden açılır: barkod/kamera veya kod ile parçalar toplanır, tedarikçi ve irsaliye bilgisi girilir; stok yalnızca kaydedildiğinde artar ve hareket kaydı oluşur.
 
+## Raporlar (Kurumsal plan)
+
+- Raporlar ekranı tarih aralığı seçimi ve hazır dönemlerle (bu ay, geçen ay, son 3 ay, bu yıl) çalışır.
+- Özet göstergeler: dönem tahsilatı, gider, net hareket, iş emri sayısı/tutarı, işçilik-parça geliri ve ortalama iş emri tutarı.
+- Aylık ciro/gider grafiği, müşteri geri dönüş oranı, teknisyen performansı ve parça kâr marjı tabloları yer alır.
+- **Excel/CSV indir** aynı özeti UTF-8 (BOM) ve noktalı virgül ayırıcıyla indirir; Türkçe Excel dosyayı doğrudan açar.
+- Ekran yalnızca **Kurumsal** planda görünür; API de aynı plan kontrolünü uygular. Veriler istekteki işletme kapsamıyla hesaplanır.
+
 ## KVKK veri sahibi talepleri
 
 - Müşteri listesindeki **KVKK** düğmesi, veri sahibinin verilerini JSON olarak dışa aktarma ve müşteri kartını anonimleştirme işlemlerini açar.

@@ -380,6 +380,7 @@ api.MapSearchEndpoints();
 api.MapPrivacyEndpoints();
 api.MapDataImportEndpoints();
 api.MapOperationsEndpoints();
+api.MapReportsEndpoints();
 api.MapTeamEndpoints();
 api.MapPortalEndpoints();
 api.MapProfileEndpoints();

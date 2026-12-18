@@ -1,6 +1,6 @@
 import { createContext, type FormEvent, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { IScannerControls } from '@zxing/browser'
-import { Bell, CalendarDays, CarFront, Check, ClipboardCheck, ClipboardList, CreditCard, Gauge, LogOut, Menu, Moon, Package, Plus, ScanLine, Search, Settings, Sun, Upload, UserRound, Users, Wallet, Wrench, X } from 'lucide-react'
+import { Bell, CalendarDays, CarFront, ChartColumn, Check, ClipboardCheck, ClipboardList, CreditCard, Download, Gauge, LogOut, Menu, Moon, Package, Plus, RotateCcw, ScanLine, Search, Settings, Sun, Upload, UserRound, Users, Wallet, Wrench, X } from 'lucide-react'
 import MaintenancePanel from './features/MaintenancePanel'
 import { printDeliveryReceipt } from './features/deliveryReceipt'
 import { printCashDayReport } from './features/cashDayReport'
@@ -37,6 +37,7 @@ const shopNav: NavItem[] = [
   { key: 'inventory', label: 'Stok yönetimi', icon: <Package /> },
   { key: 'import', label: 'Hızlı veri aktarımı', icon: <Upload /> },
   { key: 'finance', label: 'Gelir & gider', icon: <Wallet /> },
+  { key: 'reports', label: 'Raporlar', icon: <ChartColumn /> },
   { key: 'billing', label: 'Abonelik', icon: <CreditCard />, group: 'HESAP' },
   { key: 'team', label: 'Ekip yönetimi', icon: <Users /> },
   { key: 'settings', label: 'Hesap & ayarlar', icon: <Settings /> },
@@ -162,12 +163,12 @@ function navForSession(session: Session): NavItem[] {
   if (session.role === 'PlatformOwner') return platformNav
   const canManageTeam = session.membershipRole === 'Owner' || session.membershipRole === 'Manager'
   const canManageBilling = ['Owner', 'Manager', 'Accountant'].includes(session.membershipRole || '')
-  const featureForView: Record<string, string> = { appointments: 'appointments', inventory: 'inventory', finance: 'finance', team: 'team' }
+  const featureForView: Record<string, string> = { appointments: 'appointments', inventory: 'inventory', finance: 'finance', team: 'team', reports: 'reports' }
   return shopNav.filter(item => {
     if (item.key === 'team' && !canManageTeam) return false
     if (item.key === 'import' && !canManageTeam) return false
     if (item.key === 'billing' && !canManageBilling) return false
-    if (['inventory', 'finance'].includes(item.key) && !canManageBilling) return false
+    if (['inventory', 'finance', 'reports'].includes(item.key) && !canManageBilling) return false
     return planAllows(session, featureForView[item.key])
   })
 }
@@ -1086,6 +1087,10 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
   const [cash, setCash] = useState<any[]>([])
   const [dayClose, setDayClose] = useState<any>(null)
   const [dayClosings, setDayClosings] = useState<any[]>([])
+  const [report, setReport] = useState<any>(null)
+  const [reportFrom, setReportFrom] = useState(() => { const now = new Date(); return localDateInput(new Date(now.getFullYear(), now.getMonth(), 1)) })
+  const [reportTo, setReportTo] = useState(() => localDateInput())
+  const [exportBusy, setExportBusy] = useState(false)
   const [closingDate, setClosingDate] = useState(() => localDateInput())
   const [countedCash, setCountedCash] = useState('')
   const [closingNote, setClosingNote] = useState('')
@@ -1176,9 +1181,10 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
       }
       if (view === 'billing') record(await Promise.allSettled([api('/billing')]).then(x => x[0]), 'Abonelik bilgisi yüklenemedi.', setBilling)
       if (view === 'team') record(await Promise.allSettled([api('/team')]).then(x => x[0]), 'Ekip bilgileri yüklenemedi.', setTeam)
+      if (view === 'reports') record(await Promise.allSettled([api(`/reports/summary?from=${reportFrom}&to=${reportTo}`)]).then(x => x[0]), 'Rapor verileri yüklenemedi.', setReport)
       setLoadError(failures.join(' '))
     } finally { setLoadingData(false) }
-  }, [view, search, statusFilter, listLimits, canFinance, canUseInventory, canUseTeam, closingDate])
+  }, [view, search, statusFilter, listLimits, canFinance, canUseInventory, canUseTeam, closingDate, reportFrom, reportTo])
   useEffect(() => { void load() }, [load, refreshKey])
   useEffect(() => {
     const tick = () => setGreeting(greetingForNow())
@@ -1186,8 +1192,29 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
     return () => window.clearInterval(timer)
   }, [])
 
-  const createOrder = async (e: FormEvent<HTMLFormElement>, idempotencyKey: string) => {
-    e.preventDefault()
+  const changeReportFrom = (value: string) => { setReportFrom(value); if (value > reportTo) setReportTo(value) }
+  const changeReportTo = (value: string) => { setReportTo(value); if (value < reportFrom) setReportFrom(value) }
+  const applyReportPreset = (from: string, to: string) => { setReportFrom(from); setReportTo(to) }
+  const exportReport = async () => {
+    setExportBusy(true)
+    try {
+      await act(async () => {
+        const response = await fetch(`${API}/reports/export?from=${reportFrom}&to=${reportTo}`, { credentials: 'include', cache: 'no-store' })
+        if (!response.ok) throw new Error('Rapor dosyası indirilemedi; oturumunuzu yenileyip tekrar deneyin.')
+        const blob = await response.blob()
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = `raporlar-${reportFrom}_${reportTo}.csv`
+        document.body.appendChild(link)
+        link.click()
+        link.remove()
+        URL.revokeObjectURL(url)
+      }, 'Rapor indirildi (Excel uyumlu CSV).')
+    } finally { setExportBusy(false) }
+  }
+
+  const createOrder = async (e: FormEvent<HTMLFormElement>, idempotencyKey: string) => {    e.preventDefault()
     const f = new FormData(e.currentTarget)
     const isNewCustomer = f.get('customerMode') === 'new'
     const isNewVehicle = f.get('vehicleMode') === 'new'
@@ -1316,6 +1343,17 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
     group.total += item.estimatedCost
     return groups
   }, [])
+  const reportToday = new Date()
+  const reportPresets = [
+    { key: 'month', label: 'Bu ay', from: localDateInput(new Date(reportToday.getFullYear(), reportToday.getMonth(), 1)), to: localDateInput(reportToday) },
+    { key: 'prev', label: 'Geçen ay', from: localDateInput(new Date(reportToday.getFullYear(), reportToday.getMonth() - 1, 1)), to: localDateInput(new Date(reportToday.getFullYear(), reportToday.getMonth(), 0)) },
+    { key: 'quarter', label: 'Son 3 ay', from: localDateInput(new Date(reportToday.getFullYear(), reportToday.getMonth() - 2, 1)), to: localDateInput(reportToday) },
+    { key: 'year', label: 'Bu yıl', from: localDateInput(new Date(reportToday.getFullYear(), 0, 1)), to: localDateInput(reportToday) },
+  ]
+  const reportActivePreset = reportPresets.find(preset => preset.from === reportFrom && preset.to === reportTo)?.key
+  const reportMonths: any[] = report?.monthly || []
+  const reportMax = Math.max(1, ...reportMonths.map((month: any) => Math.max(Number(month.income) || 0, Number(month.expense) || 0)))
+  const reportTotals = report?.totals
   const orderDetailModal = modal === 'order' && selectedOrder
     ? <OrderDetailModal order={selectedOrder} close={() => setModal('')} changeStatus={changeStatus} act={act} session={session} parts={parts} technicians={technicians} onPartUsed={(partId, quantity) => setParts(old => old.map(part => part.id === partId ? { ...part, quantityOnHand: Math.max(0, Number(part.quantityOnHand) - quantity) } : part))} onOrderUpdated={applyOrderUpdate} onStockRefresh={() => { if (canUseInventory) void api(canFinance ? '/inventory' : '/inventory/catalog').then(setParts).catch(() => undefined) }} />
     : null
@@ -1480,6 +1518,57 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
     </section>}
     <div className="panel table-panel"><div className="panel-head"><div><h2>Kasa hareketleri</h2><p>Teslim edilen işlerin gelirleri otomatik olarak işlenir</p></div></div>{cash.length ? <div className="table-scroll"><table><thead><tr><th>TARİH</th><th>TÜR</th><th>YÖNTEM</th><th>KATEGORİ</th><th>İLGİLİ İŞ</th><th>AÇIKLAMA</th><th>TUTAR</th></tr></thead><tbody>{cash.map(c => <tr key={c.id}><td>{dateOnly(c.entryDate)}</td><td><span className={`cash-kind ${c.type === 'Income' ? 'cash-in' : 'cash-out'}`}>{c.type === 'Income' ? 'Gelir' : 'Gider'}</span></td><td><span className="cash-method">{c.paymentMethodLabel || 'Belirtilmedi'}</span></td><td>{c.category}{c.automatic && <span className="auto-income-tag">Otomatik</span>}</td><td>{c.workOrderNumber ? <div className="cash-work"><b>{c.workOrderNumber}</b><small>{c.customerName || '—'}{c.vehiclePlate ? ` · ${c.vehiclePlate}` : ''}</small></div> : <span className="muted">—</span>}</td><td><span className="cash-description" title={c.description}>{c.description || '—'}</span></td><td className="amount-cell">{c.type === 'Expense' ? '−' : '+'}{money(c.amount)}</td></tr>)}</tbody></table></div> : <Empty title="Henüz kasa kaydı yok" body="Tahsilat ve giderlerinizi kaydettiğinizde burada listelenir." />}</div>
     {modal === 'cash' && <CashModal close={() => setModal('')} onSubmit={async payload => { if (await act(() => api('/cash-entries', json(payload)), 'Kasa kaydı eklendi.')) { setModal(''); await load() } }} />}
+  </>
+
+  if (view === 'reports') return <>{globalSearch}
+    <PageHeading eyebrow="GELİŞMİŞ RAPORLAR" title="Raporlar" description="Ciro, teknisyen performansı, parça kârı ve müşteri geri dönüşünü tek ekranda izleyin." action={<button className="button button-primary" onClick={() => void exportReport()} disabled={exportBusy}><Download size={16} /> {exportBusy ? 'Hazırlanıyor…' : 'Excel/CSV indir'}</button>} />
+    <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
+    <section className="panel report-filter">
+      <div className="report-preset-list" role="group" aria-label="Hazır tarih aralıkları">
+        {reportPresets.map(preset => <button key={preset.key} type="button" className={`preset-chip ${reportActivePreset === preset.key ? 'selected' : ''}`} onClick={() => applyReportPreset(preset.from, preset.to)}>{preset.label}</button>)}
+      </div>
+      <div className="report-range">
+        <label>Başlangıç<input type="date" value={reportFrom} max={reportTo} onChange={event => changeReportFrom(event.target.value)} /></label>
+        <span aria-hidden="true">–</span>
+        <label>Bitiş<input type="date" value={reportTo} min={reportFrom} onChange={event => changeReportTo(event.target.value)} /></label>
+      </div>
+    </section>
+    {report && <>
+      <div className="stats-grid"><StatCard label="Dönem tahsilatı" value={money(reportTotals?.income)} delta="Kasa gelir kayıtları" icon="↗" tone="green" /><StatCard label="Dönem gideri" value={money(reportTotals?.expense)} delta="Kasa gider kayıtları" icon="↙" tone="amber" /><StatCard label="Net hareket" value={money(reportTotals?.net)} delta="Tahsilat − gider" icon="₺" tone="blue" /><StatCard label="İş emri" value={reportTotals?.workOrderCount ?? 0} delta={`Ortalama ${money(reportTotals?.averageOrderValue)} · toplam ${money(reportTotals?.workOrderRevenue)}`} icon="▤" tone="purple" /></div>
+      <div className="report-grid">
+        <section className="panel report-trend">
+          <div className="panel-head"><div><h2>Aylık ciro ve gider</h2><p>Kasa hareketleri · seçili dönem</p></div><span className="report-head-icon"><ChartColumn size={16} /></span></div>
+          {reportMonths.length ? <div className="report-chart-wrap"><div className="report-chart" role="img" aria-label="Aylık gelir ve gider grafiği">
+            {reportMonths.map((month: any) => <div className="report-chart-month" key={month.month}>
+              <div className="report-chart-bars">
+                <span className="report-bar report-bar-income" style={{ height: `${Math.max(Number(month.income) ? 3 : 0, Math.min(100, Number(month.income) / reportMax * 100))}%` }} title={`${month.label} geliri: ${money(month.income)}`} />
+                <span className="report-bar report-bar-expense" style={{ height: `${Math.max(Number(month.expense) ? 3 : 0, Math.min(100, Number(month.expense) / reportMax * 100))}%` }} title={`${month.label} gideri: ${money(month.expense)}`} />
+              </div>
+              <b>{month.label.split(' ')[0]}</b>
+              <small className={Number(month.net) < 0 ? 'negative' : ''}>{money(month.net)}</small>
+              <span className="report-month-orders">{month.workOrderCount} iş</span>
+            </div>)}
+          </div><div className="report-legend"><span className="report-legend-income">Gelir</span><span className="report-legend-expense">Gider</span><small>Alt satır: aylık net hareket · iş emri sayısı</small></div></div> : <Empty title="Grafik için kayıt yok" body="Seçili dönemde kasa hareketi bulunmuyor." />}
+        </section>
+        <section className="panel report-return">
+          <div className="panel-head"><div><h2>Müşteri geri dönüşü</h2><p>Dönemde servis gören müşterilerin tekrar gelme oranı</p></div><span className="report-head-icon"><RotateCcw size={16} /></span></div>
+          <div className="return-hero">
+            <div className="return-gauge" style={{ '--rate': Math.min(100, Number(report.customerSummary?.returnRate) || 0) } as any}><b>%{qty(report.customerSummary?.returnRate)}</b></div>
+            <div className="return-copy"><b>{report.customerSummary?.returningCustomers ?? 0} / {report.customerSummary?.activeCustomers ?? 0} müşteri tekrar geldi</b><small>Dönemde iş gören bir müşteri, toplamda birden fazla iş emrine sahipse “tekrar gelen” sayılır.</small></div>
+          </div>
+          {report.customers.length ? <div className="return-list">{report.customers.slice(0, 5).map((customer: any) => <div className="return-row" key={customer.customerId}><span className="person-avatar">{String(customer.name || '?').slice(0, 1)}</span><div><b>{customer.name}</b><small>{customer.orderCountInRange} dönemde · {customer.totalOrderCount} toplam iş emri</small></div><strong>{money(customer.revenue)}</strong></div>)}</div> : <div className="report-empty-note">Dönemde müşteri hareketi yok.</div>}
+        </section>
+      </div>
+      <section className="panel table-panel report-table">
+        <div className="panel-head"><div><h2>Teknisyen performansı <span className="count-pill">{report.technicians.length}</span></h2><p>Dönemde açılan iş emirleri ve bu emirlerin işçilik/parça geliri</p></div></div>
+        {report.technicians.length ? <div className="table-scroll"><table><thead><tr><th>TEKNİSYEN</th><th>İŞ EMRİ</th><th>İŞÇİLİK</th><th>PARÇA</th><th>TOPLAM</th></tr></thead><tbody>{report.technicians.map((technician: any) => <tr key={technician.userId || 'unassigned'}><td><div className="person-cell"><div className="person-avatar">{String(technician.name || '?').slice(0, 1)}</div><b>{technician.name}</b></div></td><td>{technician.orderCount}</td><td>{money(technician.laborRevenue)}</td><td>{money(technician.partRevenue)}</td><td className="amount-cell">{money(technician.totalRevenue)}</td></tr>)}</tbody></table></div> : <Empty title="Teknisyen verisi yok" body="Dönemde atanmış bir iş emri bulunmuyor." />}
+      </section>
+      <section className="panel table-panel report-table">
+        <div className="panel-head"><div><h2>Parça kâr marjı <span className="count-pill">{report.parts.length}</span></h2><p>Parça satışı ve güncel maliyet fiyatına göre tahmini kâr</p></div></div>
+        {report.parts.length ? <div className="table-scroll"><table><thead><tr><th>PARÇA</th><th>MİKTAR</th><th>SATIŞ</th><th>MALİYET</th><th>KÂR</th><th>MARJ</th></tr></thead><tbody>{report.parts.map((part: any, index: number) => <tr key={`${part.partId || 'manual'}-${index}`}><td><div className="stack-cell"><b>{part.name}</b><small className="mono">{part.sku}</small></div></td><td>{qty(part.quantity)}</td><td>{money(part.revenue)}</td><td>{money(part.cost)}</td><td className={`amount-cell ${Number(part.profit) < 0 ? 'negative' : ''}`}>{money(part.profit)}</td><td><span className={`margin-chip ${Number(part.marginPercent) >= 30 ? 'good' : Number(part.marginPercent) >= 10 ? 'mid' : 'low'}`}>%{qty(part.marginPercent)}</span></td></tr>)}</tbody></table></div> : <Empty title="Parça satışı yok" body="Dönemde iş emirlerine parça eklenmemiş." />}
+      </section>
+    </>}
+    {!report && !loadingData && <div className="panel"><Empty title="Rapor verisi yok" body="Seçili dönem için kayıt bulunamadı. Farklı bir tarih aralığı deneyin." /></div>}
   </>
 
   if (view === 'import') return <>{globalSearch}<DataImportPage act={act} canUseInventory={canUseInventory} /></>
