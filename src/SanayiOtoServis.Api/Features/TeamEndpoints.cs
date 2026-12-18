@@ -35,6 +35,14 @@ public static class TeamEndpoints
             var jobTitle = request.JobTitle ?? (request.Role switch { "Technician" => "Mechanic", "Advisor" => "ServiceAdvisor", "Manager" => "ServiceManager", "Accountant" => "Accountant", _ => null });
             if (!AuthEndpoints.IsValidEmail(email) || !Roles.Contains(request.Role) || jobTitle is null || !JobTitles.Contains(jobTitle)) return Results.BadRequest(new { message = "Geçerli e-posta, erişim yetkisi ve meslek unvanı gerekli." });
             if (await db.Users.AnyAsync(x => x.Email == email)) return Results.Conflict(new { message = "Bu e-posta zaten hesap sahibi. Mevcut hesaba üyelik eklenmesi gerekir." });
+            var subscription = await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
+            if (SubscriptionPlans.MaxUsersFor(subscription?.PlanCode) is int maxUsers)
+            {
+                var activeUsers = await db.Memberships.CountAsync(x => x.IsActive);
+                var pendingInvites = await db.TeamInvites.CountAsync(x => x.RedeemedAt == null && x.ExpiresAt > DateTimeOffset.UtcNow);
+                if (activeUsers + pendingInvites >= maxUsers)
+                    return Results.Conflict(new { message = $"{SubscriptionPlans.NameOf(subscription?.PlanCode) ?? "Mevcut"} planı en fazla {maxUsers} kullanıcıya izin veriyor. Daha fazla ekip üyesi için planınızı yükseltin." });
+            }
             var pending = await db.TeamInvites.AnyAsync(x => x.Email == email && x.RedeemedAt == null && x.ExpiresAt > DateTimeOffset.UtcNow);
             if (pending) return Results.Conflict(new { message = "Bu e-posta için süresi dolmamış bir davet zaten var." });
             var token = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');

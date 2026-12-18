@@ -317,6 +317,7 @@ public enum PaymentStatus { Pending, Succeeded, Failed, Refunded }
 public sealed class Subscription : TenantEntity
 {
     public string PlanCode { get; set; } = "starter";
+    public string BillingCycle { get; set; } = "Monthly";
     public decimal BaseMonthlyPrice { get; set; }
     public decimal MonthlyPrice { get; set; }
     public string Currency { get; set; } = "TRY";

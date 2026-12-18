@@ -38,19 +38,20 @@ public sealed class BillingWorker(IServiceScopeFactory scopes, ILogger<BillingWo
     private static async Task QueueReminderIfDue(AppDbContext db, Subscription subscription, DateTimeOffset now, DateOnly today, CancellationToken ct)
     {
         if (subscription.MonthlyPrice <= 0) return;
-        var firstDue = FirstDueDate(subscription.TrialEndsAt);
         var latest = await db.BillingPeriods.IgnoreQueryFilters().Where(x => x.SubscriptionId == subscription.Id).OrderByDescending(x => x.EndsOn).FirstOrDefaultAsync(ct);
         if (latest is not null && !await db.Invoices.IgnoreQueryFilters().AnyAsync(x => x.BillingPeriodId == latest.Id && x.Status == InvoiceStatus.Paid, ct)) return;
-        DateOnly due;
-        if (latest is not null) due = NextFifth(latest.EndsOn);
-        else due = firstDue;
+        var next = latest is null
+            ? SubscriptionSchedule.FirstPeriod(subscription)
+            : SubscriptionSchedule.NextPeriod(subscription, latest.EndsOn);
+        var due = next.Due;
+        var yearly = SubscriptionSchedule.IsYearly(subscription);
 
-        var localNow = TimeZoneInfo.ConvertTime(now, Istanbul);
-        var isMonthlyReminderDay = today.Day == 1 && due == new DateOnly(today.Year, today.Month, 5);
+        var isReminderDay = yearly
+            ? today == due.AddDays(-7)
+            : today.Day == 1 && due == new DateOnly(today.Year, today.Month, 5);
         var trialEndingReminderDay = subscription.Status == SubscriptionStatus.Trial
-            && DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(subscription.TrialEndsAt, Istanbul).DateTime) == today
-            && due <= new DateOnly(today.Year, today.Month, 5);
-        if (!isMonthlyReminderDay && !trialEndingReminderDay) return;
+            && SubscriptionSchedule.TrialEnd(subscription) == today;
+        if (!isReminderDay && !trialEndingReminderDay) return;
 
         var owner = await (from membership in db.Memberships.IgnoreQueryFilters()
                            join user in db.Users on membership.UserId equals user.Id
@@ -61,11 +62,12 @@ public sealed class BillingWorker(IServiceScopeFactory scopes, ILogger<BillingWo
         var key = $"billing-reminder:{subscription.Id}:{due:yyyyMMdd}";
         if (await db.EmailOutbox.IgnoreQueryFilters().AnyAsync(x => x.TenantId == subscription.TenantId && x.IdempotencyKey == key, ct)) return;
         var amount = subscription.MonthlyPrice;
+        var cycleName = yearly ? "Yıllık" : "Aylık";
         db.EmailOutbox.Add(new EmailOutbox
         {
             TenantId = subscription.TenantId, To = owner.Email, IdempotencyKey = key,
             Subject = "Sanayi Oto Servis ERP abonelik yenileme hatırlatması",
-            Body = $"Merhaba {owner.DisplayName}, aboneliğiniz {due:dd.MM.yyyy} tarihinde yenilenecektir. Aylık paket tutarı: {amount:N2} {subscription.Currency}. İlk dönem deneme bitişi ve 5'i arasındaki günler için orantılı hesaplanır."
+            Body = $"Merhaba {owner.DisplayName}, aboneliğiniz {due:dd.MM.yyyy} tarihinde yenilenecektir. {cycleName} paket tutarı: {amount:N2} {subscription.Currency}."
         });
     }
 
@@ -86,25 +88,15 @@ public sealed class BillingWorker(IServiceScopeFactory scopes, ILogger<BillingWo
             decimal amount;
             if (latest is null)
             {
-                start = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(subscription.TrialEndsAt, Istanbul).DateTime);
-                var due = FirstDueDate(subscription.TrialEndsAt);
-                if (due > today) break;
-                invoiceDueDate = due;
-                end = due == start ? NextFifth(due) : due;
-                if (end == start) end = NextFifth(end);
-                var previousFifth = PreviousFifth(end);
-                var cycleDays = Math.Max(1, end.DayNumber - previousFifth.DayNumber);
-                var remainingDays = Math.Max(0, end.DayNumber - start.DayNumber);
-                amount = end == start || start.Day == 5 ? subscription.MonthlyPrice : Math.Round(subscription.MonthlyPrice * remainingDays / cycleDays, 2, MidpointRounding.AwayFromZero);
-                if (start.Day == 5 && start == end) amount = subscription.MonthlyPrice;
+                (start, end, invoiceDueDate) = SubscriptionSchedule.FirstPeriod(subscription);
+                if (invoiceDueDate > today) break;
+                amount = SubscriptionSchedule.FirstPeriodAmount(subscription, start, end);
             }
             else
             {
-                start = latest.EndsOn;
                 if (!await db.Invoices.IgnoreQueryFilters().AnyAsync(x => x.BillingPeriodId == latest.Id && x.Status == InvoiceStatus.Paid, ct)) break;
-                end = NextFifth(latest.EndsOn);
-                if (end > today) break;
-                invoiceDueDate = end;
+                (start, end, invoiceDueDate) = SubscriptionSchedule.NextPeriod(subscription, latest.EndsOn);
+                if (invoiceDueDate > today) break;
                 amount = subscription.MonthlyPrice;
             }
 
@@ -112,7 +104,7 @@ public sealed class BillingWorker(IServiceScopeFactory scopes, ILogger<BillingWo
             if (await db.BillingPeriods.IgnoreQueryFilters().AnyAsync(x => x.TenantId == subscription.TenantId && x.IdempotencyKey == idempotency, ct)) break;
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             var period = new BillingPeriod { TenantId = subscription.TenantId, SubscriptionId = subscription.Id, StartsOn = start, EndsOn = end, Amount = amount, Currency = subscription.Currency, IdempotencyKey = idempotency };
-            var invoice = new Invoice { TenantId = subscription.TenantId, SubscriptionId = subscription.Id, BillingPeriodId = period.Id, PlanCode = subscription.PlanCode, Number = $"SA-{invoiceDueDate:yyyyMMdd}-{subscription.Id.ToString("N")[..8].ToUpperInvariant()}", Amount = amount, Currency = subscription.Currency, IssuedAt = now, DueAt = EndOfIstanbulDay(invoiceDueDate) };
+            var invoice = new Invoice { TenantId = subscription.TenantId, SubscriptionId = subscription.Id, BillingPeriodId = period.Id, PlanCode = subscription.PlanCode, Number = $"SA-{invoiceDueDate:yyyyMMdd}-{subscription.Id.ToString("N")[..8].ToUpperInvariant()}", Amount = amount, Currency = subscription.Currency, IssuedAt = now, DueAt = SubscriptionSchedule.EndOfIstanbulDay(invoiceDueDate) };
             var payment = new Payment { TenantId = subscription.TenantId, InvoiceId = invoice.Id, Amount = amount, Currency = subscription.Currency, IdempotencyKey = $"payment:{idempotency}" };
             db.BillingPeriods.Add(period);
             db.Invoices.Add(invoice);
@@ -147,20 +139,6 @@ public sealed class BillingWorker(IServiceScopeFactory scopes, ILogger<BillingWo
         if (unpaidPastGrace) subscription.Status = SubscriptionStatus.ReadOnly;
     }
 
-    private static DateOnly FirstDueDate(DateTimeOffset trialEnd)
-    {
-        var date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(trialEnd, Istanbul).DateTime);
-        if (date.Day <= 5) return new DateOnly(date.Year, date.Month, 5);
-        return new DateOnly(date.AddMonths(1).Year, date.AddMonths(1).Month, 5);
-    }
-
-    private static DateOnly NextFifth(DateOnly from) => from.Day < 5 ? new DateOnly(from.Year, from.Month, 5) : new DateOnly(from.AddMonths(1).Year, from.AddMonths(1).Month, 5);
-    private static DateOnly PreviousFifth(DateOnly from) => from.Day > 5 ? new DateOnly(from.Year, from.Month, 5) : new DateOnly(from.AddMonths(-1).Year, from.AddMonths(-1).Month, 5);
-    private static DateTimeOffset EndOfIstanbulDay(DateOnly date)
-    {
-        var local = date.ToDateTime(new TimeOnly(23, 59, 59), DateTimeKind.Unspecified);
-        return new DateTimeOffset(local, Istanbul.GetUtcOffset(local));
-    }
 }
 
 public interface IPaymentGateway

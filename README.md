@@ -177,7 +177,9 @@ Migration'lar idempotenttir; yine de her sürüm öncesi yedek ve staging geri y
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_ENABLE_SSL` | Davet/hatırlatma e-postaları. Tanımlanmazsa iletiler outbox'ta bekler. |
 | `DOCUMENT_STORAGE_PATH`, `DATA_PROTECTION_PATH` | Özel belgeler ve anahtar halkası için kalıcı disk dizinleri. Compose `./data` altını bağlar. |
 
-Abonelik aylık ücreti işletme oluşturulurken seçilen planın liste fiyatı ve varsa özel indirimle belirlenir. Plan değişikliği bir sonraki fatura döneminden itibaren geçerlidir; işletmeye tanımlı mutlak indirim korunur, yalnızca plan liste fiyatı değişir. Aylık ücreti 0 olan kayıtlarda deneme sonrasında otomatik ücret üretilmez. Ödeme sağlayıcısı bağlı değilken checkout ucu 503 döner; fatura ve ödeme denemesi kayıtları oluşur.
+Abonelik ücreti işletme oluşturulurken seçilen planın liste fiyatı ve varsa özel indirimle belirlenir. Her plan aylık ve yıllık olmak üzere iki dönemde sunulur; yıllık fiyat 10 aylık tutara denk gelir ve tek faturada 12 aylık kullanımı kapsar. Plan veya dönem değişikliği bir sonraki fatura döneminden itibaren geçerlidir; işletmeye tanımlı mutlak aylık indirim korunur, yalnızca plan liste fiyatı değişir. Dönem ücreti 0 olan kayıtlarda deneme sonrasında otomatik ücret üretilmez. Ödeme sağlayıcısı bağlı değilken checkout ucu 503 döner; fatura ve ödeme denemesi kayıtları oluşur.
+
+Plan kapsamı API ve arayüzde birlikte uygulanır: **Başlangıç** iş emri ve müşteri yönetimini, **Profesyonel** buna ek olarak stok, randevu, gelir/gider, ekip ve araç sahibi portalını, **Kurumsal** ise gelişmiş raporları, çoklu şubeyi ve öncelikli desteği içerir. Başlangıç en fazla 1, Profesyonel en fazla 10 kullanıcıya izin verir; Kurumsal kullanıcı sınırı yoktur. Planda olmayan bir uç çağrıldığında API `403` döner; menü ve hızlı işlemler de plana göre gizlenir.
 
 ## Veritabanı ve ölçekleme notları
 

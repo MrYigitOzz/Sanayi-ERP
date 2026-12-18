@@ -156,16 +156,41 @@ app.Use(async (context, next) =>
 app.UseAuthorization();
 app.Use(async (context, next) =>
 {
-    var isRead = HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method) || HttpMethods.IsOptions(context.Request.Method);
     var path = context.Request.Path.Value ?? "";
-    if (isRead || context.User.FindFirstValue("app_role") != "Shop" || path.StartsWith("/api/v1/auth", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/payments/webhook", StringComparison.OrdinalIgnoreCase) || (path.StartsWith("/api/v1/billing/invoices/", StringComparison.OrdinalIgnoreCase) && path.EndsWith("/checkout", StringComparison.OrdinalIgnoreCase)))
+    var isShop = context.User.FindFirstValue("app_role") == "Shop";
+    var isRead = HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method) || HttpMethods.IsOptions(context.Request.Method);
+    var isCheckout = path.StartsWith("/api/v1/billing/invoices/", StringComparison.OrdinalIgnoreCase) && path.EndsWith("/checkout", StringComparison.OrdinalIgnoreCase);
+    if (!isShop || path.StartsWith("/api/v1/auth", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/payments/webhook", StringComparison.OrdinalIgnoreCase))
     {
         await next();
         return;
     }
+
+    var requiredFeature = RequiredPlanFeature(path);
+    if (requiredFeature is null && (isRead || isCheckout))
+    {
+        await next();
+        return;
+    }
+
     var tenantId = context.RequestServices.GetRequiredService<TenantScope>().TenantId;
     var db = context.RequestServices.GetRequiredService<AppDbContext>();
     var subscription = await db.Subscriptions.IgnoreQueryFilters().Where(x => x.TenantId == tenantId).OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(context.RequestAborted);
+
+    if (requiredFeature is not null && !SubscriptionPlans.HasFeature(subscription?.PlanCode, requiredFeature))
+    {
+        var planName = SubscriptionPlans.NameOf(subscription?.PlanCode) ?? "Başlangıç";
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        await context.Response.WriteAsJsonAsync(new { message = $"Bu özellik {planName} planına dahil değil. Planınızı yükseltmek için Abonelik ekranını açın." }, context.RequestAborted);
+        return;
+    }
+
+    if (isRead || isCheckout)
+    {
+        await next();
+        return;
+    }
+
     var locked = subscription?.Status == SubscriptionStatus.ReadOnly;
     if (subscription?.Status == SubscriptionStatus.PastDue)
     {
@@ -184,17 +209,30 @@ app.Use(async (context, next) =>
 
 var api = app.MapGroup("/api/v1");
 api.MapGet("/health", () => Results.Ok(new { status = "ok", service = "sanayi-oto-servis-api" })).AllowAnonymous();
-api.MapGet("/me", (HttpContext context) => Results.Ok(new
+api.MapGet("/me", async (HttpContext context, AppDbContext db) =>
 {
-    userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier),
-    displayName = context.User.FindFirstValue(ClaimTypes.Name),
-    email = context.User.FindFirstValue(ClaimTypes.Email),
-    role = context.User.FindFirstValue("app_role"),
-    tenantId = context.User.FindFirstValue("tenant_id"),
-    membershipRole = context.User.FindFirstValue("membership_role"),
-    platformOwner = context.User.HasClaim("platform_owner", "true"),
-    supportSession = context.User.HasClaim(x => x.Type == "support_actor_id")
-})).RequireAuthorization();
+    var role = context.User.FindFirstValue("app_role");
+    Subscription? subscription = null;
+    if (role == "Shop" && Guid.TryParse(context.User.FindFirstValue("tenant_id"), out _))
+        subscription = await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
+    var planCode = role == "Shop" ? subscription?.PlanCode ?? SubscriptionPlans.All[0].Code : null;
+    return Results.Ok(new
+    {
+        userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier),
+        displayName = context.User.FindFirstValue(ClaimTypes.Name),
+        email = context.User.FindFirstValue(ClaimTypes.Email),
+        role,
+        tenantId = context.User.FindFirstValue("tenant_id"),
+        membershipRole = context.User.FindFirstValue("membership_role"),
+        platformOwner = context.User.HasClaim("platform_owner", "true"),
+        supportSession = context.User.HasClaim(x => x.Type == "support_actor_id"),
+        planCode,
+        planName = SubscriptionPlans.NameOf(planCode),
+        billingCycle = subscription?.BillingCycle,
+        planFeatures = planCode is null ? [] : SubscriptionPlans.FeaturesFor(planCode),
+        maxUsers = planCode is null ? null : SubscriptionPlans.MaxUsersFor(planCode)
+    });
+}).RequireAuthorization();
 api.MapAuthEndpoints();
 api.MapWorkshopEndpoints();
 api.MapOperationsEndpoints();
@@ -203,6 +241,20 @@ api.MapPortalEndpoints();
 api.MapProfileEndpoints();
 api.MapPlatformEndpoints();
 PaymentWebhookEndpoints.Map(api);
+
+static string? RequiredPlanFeature(string path)
+{
+    if (path.StartsWith("/api/v1/appointments", StringComparison.OrdinalIgnoreCase)) return SubscriptionPlans.Appointments;
+    if (path.StartsWith("/api/v1/inventory", StringComparison.OrdinalIgnoreCase)) return SubscriptionPlans.Inventory;
+    if (path.StartsWith("/api/v1/cash-entries", StringComparison.OrdinalIgnoreCase)) return SubscriptionPlans.Finance;
+    if (path.StartsWith("/api/v1/reports", StringComparison.OrdinalIgnoreCase)) return SubscriptionPlans.Reports;
+    if (path.StartsWith("/api/v1/team", StringComparison.OrdinalIgnoreCase)) return SubscriptionPlans.Team;
+    if (path.StartsWith("/api/v1/portal-invites", StringComparison.OrdinalIgnoreCase)) return SubscriptionPlans.Portal;
+    if (path.Contains("/claim-link", StringComparison.OrdinalIgnoreCase)
+        || path.Contains("/shared-history", StringComparison.OrdinalIgnoreCase)
+        || path.Contains("/publish-history", StringComparison.OrdinalIgnoreCase)) return SubscriptionPlans.Portal;
+    return null;
+}
 
 await using (var scope = app.Services.CreateAsyncScope())
 {

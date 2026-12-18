@@ -420,7 +420,10 @@ public static class WorkshopEndpoints
 
             string? claimToken = null;
             DateTimeOffset? claimExpiresAt = null;
-            if (request.CreateClaimLink != false)
+            var subscription = request.CreateClaimLink == false
+                ? null
+                : await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
+            if (request.CreateClaimLink != false && SubscriptionPlans.HasFeature(subscription?.PlanCode, SubscriptionPlans.Portal))
             {
                 claimToken = NewPortalToken();
                 claimExpiresAt = DateTimeOffset.UtcNow.AddDays(7);
@@ -490,13 +493,28 @@ public static class WorkshopEndpoints
 
         shop.MapGet("/work-orders", async (string? status, string? q, AppDbContext db) =>
         {
-            var orders = db.WorkOrders.AsNoTracking();
-            if (Enum.TryParse<WorkOrderStatus>(status, true, out var parsed)) orders = orders.Where(x => x.Status == parsed);
-            if (!string.IsNullOrWhiteSpace(q)) orders = orders.Where(x => x.Number.Contains(q) || (x.CustomerComplaint != null && x.CustomerComplaint.Contains(q)));
-            var rows = await (from w in orders orderby w.OpenedAt descending
-                              join c in db.Customers.AsNoTracking() on w.CustomerId equals c.Id
-                              join v in db.Vehicles.AsNoTracking() on w.VehicleId equals v.Id
-                              select new WorkOrderListDto(w.Id, w.Number, c.CompanyName ?? (c.LastName == "" ? c.FirstName : c.FirstName + " " + c.LastName), v.Plate, v.Make, v.Model, w.Status.ToString(), w.Mileage, w.OpenedAt, w.Lines.Sum(l => l.Quantity * l.UnitPrice), w.AssignedUserId, new List<StockShortageDto>()))
+            var joined = from w in db.WorkOrders.AsNoTracking()
+                         join c in db.Customers.AsNoTracking() on w.CustomerId equals c.Id
+                         join v in db.Vehicles.AsNoTracking() on w.VehicleId equals v.Id
+                         select new { w, c, v };
+            if (Enum.TryParse<WorkOrderStatus>(status, true, out var parsed)) joined = joined.Where(x => x.w.Status == parsed);
+            if (!string.IsNullOrWhiteSpace(q))
+            {
+                var search = q.Trim().ToLower();
+                var plateSearch = search.Replace(" ", "");
+                joined = joined.Where(x =>
+                    x.w.Number.ToLower().Contains(search)
+                    || (x.w.CustomerComplaint != null && x.w.CustomerComplaint.ToLower().Contains(search))
+                    || x.c.FirstName.ToLower().Contains(search)
+                    || x.c.LastName.ToLower().Contains(search)
+                    || (x.c.CompanyName != null && x.c.CompanyName.ToLower().Contains(search))
+                    || (x.c.Phone != null && x.c.Phone.Contains(search))
+                    || x.v.Plate.ToLower().Replace(" ", "").Contains(plateSearch)
+                    || (x.v.Make != null && x.v.Make.ToLower().Contains(search))
+                    || (x.v.Model != null && x.v.Model.ToLower().Contains(search)));
+            }
+            var rows = await (from x in joined orderby x.w.OpenedAt descending
+                              select new WorkOrderListDto(x.w.Id, x.w.Number, x.c.CompanyName ?? (x.c.LastName == "" ? x.c.FirstName : x.c.FirstName + " " + x.c.LastName), x.v.Plate, x.v.Make, x.v.Model, x.w.Status.ToString(), x.w.Mileage, x.w.OpenedAt, x.w.Lines.Sum(l => l.Quantity * l.UnitPrice), x.w.AssignedUserId, new List<StockShortageDto>()))
                 .Take(100).ToListAsync();
             var orderIds = rows.Where(x => x.Status == WorkOrderStatus.Approved.ToString()).Select(x => x.Id).ToList();
             var shortageRows = await (from line in db.WorkOrderLines.AsNoTracking()

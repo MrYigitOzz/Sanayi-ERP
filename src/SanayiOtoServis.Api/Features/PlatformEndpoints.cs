@@ -85,8 +85,11 @@ public static class PlatformEndpoints
                         subscription.TrialEndsAt,
                         subscription.PlanCode,
                         planName = PlanName(subscription.PlanCode),
+                        subscription.BillingCycle,
+                        billingCycleLabel = SubscriptionPlans.CycleLabel(subscription.BillingCycle),
                         subscription.BaseMonthlyPrice,
                         subscription.MonthlyPrice,
+                        periodPrice = subscription.MonthlyPrice,
                         subscription.Currency
                     }
                 };
@@ -116,9 +119,11 @@ public static class PlatformEndpoints
             var plan = SubscriptionPlans.Find(planCode);
             if (plan is null)
                 return Results.BadRequest(new { message = "Geçerli bir plan seçin." });
-            var price = request.MonthlyPrice is decimal requestedPrice ? requestedPrice : plan.MonthlyPrice;
-            if (price < 0 || price > plan.MonthlyPrice)
-                return Results.BadRequest(new { message = $"Aylık ücret sıfırdan küçük veya {plan.Name} planının liste fiyatından ({plan.MonthlyPrice:N0} ₺) yüksek olamaz." });
+            var billingCycle = SubscriptionPlans.NormalizeCycle(request.BillingCycle);
+            var listPrice = SubscriptionPlans.PriceFor(plan.Code, billingCycle);
+            var price = request.MonthlyPrice is decimal requestedPrice ? requestedPrice : listPrice;
+            if (price < 0 || price > listPrice)
+                return Results.BadRequest(new { message = $"{SubscriptionPlans.CycleLabel(billingCycle)} ücreti sıfırdan küçük veya {plan.Name} planının liste fiyatından ({listPrice:N0} ₺) yüksek olamaz." });
 
             var now = DateTimeOffset.UtcNow;
             var business = new Business
@@ -146,7 +151,8 @@ public static class PlatformEndpoints
                 TrialStartsAt = now,
                 TrialEndsAt = now.AddDays(trialDays),
                 PlanCode = plan.Code,
-                BaseMonthlyPrice = plan.MonthlyPrice,
+                BillingCycle = billingCycle,
+                BaseMonthlyPrice = listPrice,
                 MonthlyPrice = price,
                 Currency = plan.Currency,
                 Status = SubscriptionStatus.Trial
@@ -217,6 +223,15 @@ public static class PlatformEndpoints
             var existingMember = await db.Memberships.IgnoreQueryFilters()
                 .AnyAsync(x => x.TenantId == businessId && db.Users.Any(u => u.Id == x.UserId && u.Email == email));
             if (existingMember) return Results.Conflict(new { message = "Bu e-posta işletmede zaten bir üyeye ait." });
+
+            var subscription = await db.Subscriptions.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.TenantId == businessId).OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
+            if (SubscriptionPlans.MaxUsersFor(subscription?.PlanCode) is int maxUsers)
+            {
+                var activeUsers = await db.Memberships.IgnoreQueryFilters().CountAsync(x => x.TenantId == businessId && x.IsActive);
+                if (activeUsers >= maxUsers)
+                    return Results.Conflict(new { message = $"{SubscriptionPlans.NameOf(subscription?.PlanCode) ?? "Mevcut"} planı en fazla {maxUsers} kullanıcıya izin veriyor. Önce işletmenin planını yükseltin." });
+            }
 
             var actorId = UserId(actor);
             var user = await db.Users.SingleOrDefaultAsync(x => x.Email == email);
@@ -349,6 +364,7 @@ public sealed record PlatformBusinessRequest(
     string? OwnerLastName,
     string? OwnerEmail,
     string? PlanCode = null,
+    string? BillingCycle = null,
     decimal? MonthlyPrice = null,
     int? TrialDays = null);
 

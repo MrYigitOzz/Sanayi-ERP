@@ -33,7 +33,7 @@ public static class ProfileEndpoints
                 business.Name, business.Slug, business.Phone, business.City, business.District, business.AddressLine, business.PostalCode,
                 subscription?.Status.ToString(), subscription is null ? null : new AccountSubscriptionDto(
                     subscription.Status.ToString(), subscription.MonthlyPrice, subscription.Currency, subscription.TrialEndsAt,
-                    subscription.PlanCode, SubscriptionPlans.NameOf(subscription.PlanCode), subscription.BaseMonthlyPrice)));
+                    subscription.PlanCode, SubscriptionPlans.NameOf(subscription.PlanCode), subscription.BaseMonthlyPrice, subscription.BillingCycle)));
         });
 
         account.MapPatch("/profile", async (AccountProfileUpdateRequest request, ClaimsPrincipal user, AppDbContext db, TenantScope scope, CancellationToken ct) =>
@@ -111,6 +111,6 @@ public static class ProfileEndpoints
 public sealed record AccountProfileDto(Guid UserId, string FirstName, string LastName, string DisplayName, string Email, string AppRole, string? MembershipRole,
     string? BusinessName, string? BusinessSlug, string? BusinessPhone, string? BusinessCity, string? BusinessDistrict, string? BusinessAddress, string? BusinessPostalCode,
     string? SubscriptionStatus, AccountSubscriptionDto? Subscription);
-public sealed record AccountSubscriptionDto(string Status, decimal MonthlyPrice, string Currency, DateTimeOffset TrialEndsAt, string PlanCode = "starter", string? PlanName = null, decimal BaseMonthlyPrice = 0);
+public sealed record AccountSubscriptionDto(string Status, decimal MonthlyPrice, string Currency, DateTimeOffset TrialEndsAt, string PlanCode = "starter", string? PlanName = null, decimal BaseMonthlyPrice = 0, string BillingCycle = "Monthly");
 public sealed record AccountProfileUpdateRequest(string? FirstName, string? LastName, string? BusinessName, string? Phone,
     string? BusinessCity, string? BusinessDistrict, string? BusinessAddress, string? BusinessPostalCode);
