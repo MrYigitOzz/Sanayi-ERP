@@ -11,6 +11,9 @@ public static class TeamEndpoints
     public static void MapTeamEndpoints(this RouteGroupBuilder api)
     {
         var shop = api.MapGroup("").RequireAuthorization("Shop");
+        shop.MapGet("/team/technicians", async (AppDbContext db) => Results.Ok(await db.Memberships.AsNoTracking().Where(x => x.IsActive && x.Role == "Technician")
+            .Join(db.Users.AsNoTracking(), m => m.UserId, u => u.Id, (m, u) => new TechnicianOptionDto(u.Id, u.DisplayName))
+            .OrderBy(x => x.DisplayName).ToListAsync()));
         shop.MapGet("/team", async (AppDbContext db) => Results.Ok(await db.Memberships.AsNoTracking().Where(x => x.IsActive)
             .Join(db.Users.AsNoTracking(), m => m.UserId, u => u.Id, (m, u) => new TeamMemberDto(u.Id, u.DisplayName, u.Email, m.Role, m.CreatedAt))
             .OrderBy(x => x.Role).ThenBy(x => x.DisplayName).ToListAsync())).RequireAuthorization("Manager");
@@ -43,4 +46,5 @@ public static class TeamEndpoints
 }
 
 public sealed record TeamMemberDto(Guid UserId, string DisplayName, string Email, string Role, DateTimeOffset JoinedAt);
+public sealed record TechnicianOptionDto(Guid UserId, string DisplayName);
 public sealed record TeamInviteRequest(string Email, string Role);

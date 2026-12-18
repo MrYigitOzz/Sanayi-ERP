@@ -31,30 +31,95 @@ public static class OperationsEndpoints
         shop.MapGet("/inventory", async (string? q, AppDbContext db) =>
         {
             var parts = db.InventoryParts.AsNoTracking();
-            if (!string.IsNullOrWhiteSpace(q)) parts = parts.Where(x => x.Sku.ToLower().Contains(q.Trim().ToLower()) || x.Name.ToLower().Contains(q.Trim().ToLower()));
-            return Results.Ok(await parts.OrderBy(x => x.Name).Take(250).Select(x => new InventoryPartDto(x.Id, x.Sku, x.Name, x.Unit, x.QuantityOnHand, x.ReorderLevel, x.CostPrice, x.SalePrice)).ToListAsync());
+            if (!string.IsNullOrWhiteSpace(q)) parts = parts.Where(x => x.Sku.ToLower().Contains(q.Trim().ToLower()) || x.Name.ToLower().Contains(q.Trim().ToLower()) || (x.Barcode != null && x.Barcode.ToLower().Contains(q.Trim().ToLower())));
+            return Results.Ok(await parts.OrderBy(x => x.Name).Take(250).Select(x => new InventoryPartDto(x.Id, x.Sku, x.Barcode, x.Name, x.Unit, x.QuantityOnHand, x.ReorderLevel, x.CostPrice, x.SalePrice)).ToListAsync());
         }).RequireAuthorization("Finance");
 
         shop.MapGet("/inventory/catalog", async (string? q, AppDbContext db) =>
         {
             var parts = db.InventoryParts.AsNoTracking();
-            if (!string.IsNullOrWhiteSpace(q)) parts = parts.Where(x => x.Sku.ToLower().Contains(q.Trim().ToLower()) || x.Name.ToLower().Contains(q.Trim().ToLower()));
-            return Results.Ok(await parts.OrderBy(x => x.Name).Take(250).Select(x => new InventoryCatalogDto(x.Id, x.Sku, x.Name, x.Unit, x.QuantityOnHand, x.SalePrice)).ToListAsync());
+            if (!string.IsNullOrWhiteSpace(q)) parts = parts.Where(x => x.Sku.ToLower().Contains(q.Trim().ToLower()) || x.Name.ToLower().Contains(q.Trim().ToLower()) || (x.Barcode != null && x.Barcode.ToLower().Contains(q.Trim().ToLower())));
+            return Results.Ok(await parts.OrderBy(x => x.Name).Take(250).Select(x => new InventoryCatalogDto(x.Id, x.Sku, x.Barcode, x.Name, x.Unit, x.QuantityOnHand, x.SalePrice)).ToListAsync());
         });
+
+        shop.MapGet("/inventory/lookup", async (string? code, AppDbContext db) =>
+        {
+            var value = code?.Trim();
+            if (string.IsNullOrWhiteSpace(value)) return Results.BadRequest(new { message = "Barkod veya stok kodu gerekli." });
+            var part = await db.InventoryParts.AsNoTracking().Where(x => x.Barcode == value)
+                .Select(x => new InventoryPartDto(x.Id, x.Sku, x.Barcode, x.Name, x.Unit, x.QuantityOnHand, x.ReorderLevel, x.CostPrice, x.SalePrice)).FirstOrDefaultAsync();
+            part ??= await db.InventoryParts.AsNoTracking().Where(x => x.Sku == value.ToUpperInvariant())
+                .Select(x => new InventoryPartDto(x.Id, x.Sku, x.Barcode, x.Name, x.Unit, x.QuantityOnHand, x.ReorderLevel, x.CostPrice, x.SalePrice)).SingleOrDefaultAsync();
+            return part is null ? Results.NotFound(new { message = "Bu kodla eşleşen parça yok. Yeni parça kartı oluşturabilir veya kodu eşleştirebilirsiniz." }) : Results.Ok(part);
+        }).RequireAuthorization("Finance");
 
         shop.MapPost("/inventory", async (InventoryPartRequest request, AppDbContext db) =>
         {
-            if (string.IsNullOrWhiteSpace(request.Sku) || string.IsNullOrWhiteSpace(request.Name) || request.CostPrice < 0 || request.SalePrice < 0 || request.InitialQuantity < 0)
+            if (string.IsNullOrWhiteSpace(request.Sku) || string.IsNullOrWhiteSpace(request.Name) || request.CostPrice < 0 || request.SalePrice < 0 || request.InitialQuantity < 0 || request.ReorderLevel < 0)
                 return Results.BadRequest(new { message = "Stok kodu, ad ve sıfırdan küçük olmayan fiyat/miktar girin." });
             var sku = request.Sku.Trim().ToUpperInvariant();
             if (await db.InventoryParts.AnyAsync(x => x.Sku == sku)) return Results.Conflict(new { message = "Bu stok kodu zaten kayıtlı." });
+            var barcode = NormalizeBarcode(request.Barcode);
+            if (barcode is not null && await db.InventoryParts.AnyAsync(x => x.Barcode == barcode)) return Results.Conflict(new { message = "Bu barkod başka bir parça kartında kayıtlı." });
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-            var part = new InventoryPart { Sku = sku, Name = request.Name.Trim(), Unit = request.Unit?.Trim(), ReorderLevel = request.ReorderLevel, CostPrice = request.CostPrice, SalePrice = request.SalePrice, QuantityOnHand = request.InitialQuantity };
+            var part = new InventoryPart { Sku = sku, Barcode = barcode, Name = request.Name.Trim(), Unit = request.Unit?.Trim(), ReorderLevel = request.ReorderLevel, CostPrice = request.CostPrice, SalePrice = request.SalePrice, QuantityOnHand = request.InitialQuantity };
             db.InventoryParts.Add(part);
             if (request.InitialQuantity > 0) db.StockMovements.Add(new StockMovement { PartId = part.Id, QuantityDelta = request.InitialQuantity, Reason = "Açılış stoku", IdempotencyKey = $"opening:{part.Id}" });
             await db.SaveChangesAsync();
             await tx.CommitAsync();
-            return Results.Created($"/api/v1/inventory/{part.Id}", new InventoryPartDto(part.Id, part.Sku, part.Name, part.Unit, part.QuantityOnHand, part.ReorderLevel, part.CostPrice, part.SalePrice));
+            return Results.Created($"/api/v1/inventory/{part.Id}", new InventoryPartDto(part.Id, part.Sku, part.Barcode, part.Name, part.Unit, part.QuantityOnHand, part.ReorderLevel, part.CostPrice, part.SalePrice));
+        }).RequireAuthorization("Finance");
+
+        shop.MapPost("/inventory/receipts", async (StockReceiptRequest request, AppDbContext db, CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.IdempotencyKey) || request.IdempotencyKey.Length > 120 || request.Lines.Count is < 1 or > 100 || request.Lines.Any(x => x.Quantity <= 0))
+                return Results.BadRequest(new { message = "Mal kabulü için anahtar ve 1–100 arası pozitif miktarlı satır gerekli." });
+            if (request.Lines.GroupBy(x => x.PartId).Any(g => g.Count() > 1))
+                return Results.BadRequest(new { message = "Aynı parça tek satırda birleştirilmelidir." });
+            var payload = string.Join("|", new[] { request.SupplierName?.Trim() ?? "", request.Reference?.Trim() ?? "" }
+                .Concat(request.Lines.OrderBy(x => x.PartId).Select(x => $"{x.PartId:N}:{x.Quantity.ToString(System.Globalization.CultureInfo.InvariantCulture)}")));
+            var payloadHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(payload)));
+            var key = request.IdempotencyKey.Trim();
+            var prior = await db.StockReceipts.AsNoTracking().SingleOrDefaultAsync(x => x.IdempotencyKey == key, ct);
+            if (prior is not null)
+                return prior.PayloadHash == payloadHash
+                    ? Results.Ok(new { receiptId = prior.Id, duplicate = true })
+                    : Results.Conflict(new { message = "Bu mal kabul anahtarı farklı içerikle daha önce kullanılmış." });
+
+            var partIds = request.Lines.Select(x => x.PartId).ToArray();
+            var parts = await db.InventoryParts.Where(x => partIds.Contains(x.Id)).ToListAsync(ct);
+            if (parts.Count != partIds.Length) return Results.BadRequest(new { message = "Satırlardan biri bu işletmede bulunmuyor." });
+
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+            var receipt = new StockReceipt
+            {
+                IdempotencyKey = key,
+                PayloadHash = payloadHash,
+                SupplierName = string.IsNullOrWhiteSpace(request.SupplierName) ? null : request.SupplierName.Trim(),
+                Reference = string.IsNullOrWhiteSpace(request.Reference) ? null : request.Reference.Trim()
+            };
+            db.StockReceipts.Add(receipt);
+            foreach (var line in request.Lines)
+            {
+                var part = parts.Single(x => x.Id == line.PartId);
+                part.QuantityOnHand += line.Quantity;
+                db.StockReceiptLines.Add(new StockReceiptLine { ReceiptId = receipt.Id, PartId = part.Id, Quantity = line.Quantity });
+                var detail = string.Join(" · ", new[] { "Mal kabulü", receipt.SupplierName, receipt.Reference }.Where(x => !string.IsNullOrWhiteSpace(x)));
+                db.StockMovements.Add(new StockMovement { PartId = part.Id, QuantityDelta = line.Quantity, Reason = detail, IdempotencyKey = $"receipt:{key}:{part.Id:N}" });
+            }
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
+            }
+            catch (DbUpdateException)
+            {
+                await tx.RollbackAsync(ct);
+                var duplicate = await db.StockReceipts.AsNoTracking().SingleOrDefaultAsync(x => x.IdempotencyKey == key, ct);
+                if (duplicate is not null && duplicate.PayloadHash == payloadHash) return Results.Ok(new { receiptId = duplicate.Id, duplicate = true });
+                throw;
+            }
+            return Results.Ok(new { receiptId = receipt.Id, duplicate = false });
         }).RequireAuthorization("Finance");
 
         shop.MapPost("/inventory/{id:guid}/adjustments", async (Guid id, StockAdjustmentRequest request, AppDbContext db) =>
@@ -191,6 +256,8 @@ public static class OperationsEndpoints
         }).RequireAuthorization("Finance");
     }
 
+    private static string? NormalizeBarcode(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
     private static DateOnly LocalDate(DateTimeOffset value) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(value, TimeZoneInfo.FindSystemTimeZoneById("Europe/Istanbul")).DateTime);
     private static DateTimeOffset LocalStart(DateOnly date)
     {
@@ -200,10 +267,12 @@ public static class OperationsEndpoints
     }
 }
 
-public sealed record InventoryPartDto(Guid Id, string Sku, string Name, string? Unit, decimal QuantityOnHand, decimal ReorderLevel, decimal CostPrice, decimal SalePrice);
-public sealed record InventoryCatalogDto(Guid Id, string Sku, string Name, string? Unit, decimal QuantityOnHand, decimal SalePrice);
-public sealed record InventoryPartRequest(string Sku, string Name, string? Unit, decimal InitialQuantity, decimal ReorderLevel, decimal CostPrice, decimal SalePrice);
+public sealed record InventoryPartDto(Guid Id, string Sku, string? Barcode, string Name, string? Unit, decimal QuantityOnHand, decimal ReorderLevel, decimal CostPrice, decimal SalePrice);
+public sealed record InventoryCatalogDto(Guid Id, string Sku, string? Barcode, string Name, string? Unit, decimal QuantityOnHand, decimal SalePrice);
+public sealed record InventoryPartRequest(string Sku, string Name, string? Unit, decimal InitialQuantity, decimal ReorderLevel, decimal CostPrice, decimal SalePrice, string? Barcode = null);
 public sealed record StockAdjustmentRequest(decimal QuantityDelta, string Reason, string IdempotencyKey);
+public sealed record StockReceiptRequest(string IdempotencyKey, List<StockReceiptLineRequest> Lines, string? SupplierName, string? Reference);
+public sealed record StockReceiptLineRequest(Guid PartId, decimal Quantity);
 public sealed record AppointmentRequest(Guid CustomerId, Guid VehicleId, DateTimeOffset StartsAt, string Reason);
 public sealed record AppointmentStatusRequest(string Status);
 public sealed record CashEntryRequest(string Type, string Category, string Description, decimal Amount, DateOnly? EntryDate, Guid? WorkOrderId);

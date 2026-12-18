@@ -1,0 +1,12 @@
+.git
+.env
+.dotnet-cli
+**/bin/
+**/obj/
+**/node_modules/
+**/dist/
+data/
+*.user
+*.suo
+*.log
+*.tsbuildinfo

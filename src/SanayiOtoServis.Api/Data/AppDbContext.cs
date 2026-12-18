@@ -19,6 +19,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
     public DbSet<CustomerVehicle> CustomerVehicles => Set<CustomerVehicle>();
     public DbSet<WorkOrder> WorkOrders => Set<WorkOrder>();
     public DbSet<WorkOrderLine> WorkOrderLines => Set<WorkOrderLine>();
+    public DbSet<WorkOrderQualityCheckItem> WorkOrderQualityCheckItems => Set<WorkOrderQualityCheckItem>();
     public DbSet<WorkOrderStatusChange> WorkOrderStatusChanges => Set<WorkOrderStatusChange>();
     public DbSet<SharedServiceRecord> SharedServiceRecords => Set<SharedServiceRecord>();
     public DbSet<WorkOrderDocument> WorkOrderDocuments => Set<WorkOrderDocument>();
@@ -26,6 +27,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
     public DbSet<Appointment> Appointments => Set<Appointment>();
     public DbSet<InventoryPart> InventoryParts => Set<InventoryPart>();
     public DbSet<StockMovement> StockMovements => Set<StockMovement>();
+    public DbSet<StockReceipt> StockReceipts => Set<StockReceipt>();
+    public DbSet<StockReceiptLine> StockReceiptLines => Set<StockReceiptLine>();
     public DbSet<CashEntry> CashEntries => Set<CashEntry>();
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
     public DbSet<BillingPeriod> BillingPeriods => Set<BillingPeriod>();
@@ -46,9 +49,16 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
         b.Entity<VehiclePlateHistory>().HasIndex(x => new { x.Plate, x.ValidTo }).IsUnique().HasFilter("\"ValidTo\" IS NULL");
         b.Entity<PortalInvite>().HasIndex(x => x.TokenHash).IsUnique();
         b.Entity<WorkOrder>().HasIndex(x => new { x.TenantId, x.Number }).IsUnique();
+        b.Entity<WorkOrderQualityCheckItem>().HasIndex(x => new { x.TenantId, x.WorkOrderId, x.Code }).IsUnique();
+        b.Entity<WorkOrderQualityCheckItem>().HasOne<WorkOrder>().WithMany().HasForeignKey(x => x.WorkOrderId).OnDelete(DeleteBehavior.Cascade);
         b.Entity<InventoryPart>().HasIndex(x => new { x.TenantId, x.Sku }).IsUnique();
+        b.Entity<InventoryPart>().HasIndex(x => new { x.TenantId, x.Barcode }).IsUnique().HasFilter("\"Barcode\" IS NOT NULL");
         b.Entity<StockMovement>().HasIndex(x => new { x.TenantId, x.WorkOrderLineId }).IsUnique();
         b.Entity<StockMovement>().HasIndex(x => new { x.TenantId, x.IdempotencyKey }).IsUnique();
+        b.Entity<StockReceipt>().HasIndex(x => new { x.TenantId, x.IdempotencyKey }).IsUnique();
+        b.Entity<StockReceiptLine>().HasIndex(x => new { x.TenantId, x.ReceiptId, x.PartId }).IsUnique();
+        b.Entity<StockReceiptLine>().HasOne<StockReceipt>().WithMany().HasForeignKey(x => x.ReceiptId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<StockReceiptLine>().HasOne<InventoryPart>().WithMany().HasForeignKey(x => x.PartId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<BillingPeriod>().HasIndex(x => new { x.TenantId, x.IdempotencyKey }).IsUnique();
         b.Entity<Invoice>().HasIndex(x => x.Number).IsUnique();
         b.Entity<Payment>().HasIndex(x => x.IdempotencyKey).IsUnique();
@@ -80,6 +90,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
         b.Entity<InventoryPart>().Property(x => x.CostPrice).HasPrecision(14, 2);
         b.Entity<InventoryPart>().Property(x => x.SalePrice).HasPrecision(14, 2);
         b.Entity<StockMovement>().Property(x => x.QuantityDelta).HasPrecision(14, 3);
+        b.Entity<StockReceiptLine>().Property(x => x.Quantity).HasPrecision(14, 3);
         b.Entity<CashEntry>().Property(x => x.Amount).HasPrecision(14, 2);
         b.Entity<BillingPeriod>().Property(x => x.Amount).HasPrecision(14, 2);
         b.Entity<Invoice>().Property(x => x.Amount).HasPrecision(14, 2);

@@ -120,6 +120,17 @@ public sealed class WorkOrder : TenantEntity
     public List<WorkOrderLine> Lines { get; set; } = [];
 }
 
+public sealed class WorkOrderQualityCheckItem : TenantEntity
+{
+    public Guid WorkOrderId { get; set; }
+    public string Code { get; set; } = "";
+    public string Label { get; set; } = "";
+    public string Result { get; set; } = "Pending";
+    public string? Note { get; set; }
+    public Guid? CheckedByUserId { get; set; }
+    public DateTimeOffset? CheckedAt { get; set; }
+}
+
 public sealed class WorkOrderLine : TenantEntity
 {
     public Guid WorkOrderId { get; set; }
@@ -184,6 +195,7 @@ public sealed class Appointment : TenantEntity
 public sealed class InventoryPart : TenantEntity
 {
     public string Sku { get; set; } = "";
+    public string? Barcode { get; set; }
     public string Name { get; set; } = "";
     public string? Unit { get; set; }
     public decimal QuantityOnHand { get; set; }
@@ -201,6 +213,22 @@ public sealed class StockMovement : TenantEntity
     public string Reason { get; set; } = "";
     public string? IdempotencyKey { get; set; }
 }
+
+public sealed class StockReceipt : TenantEntity
+{
+    public string IdempotencyKey { get; set; } = "";
+    public string PayloadHash { get; set; } = "";
+    public string? SupplierName { get; set; }
+    public string? Reference { get; set; }
+}
+
+public sealed class StockReceiptLine : TenantEntity
+{
+    public Guid ReceiptId { get; set; }
+    public Guid PartId { get; set; }
+    public decimal Quantity { get; set; }
+}
+
 
 public sealed class CashEntry : TenantEntity
 {
