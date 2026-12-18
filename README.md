@@ -162,6 +162,7 @@ Migration'lar idempotenttir; yine de her sürüm öncesi yedek ve staging geri y
 - Servis, plaka/VIN ile anında iş emri açabilir; araç sahibi henüz hesap açmamış olabilir.
 - İş emri detayından veya hızlı kabul sonucundan 7 gün geçerli, tek kullanımlık sahiplenme bağlantısı üretilir.
 - Bağlantı e-posta ile sınırlandırılabilir. Araç sahibi yeni hesap açabilir veya mevcut hesabıyla giriş yapıp aracı hesabına bağlayabilir.
+- Hesap açıldığında plaka ile hızlı kabulde "Araç Sahibi" olarak oluşturulan müşteri kaydı, hesabın ad soyad ve e-posta bilgileriyle güncellenir; gerçek ad ve firma kayıtları korunur. Daha önce sahiplenilmiş placeholder kayıtlar için veri göçü uygulanır.
 - Sahiplenme sonrası araç, portalda görünür; servis geçmişi için 1/7/30/90 gün veya süresiz paylaşım izni verilebilir, belge paylaşımı ayrıca seçilir.
 - Servis içi notlar, maliyetler ve diğer müşterilerin bilgileri portal DTO'larına dahil edilmez.
 

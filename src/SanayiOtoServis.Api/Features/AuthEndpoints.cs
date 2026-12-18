@@ -184,6 +184,15 @@ public static class AuthEndpoints
         if (!await db.Vehicles.AnyAsync(x => x.Id == invite.VehicleId)) return "Araç kaydı bulunamadı.";
 
         if (string.IsNullOrWhiteSpace(customer.Email)) customer.Email = email;
+        // Plate-first intake creates a placeholder customer ("Araç Sahibi") because the owner
+        // has not identified themselves yet. Once the invite is redeemed, replace that
+        // placeholder with the account's real name so the work order and customer list are
+        // immediately meaningful to the shop. Real names and company records are preserved.
+        if (IsPlaceholderCustomerName(customer) && !string.IsNullOrWhiteSpace(user.FirstName) && !string.IsNullOrWhiteSpace(user.LastName))
+        {
+            customer.FirstName = user.FirstName.Trim();
+            customer.LastName = user.LastName.Trim();
+        }
         if (!await db.VehicleOwnerships.AnyAsync(x => x.VehicleId == invite.VehicleId && x.UserId == user.Id && x.ValidTo == null))
             db.VehicleOwnerships.Add(new VehicleOwnership { VehicleId = invite.VehicleId, UserId = user.Id, VerificationSource = "VerifiedShopInvite" });
         invite.RedeemedAt = DateTimeOffset.UtcNow;
@@ -198,6 +207,15 @@ public static class AuthEndpoints
             Reason = "Araç sahibi davet bağlantısıyla aracı ve servis geçmişini sahiplendi."
         });
         return null;
+    }
+
+    private static bool IsPlaceholderCustomerName(Customer customer)
+    {
+        if (!string.IsNullOrWhiteSpace(customer.CompanyName)) return false;
+        var firstName = customer.FirstName.Trim();
+        var lastName = customer.LastName.Trim();
+        return string.Equals(lastName, "Sahibi", StringComparison.OrdinalIgnoreCase)
+            || (firstName.Length == 0 && lastName.Length == 0);
     }
 
     public static async Task SignIn(HttpContext http, UserAccount user, string role, Guid? tenantId, string membershipRole = "", bool platformOwner = false, Guid? supportActorId = null, bool clearSupportReturn = true)

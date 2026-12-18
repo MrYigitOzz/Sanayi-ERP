@@ -1492,7 +1492,7 @@ function InstantIntakeModal({ close, act, onCreated, vehicles, customers }: { cl
     <div className="instant-result-head"><span className="instant-result-icon"><Check size={22} /></span><div><b>{result.plate} kabul edildi</b><small>İş emri {result.number} · İlk durum: Kabul edildi</small></div></div>
     {claimUrl ? <>
       <div className="claim-link-panel">
-        <div><span className="subtle-label">ARAÇ SAHİBİ BAĞLANTISI</span><p>Bu bağlantı 7 gün geçerlidir ve tek kullanımlıdır. Araç sahibi hesap açarak aracı ve servis geçmişini sahiplenebilir.</p></div>
+        <div><span className="subtle-label">ARAÇ SAHİBİ BAĞLANTISI</span><p>Bu bağlantı 7 gün geçerlidir ve tek kullanımlıdır. Araç sahibi hesap açarak aracı ve servis geçmişini sahiplenebilir; müşteri kaydındaki ad soyad ve e-posta bilgileri hesabıyla güncellenir.</p></div>
         <code>{claimUrl}</code>
         <div className="claim-link-actions"><CopyButton value={claimUrl} label="Bağlantıyı kopyala" copiedLabel="Bağlantı kopyalandı ✓" className="button button-primary" />{result.claimEmailRequired && <small>Bağlantı {result.customerEmail} e-postasına bağlı. Araç sahibi bu e-postayla giriş yapmalıdır.</small>}</div>
       </div>
@@ -2290,7 +2290,7 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, tec
     </DetailSection>}
     <DetailSection title="Araç sahibi bağlantısı" subtitle="Tek kullanımlık, 7 gün geçerli portal daveti" icon={<UserRound size={16} />} defaultOpen={false}>
       <section className="claim-owner-panel claim-owner-inline">
-      <div className="claim-owner-head"><span className="claim-owner-icon">◎</span><div><p>Araç sahibine tek kullanımlık, 7 gün geçerli bir bağlantı verin. Hesap açtığında aracı ve servis geçmişini kendi portalında yönetir; geçmiş paylaşımını istediği an durdurur.</p></div></div>
+      <div className="claim-owner-head"><span className="claim-owner-icon">◎</span><div><p>Araç sahibine tek kullanımlık, 7 gün geçerli bir bağlantı verin. Hesap açtığında aracı ve servis geçmişini kendi portalında yönetir; müşteri kaydındaki ad soyad ve e-posta bilgileri hesabıyla güncellenir.</p></div></div>
       {claimError && <div className="form-error" role="alert">{claimError}</div>}
       {claimUrl ? <div className="claim-link-panel"><code>{claimUrl}</code><div className="claim-link-actions"><button type="button" className="button button-primary button-small" onClick={async () => { await navigator.clipboard?.writeText(claimUrl); setClaimCopied(true) }}>{claimCopied ? 'Kopyalandı ✓' : 'Bağlantıyı kopyala'}</button><button type="button" className="button button-light button-small" onClick={() => void createClaimLink()} disabled={claimBusy}>{claimBusy ? 'Oluşturuluyor…' : 'Yeni bağlantı üret'}</button></div><small>Son kullanım: {date(claimLink.expiresAt)}{claimLink.claimEmailRequired ? ` · ${claimLink.customerEmail} e-postasına bağlı` : ' · Herhangi bir e-posta ile kullanılabilir'}</small></div>
         : <button type="button" className="button button-light" onClick={() => void createClaimLink()} disabled={claimBusy}>{claimBusy ? 'Bağlantı oluşturuluyor…' : 'Araç sahibi bağlantısı oluştur'}</button>}
