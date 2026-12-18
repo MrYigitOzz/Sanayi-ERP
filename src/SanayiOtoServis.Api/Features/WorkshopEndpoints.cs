@@ -306,20 +306,34 @@ public static class WorkshopEndpoints
 
             var activePlate = await db.VehiclePlateHistories.AsNoTracking().SingleOrDefaultAsync(x => x.Plate == plate && x.ValidTo == null);
             Vehicle? vehicle = activePlate is null ? null : await db.Vehicles.SingleAsync(x => x.Id == activePlate.VehicleId);
+            var vehicleWasExisting = vehicle is not null;
 
-            Customer? customer = null;
-            if (email is not null)
-                customer = await db.Customers.SingleOrDefaultAsync(x => x.Email == email);
-            if (customer is null && vehicle is not null)
-            {
-                // Plate-only intake should attach the existing customer instead of creating a
-                // fresh placeholder record on every visit.
-                customer = await db.CustomerVehicles
+            // One vehicle can have several customers over time (family, friend, company driver).
+            // The customer typed for this visit wins over the last customer linked to the plate;
+            // plate-only intake still reuses the latest link instead of creating placeholders.
+            var phoneDigits = new string((phone ?? "").Where(char.IsDigit).ToArray());
+            var linkedCustomers = vehicle is null
+                ? new List<Customer>()
+                : await db.CustomerVehicles
                     .Where(x => x.VehicleId == vehicle.Id)
                     .Join(db.Customers, link => link.CustomerId, candidate => candidate.Id, (link, candidate) => candidate)
                     .OrderByDescending(x => x.CreatedAt)
-                    .FirstOrDefaultAsync();
+                    .ToListAsync();
+            Customer? customer = null;
+            if (email is not null)
+                customer = await db.Customers.SingleOrDefaultAsync(x => x.Email == email);
+            if (customer is null && (!string.IsNullOrWhiteSpace(customerName) || phoneDigits.Length >= 7))
+            {
+                customer = linkedCustomers.FirstOrDefault(candidate =>
+                    (phoneDigits.Length >= 7 && new string((candidate.Phone ?? "").Where(char.IsDigit).ToArray()) == phoneDigits) ||
+                    (!string.IsNullOrWhiteSpace(customerName) && string.Equals(
+                        $"{candidate.FirstName} {candidate.LastName}".Trim(),
+                        customerName,
+                        StringComparison.OrdinalIgnoreCase)));
             }
+            if (customer is null && string.IsNullOrWhiteSpace(customerName) && phoneDigits.Length < 7)
+                customer = linkedCustomers.FirstOrDefault();
+            var newCustomer = customer is null;
             if (customer is null)
             {
                 var parts = string.IsNullOrWhiteSpace(customerName)
@@ -363,6 +377,17 @@ public static class WorkshopEndpoints
             }
             if (!await db.CustomerVehicles.AnyAsync(x => x.CustomerId == customer.Id && x.VehicleId == vehicle.Id))
                 db.CustomerVehicles.Add(new CustomerVehicle { CustomerId = customer.Id, VehicleId = vehicle.Id });
+            if (vehicleWasExisting && newCustomer)
+                db.AuditEvents.Add(new AuditEvent
+                {
+                    TenantId = scope.TenantId,
+                    UserId = scope.UserId,
+                    EntityType = "Vehicle",
+                    EntityId = vehicle.Id,
+                    FieldName = "CustomerLink",
+                    AfterValue = customer.Name,
+                    Reason = "Aynı plaka bu ziyarette farklı bir müşteri adına kabul edildi; önceki müşteri kaydı korundu."
+                });
 
             var previousMileage = await db.VehicleMileageReadings.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.VehicleId == vehicle.Id).OrderByDescending(x => x.CreatedAt).Select(x => (int?)x.Mileage).FirstOrDefaultAsync();

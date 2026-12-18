@@ -274,20 +274,165 @@ public static class OperationsEndpoints
         {
             var subscription = await db.Subscriptions.OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
             if (subscription is null) return Results.NotFound();
-            var invoiceRows = await db.Invoices.AsNoTracking().OrderByDescending(x => x.IssuedAt).Take(24)
-                .Select(x => new { x.Id, x.Number, x.Amount, x.Currency, status = x.Status.ToString(), x.IssuedAt, x.DueAt }).ToListAsync();
+            var now = DateTimeOffset.UtcNow;
+            var invoiceRows = await db.Invoices.AsNoTracking().OrderByDescending(x => x.DueAt).Take(48)
+                .Select(x => new { x.Id, x.Number, x.BillingPeriodId, x.Amount, x.Currency, x.PlanCode, status = x.Status.ToString(), x.IssuedAt, x.DueAt }).ToListAsync();
             var invoiceIds = invoiceRows.Select(x => x.Id).ToList();
             var payments = await db.Payments.AsNoTracking().Where(x => invoiceIds.Contains(x.InvoiceId)).ToListAsync();
             var paymentIds = payments.Select(x => x.Id).ToList();
             var attempts = await db.PaymentAttempts.AsNoTracking().Where(x => paymentIds.Contains(x.PaymentId)).OrderByDescending(x => x.AttemptNumber).ToListAsync();
+            var periods = await db.BillingPeriods.AsNoTracking().Where(x => x.SubscriptionId == subscription.Id).ToDictionaryAsync(x => x.Id);
             var invoices = invoiceRows.Select(invoice =>
             {
                 var payment = payments.FirstOrDefault(x => x.InvoiceId == invoice.Id);
                 var attempt = payment is null ? null : attempts.FirstOrDefault(x => x.PaymentId == payment.Id);
-                return new { invoice.Id, invoice.Number, invoice.Amount, invoice.Currency, invoice.status, invoice.IssuedAt, invoice.DueAt, paymentStatus = payment?.Status.ToString(), checkoutUrl = attempt?.CheckoutUrl };
+                return new { invoice.Id, invoice.Number, invoice.Amount, invoice.Currency, invoice.status, invoice.PlanCode, invoice.IssuedAt, invoice.DueAt, paymentStatus = payment?.Status.ToString(), checkoutUrl = attempt?.CheckoutUrl };
             }).ToList();
-            return Results.Ok(new { subscription.Status, subscription.PlanCode, planName = SubscriptionPlans.NameOf(subscription.PlanCode), subscription.BaseMonthlyPrice, subscription.MonthlyPrice, subscription.Currency, subscription.TrialStartsAt, subscription.TrialEndsAt, renewalDay = 5, graceDays = 3, invoices });
+
+            // The schedule combines the free trial, issued invoices and the next forecast periods so
+            // the business can see what will be charged before the billing worker creates the invoice.
+            var schedule = new List<object>();
+            var currentPlanName = SubscriptionPlans.NameOf(subscription.PlanCode) ?? "Abonelik";
+            var trialStart = LocalDate(subscription.TrialStartsAt);
+            var trialEnd = LocalDate(subscription.TrialEndsAt);
+            schedule.Add(new
+            {
+                key = "trial", kind = "trial", invoiceId = (Guid?)null, number = (string?)null,
+                planCode = subscription.PlanCode, planName = currentPlanName,
+                periodStart = (DateOnly?)trialStart, periodEnd = (DateOnly?)trialEnd,
+                dueAt = (DateTimeOffset?)null, amount = 0m, currency = subscription.Currency,
+                status = "Trial", statusLabel = "Deneme", isFree = true, checkoutUrl = (string?)null
+            });
+
+            var orderedInvoices = invoiceRows.OrderBy(x => x.DueAt).ToList();
+            foreach (var invoice in orderedInvoices)
+            {
+                var period = periods.GetValueOrDefault(invoice.BillingPeriodId);
+                var invoicePlanCode = string.IsNullOrWhiteSpace(invoice.PlanCode) ? subscription.PlanCode : invoice.PlanCode;
+                var overdue = invoice.status == "Open" && invoice.DueAt < now;
+                var invoicePayment = payments.FirstOrDefault(x => x.InvoiceId == invoice.Id);
+                var invoiceAttempt = invoicePayment is null ? null : attempts.FirstOrDefault(x => x.PaymentId == invoicePayment.Id);
+                schedule.Add(new
+                {
+                    key = $"invoice:{invoice.Id}", kind = "invoice", invoiceId = (Guid?)invoice.Id, number = (string?)invoice.Number,
+                    planCode = invoicePlanCode, planName = SubscriptionPlans.NameOf(invoicePlanCode) ?? currentPlanName,
+                    periodStart = (DateOnly?)(period?.StartsOn), periodEnd = (DateOnly?)(period?.EndsOn),
+                    dueAt = (DateTimeOffset?)invoice.DueAt, amount = invoice.Amount, currency = invoice.Currency,
+                    status = invoice.status, checkoutUrl = invoiceAttempt?.CheckoutUrl,
+                    statusLabel = invoice.status switch
+                    {
+                        "Paid" => "Ödendi",
+                        "Void" => "İptal",
+                        "Uncollectible" => "Tahsil edilemedi",
+                        "Draft" => "Taslak",
+                        _ => overdue ? "Gecikmiş" : "Ödenecek"
+                    },
+                    isFree = false
+                });
+            }
+
+            if (subscription.Status != SubscriptionStatus.Cancelled && subscription.MonthlyPrice > 0)
+            {
+                var firstPeriod = orderedInvoices.Count == 0;
+                DateOnly cursor;
+                if (firstPeriod) cursor = trialEnd;
+                else
+                {
+                    var lastInvoice = orderedInvoices[^1];
+                    var lastPeriod = periods.GetValueOrDefault(lastInvoice.BillingPeriodId);
+                    cursor = lastPeriod?.EndsOn ?? LocalDate(lastInvoice.DueAt);
+                }
+
+                var due = firstPeriod ? FirstDueDate(subscription.TrialEndsAt) : NextFifth(cursor);
+                var start = cursor;
+                var end = due == start ? NextFifth(due) : due;
+                if (end == start) end = NextFifth(end);
+                var amount = subscription.MonthlyPrice;
+                if (firstPeriod && start.Day != 5)
+                {
+                    var previousFifth = PreviousFifth(end);
+                    var cycleDays = Math.Max(1, end.DayNumber - previousFifth.DayNumber);
+                    var remainingDays = Math.Max(0, end.DayNumber - start.DayNumber);
+                    amount = Math.Round(subscription.MonthlyPrice * remainingDays / cycleDays, 2, MidpointRounding.AwayFromZero);
+                }
+                schedule.Add(new
+                {
+                    key = $"upcoming:{start:yyyyMMdd}", kind = "upcoming", invoiceId = (Guid?)null, number = (string?)null,
+                    planCode = subscription.PlanCode, planName = currentPlanName,
+                    periodStart = (DateOnly?)start, periodEnd = (DateOnly?)end,
+                    dueAt = (DateTimeOffset?)EndOfIstanbulDay(due), amount, currency = subscription.Currency,
+                    status = "Upcoming", statusLabel = "Planlandı", isFree = false, checkoutUrl = (string?)null
+                });
+                for (var i = 0; i < 5; i++)
+                {
+                    start = end;
+                    due = NextFifth(start);
+                    end = due;
+                    schedule.Add(new
+                    {
+                        key = $"upcoming:{start:yyyyMMdd}", kind = "upcoming", invoiceId = (Guid?)null, number = (string?)null,
+                        planCode = subscription.PlanCode, planName = currentPlanName,
+                        periodStart = (DateOnly?)start, periodEnd = (DateOnly?)end,
+                        dueAt = (DateTimeOffset?)EndOfIstanbulDay(due), amount = subscription.MonthlyPrice, currency = subscription.Currency,
+                        status = "Upcoming", statusLabel = "Planlandı", isFree = false, checkoutUrl = (string?)null
+                    });
+                }
+            }
+
+            return Results.Ok(new
+            {
+                subscription.Status, subscription.PlanCode, planName = currentPlanName,
+                subscription.BaseMonthlyPrice, subscription.MonthlyPrice, subscription.Currency,
+                subscription.TrialStartsAt, subscription.TrialEndsAt, renewalDay = 5, graceDays = 3,
+                plans = SubscriptionPlans.All, invoices, schedule
+            });
         }).RequireAuthorization("Finance");
+
+        shop.MapPost("/billing/plan", async (ChangePlanRequest request, AppDbContext db, TenantScope scope) =>
+        {
+            var plan = SubscriptionPlans.Find(request.PlanCode);
+            if (plan is null) return Results.BadRequest(new { message = "Seçilen abonelik planı geçersiz." });
+            var subscription = await db.Subscriptions.OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
+            if (subscription is null) return Results.NotFound();
+            if (subscription.Status == SubscriptionStatus.Cancelled)
+                return Results.Conflict(new { message = "İptal edilmiş aboneliğin planı değiştirilemez." });
+
+            var previousPlan = subscription.PlanCode;
+            if (!string.Equals(previousPlan, plan.Code, StringComparison.OrdinalIgnoreCase))
+            {
+                // Keep the absolute special discount the platform granted when the business was
+                // created; only the plan list price changes. This avoids silently removing a
+                // negotiated price when the owner upgrades or downgrades. Legacy rows may still
+                // have BaseMonthlyPrice = 0; fall back to the current catalog price so a comped
+                // subscription stays comped after the change.
+                var previousListPrice = subscription.BaseMonthlyPrice > 0
+                    ? subscription.BaseMonthlyPrice
+                    : SubscriptionPlans.Find(previousPlan)?.MonthlyPrice ?? 0m;
+                var discount = Math.Max(0m, previousListPrice - subscription.MonthlyPrice);
+                subscription.PlanCode = plan.Code;
+                subscription.BaseMonthlyPrice = plan.MonthlyPrice;
+                subscription.MonthlyPrice = Math.Max(0m, plan.MonthlyPrice - discount);
+                db.AuditEvents.Add(new AuditEvent
+                {
+                    TenantId = scope.TenantId,
+                    UserId = scope.UserId,
+                    EntityType = "Subscription",
+                    EntityId = subscription.Id,
+                    FieldName = "Plan",
+                    BeforeValue = previousPlan,
+                    AfterValue = plan.Code,
+                    Reason = "İşletme abonelik planını değiştirdi."
+                });
+                await db.SaveChangesAsync();
+            }
+
+            return Results.Ok(new
+            {
+                subscription.PlanCode, planName = SubscriptionPlans.NameOf(subscription.PlanCode),
+                subscription.BaseMonthlyPrice, subscription.MonthlyPrice, subscription.Currency,
+                message = "Abonelik planı güncellendi."
+            });
+        }).RequireAuthorization("Manager");
 
         shop.MapPost("/billing/invoices/{invoiceId:guid}/checkout", async (Guid invoiceId, AppDbContext db, IPaymentGateway gateway, CancellationToken ct) =>
         {
@@ -329,6 +474,25 @@ public static class OperationsEndpoints
         var local = date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
         return new DateTimeOffset(local, zone.GetUtcOffset(local)).ToUniversalTime();
     }
+    private static DateOnly FirstDueDate(DateTimeOffset trialEnd)
+    {
+        var date = LocalDate(trialEnd);
+        if (date.Day <= 5) return new DateOnly(date.Year, date.Month, 5);
+        var next = date.AddMonths(1);
+        return new DateOnly(next.Year, next.Month, 5);
+    }
+    private static DateOnly NextFifth(DateOnly from) => from.Day < 5
+        ? new DateOnly(from.Year, from.Month, 5)
+        : new DateOnly(from.AddMonths(1).Year, from.AddMonths(1).Month, 5);
+    private static DateOnly PreviousFifth(DateOnly from) => from.Day > 5
+        ? new DateOnly(from.Year, from.Month, 5)
+        : new DateOnly(from.AddMonths(-1).Year, from.AddMonths(-1).Month, 5);
+    private static DateTimeOffset EndOfIstanbulDay(DateOnly date)
+    {
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Istanbul");
+        var local = date.ToDateTime(new TimeOnly(23, 59, 59), DateTimeKind.Unspecified);
+        return new DateTimeOffset(local, zone.GetUtcOffset(local));
+    }
 }
 
 public sealed record InventoryPartDto(Guid Id, string Sku, string? Barcode, string Name, string? Unit, decimal QuantityOnHand, decimal ReorderLevel, decimal CostPrice, decimal SalePrice);
@@ -337,6 +501,7 @@ public sealed record InventoryPartRequest(string Sku, string Name, string? Unit,
 public sealed record StockAdjustmentRequest(decimal QuantityDelta, string Reason, string IdempotencyKey);
 public sealed record StockReceiptRequest(string IdempotencyKey, List<StockReceiptLineRequest> Lines, string? SupplierName, string? Reference);
 public sealed record StockReceiptLineRequest(Guid PartId, decimal Quantity);
+public sealed record ChangePlanRequest(string? PlanCode);
 public sealed record AppointmentRequest(Guid CustomerId, Guid VehicleId, DateTimeOffset StartsAt, string Reason);
 public sealed record AppointmentStatusRequest(string Status);
 public sealed record AppointmentSettingsDto(string OpenTime, string CloseTime, int SlotMinutes, int CapacityPerSlot, string WorkingDays);

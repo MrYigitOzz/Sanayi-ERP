@@ -146,6 +146,14 @@ Migration'lar idempotenttir; yine de her sürüm öncesi yedek ve staging geri y
 - Platform sahibi başka bir platform sahibinin parolasını göremez/sıfırlayamaz.
 - Parolalar hiçbir zaman log'a, tarayıcı `localStorage`'ına veya API yanıtı dışındaki bir yere yazılmaz. Geçici parolayı kopyaladıktan sonra güvenli kanaldan iletin.
 
+## Denetim kayıtları
+
+- Kritik işlemler PostgreSQL'deki `AuditEvents` tablosuna yazılır. Her kayıt zaman, işletme (`TenantId`), kullanıcı, varlık türü/kimliği, alan adı, önceki/yeni değer ve gerekçe alanlarını taşır.
+- Platform düzeyindeki işlemler `TenantId = null` ile tutulur; işletme işlemleri ilgili işletmeye bağlanır.
+- Kayıtlar sunucu tarafında; parola görüntüleme/sıfırlama, destek girişi, abonelik planı değişikliği, iş emri durumu ve müşteri/araç düzenlemeleri sırasında oluşturulur. Uygulama arayüzünden silinemez.
+- Platform sahibi, **İşletme yönetimi → Denetim kaydı** ekranından son 200 kaydı görüntüleyebilir ve işletmeye göre filtreleyebilir. `GET /api/v1/platform/audit` ucu yalnızca `PlatformOwner` yetkisiyle açıktır.
+- Saklama süresi ve yedekleme PostgreSQL yedek politikasına bağlıdır; üretimde `AuditEvents` tablosunu diğer işletme verileriyle birlikte yedekleyin.
+
 ## Araç sahibi veri kontrolü
 
 - Servis, plaka/VIN ile anında iş emri açabilir; araç sahibi henüz hesap açmamış olabilir.
@@ -169,7 +177,7 @@ Migration'lar idempotenttir; yine de her sürüm öncesi yedek ve staging geri y
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_ENABLE_SSL` | Davet/hatırlatma e-postaları. Tanımlanmazsa iletiler outbox'ta bekler. |
 | `DOCUMENT_STORAGE_PATH`, `DATA_PROTECTION_PATH` | Özel belgeler ve anahtar halkası için kalıcı disk dizinleri. Compose `./data` altını bağlar. |
 
-Abonelik aylık ücreti işletme oluşturulurken seçilen planın liste fiyatı ve varsa özel indirimle belirlenir. Aylık ücreti 0 olan kayıtlarda deneme sonrasında otomatik ücret üretilmez. Ödeme sağlayıcısı bağlı değilken checkout ucu 503 döner; fatura ve ödeme denemesi kayıtları oluşur.
+Abonelik aylık ücreti işletme oluşturulurken seçilen planın liste fiyatı ve varsa özel indirimle belirlenir. Plan değişikliği bir sonraki fatura döneminden itibaren geçerlidir; işletmeye tanımlı mutlak indirim korunur, yalnızca plan liste fiyatı değişir. Aylık ücreti 0 olan kayıtlarda deneme sonrasında otomatik ücret üretilmez. Ödeme sağlayıcısı bağlı değilken checkout ucu 503 döner; fatura ve ödeme denemesi kayıtları oluşur.
 
 ## Veritabanı ve ölçekleme notları
 

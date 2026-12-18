@@ -74,6 +74,14 @@ const dateOnly = (value?: string) => {
   return Number.isNaN(parsed.getTime()) ? value : new Intl.DateTimeFormat('tr-TR', { dateStyle: 'medium' }).format(parsed)
 }
 const grantActive = (g: any) => !g.revokedAt && (!g.expiresAt || new Date(g.expiresAt).getTime() > Date.now())
+function greetingForNow(now = new Date()) {
+  const hour = now.getHours()
+  const dayKey = Math.floor(now.getTime() / 86400000)
+  if (hour >= 5 && hour < 11) return ['Günaydın, işiniz yolunda mı?', 'Günaydın, servise hoş geldiniz.'][dayKey % 2]
+  if (hour >= 11 && hour < 17) return ['İyi günler, servisiniz nasıl gidiyor?', 'İyi günler, bugünün işlerine göz atın.'][dayKey % 2]
+  if (hour >= 17 && hour < 22) return ['İyi akşamlar, günün özetine göz atın.', 'İyi akşamlar, kapanışa hazır mısınız?'][dayKey % 2]
+  return ['İyi geceler, yarının planını hazırlayın.', 'İyi geceler, servis özetiniz burada.'][dayKey % 2]
+}
 const localDateInput = (value = new Date()) => `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`
 const inDaysInput = (days: number) => localDateInput(new Date(Date.now() + days * 86400000))
 type AvailabilitySlot = { startsAt: string; label: string; remaining: number }
@@ -573,6 +581,7 @@ function ShopPage({ view, refreshKey, act, session }: { view: string; refreshKey
   const [team, setTeam] = useState<any[]>([])
   const [technicians, setTechnicians] = useState<any[]>([])
   const [teamInvite, setTeamInvite] = useState<any>(null)
+  const [greeting, setGreeting] = useState(() => greetingForNow())
   const [modal, setModal] = useState('')
   const [selectedOrder, setSelectedOrder] = useState<any>(null)
   const [search, setSearch] = useState('')
@@ -619,6 +628,11 @@ function ShopPage({ view, refreshKey, act, session }: { view: string; refreshKey
     } finally { setLoadingData(false) }
   }, [view, search, canFinance])
   useEffect(() => { void load() }, [load, refreshKey])
+  useEffect(() => {
+    const tick = () => setGreeting(greetingForNow())
+    const timer = window.setInterval(tick, 60000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   const createOrder = async (e: FormEvent<HTMLFormElement>, idempotencyKey: string) => {
     e.preventDefault()
@@ -696,7 +710,7 @@ function ShopPage({ view, refreshKey, act, session }: { view: string; refreshKey
   const pastAppointments = appointments.filter(appointment => !isUpcomingAppointment(appointment)).sort((a, b) => new Date(b.startsAt).getTime() - new Date(a.startsAt).getTime())
 
   if (view === 'overview') return <>
-    <PageHeading eyebrow={new Intl.DateTimeFormat('tr-TR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date()).toLocaleUpperCase('tr-TR')} title="Günaydın, işiniz yolunda mı?" description="Servisinizde bugün olup bitenlere hızlıca göz atın." action={<button className="button button-primary" onClick={() => setModal('new-order')}><b>＋</b> Yeni iş emri</button>} />
+    <PageHeading eyebrow={new Intl.DateTimeFormat('tr-TR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date()).toLocaleUpperCase('tr-TR')} title={greeting} description="Servisinizde bugün olup bitenlere hızlıca göz atın." action={<button className="button button-primary" onClick={() => setModal('new-order')}><b>＋</b> Yeni iş emri</button>} />
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="stats-grid"><StatCard label="Açık iş emri" value={dashboard?.openOrders ?? '—'} delta="Servisteki araçlar" icon="▤" tone="blue" /><StatCard label="Onay bekliyor" value={dashboard?.awaitingApproval ?? '—'} delta="Müşteri yanıtı gerekli" icon="◷" tone="amber" /><StatCard label="Bugün tamamlanan" value={dashboard?.completedToday ?? '—'} delta="Teslime hazır" icon="✓" tone="green" /><StatCard label="Bu ay tahsilat" value={dashboard?.monthIncome == null ? '—' : money(dashboard.monthIncome)} delta="Kayıtlı gelir" icon="₺" tone="purple" /></div>
     <div className="dashboard-grid"><div className="panel orders-panel"><div className="panel-head"><div><h2>Son iş emirleri</h2><p>Servis akışındaki güncel işler</p></div><button className="text-button" onClick={() => window.location.hash = '#orders'}>Tümünü gör <span>→</span></button></div><OrderTable orders={orders.slice(0, 6)} onOpen={id => void openOrder(id)} compact /><div className="panel-foot"><span>{orders.length} kayıt gösteriliyor</span><button className="text-button" onClick={() => setModal('new-order')}>＋ İş emri oluştur</button></div></div>
@@ -770,9 +784,23 @@ function ShopPage({ view, refreshKey, act, session }: { view: string; refreshKey
   if (view === 'billing') return <>
     <PageHeading eyebrow="İŞLETME HESABI" title="Abonelik ve faturalar" description="Deneme sürenizi, yenileme gününüzü ve SaaS faturalarınızı takip edin." />
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
-    <div className="billing-banner"><div className="billing-symbol">₺</div><div><small>ABONELİK DURUMU{billing?.planName ? ` · ${billing.planName.toLocaleUpperCase('tr-TR')}` : ''}</small><h2>{billing?.status === 'Trial' ? '30 günlük deneme sürüyor' : billing?.status === 'Active' ? 'Aboneliğiniz aktif' : billing?.status === 'ReadOnly' ? 'Ödeme gerekiyor' : 'Ödeme bekleniyor'}</h2><p>Yenileme günü her ayın 5’i · Hatırlatma ayın 1’inde · 3 gün ek süre{billing?.baseMonthlyPrice > billing?.monthlyPrice ? ` · Liste fiyatı ${money(billing.baseMonthlyPrice)}` : ''}</p></div><div className="billing-price"><strong>{money(billing?.monthlyPrice)}</strong><small>/ ay · {billing?.currency || 'TRY'}</small><ComingSoon className="billing-upgrade"><button type="button" className="button button-light button-small" disabled title="Plan yükseltme yakında kullanıma açılacak">Planı yükselt</button></ComingSoon></div></div>
-    <div className="billing-cards"><div className="panel billing-info"><span className="subtle-label">DENEME DÖNEMİ</span><h3>{date(billing?.trialEndsAt)}</h3><p>İlk 30 gün ücretsiz. Deneme 5’inden önce biterse, deneme bitişinden sonraki 5’ine kadar olan süre ilk faturada orantılı hesaplanır.</p><div className="info-line"><span>İlk hatırlatma</span><b>Ayın 1’i veya deneme bitiş günü</b></div><div className="info-line"><span>Ödeme sonrası</span><b>Ödeme doğrulanınca anında erişim</b></div></div><div className="panel invoice-panel"><div className="panel-head"><div><h2>Abonelik faturaları</h2><p>SaaS aboneliğiniz için oluşturulan kayıtlar</p></div><div className="panel-head-actions"><ComingSoon><button type="button" className="button button-light button-small" disabled>Online ödeme</button></ComingSoon><span className="count-pill">{billing?.invoices?.length || 0}</span></div></div>{billing?.invoices?.length ? <div className="invoice-list">{billing.invoices.map((i: any) => <div className="invoice-row" key={i.id}><div className="invoice-file">▤</div><div className="invoice-copy"><b>{i.number}</b><small>{date(i.issuedAt).split(' ').slice(0, 3).join(' ')}</small></div><b>{money(i.amount)}</b><span className={`invoice-status ${i.status === 'Paid' ? 'paid' : 'open'}`}>{i.status === 'Paid' ? 'Ödendi' : i.status === 'Void' ? 'İptal' : 'Açık'}</span>{i.checkoutUrl && <a className="button button-primary button-small" href={i.checkoutUrl}>Öde</a>}</div>)}</div> : <Empty title="Henüz fatura oluşmadı" body="Deneme dönemi sonrasında abonelik faturaları burada listelenecek." />}</div></div>
+    <div className="billing-banner"><div className="billing-symbol">₺</div><div><small>ABONELİK DURUMU{billing?.planName ? ` · ${billing.planName.toLocaleUpperCase('tr-TR')}` : ''}</small><h2>{billing?.status === 'Trial' ? '30 günlük deneme sürüyor' : billing?.status === 'Active' ? 'Aboneliğiniz aktif' : billing?.status === 'ReadOnly' ? 'Ödeme gerekiyor' : billing?.status === 'Cancelled' ? 'Abonelik iptal edildi' : 'Ödeme bekleniyor'}</h2><p>Yenileme günü her ayın 5’i · Hatırlatma ayın 1’inde · 3 gün ek süre{billing?.baseMonthlyPrice > billing?.monthlyPrice ? ` · Liste fiyatı ${money(billing.baseMonthlyPrice)}` : ''}</p></div><div className="billing-price"><strong>{money(billing?.monthlyPrice)}</strong><small>/ ay · {billing?.currency || 'TRY'}</small><button type="button" className="button button-light button-small billing-plan-button" onClick={() => setModal('change-plan')} disabled={!billing || billing?.status === 'Cancelled'}>Planı değiştir</button></div></div>
+    <div className="billing-cards"><div className="panel billing-info"><span className="subtle-label">DENEME DÖNEMİ</span><h3>{date(billing?.trialEndsAt)}</h3><p>İlk 30 gün ücretsiz. Deneme 5’inden önce biterse, deneme bitişinden sonraki 5’ine kadar olan süre ilk faturada orantılı hesaplanır.</p><div className="info-line"><span>İlk hatırlatma</span><b>Ayın 1’i veya deneme bitiş günü</b></div><div className="info-line"><span>Ödeme sonrası</span><b>Ödeme doğrulanınca anında erişim</b></div></div><div className="panel invoice-panel"><div className="panel-head"><div><h2>Abonelik takvimi</h2><p>Deneme, kesilmiş faturalar ve yaklaşan dönemler</p></div><div className="panel-head-actions"><ComingSoon><button type="button" className="button button-light button-small" disabled>Online ödeme</button></ComingSoon><span className="count-pill">{billing?.schedule?.length || 0}</span></div></div>{billing?.schedule?.length ? <div className="invoice-list">{billing.schedule.map((row: any) => {
+      const statusClass = row.status === 'Paid' ? 'paid' : row.status === 'Trial' ? 'trial' : row.status === 'Upcoming' ? 'scheduled' : row.status === 'Void' || row.status === 'Uncollectible' ? 'void' : 'open'
+      return <div className={`invoice-row schedule-row ${row.kind}`} key={row.key}>
+        <div className="invoice-file">{row.kind === 'trial' ? '★' : row.kind === 'upcoming' ? '◷' : '▤'}</div>
+        <div className="invoice-copy"><b>{row.planName}{row.kind === 'trial' ? ' · Deneme' : ''}</b><small>{row.periodStart ? `${dateOnly(row.periodStart)} – ${dateOnly(row.periodEnd)}` : 'Dönem bilgisi yok'}{row.number ? ` · ${row.number}` : ''}</small><small>{row.dueAt ? `Son ödeme ${dateOnly(row.dueAt)}` : row.isFree ? 'İlk 30 gün ücretsiz' : 'Henüz faturalanmadı'}</small></div>
+        <b>{row.isFree ? 'Ücretsiz' : money(row.amount)}</b>
+        <span className={`invoice-status ${statusClass}`}>{row.statusLabel}</span>
+        {row.checkoutUrl && <a className="button button-primary button-small" href={row.checkoutUrl}>Öde</a>}
+      </div>
+    })}</div> : <Empty title="Henüz fatura oluşmadı" body="Deneme dönemi ve sonraki abonelik faturaları burada listelenecek." />}</div></div>
     <div className="coming-soon-note"><span className="coming-soon-ribbon">Yakında</span><div className="inline-note"><span>i</span> Resmî e-Fatura/e-Arşiv sağlayıcısı ve kesim kuralları muhasebeciyle doğrulanana kadar bu ekran SaaS abonelik kayıtlarını gösterir. Servis müşterilerine kesilen belgelerden ayrıdır.</div></div>
+    {modal === 'change-plan' && billing && <ChangePlanModal billing={billing} close={() => setModal('')} onSubmit={async planCode => {
+      const saved = await act(() => api('/billing/plan', json({ planCode })), 'Abonelik planı güncellendi.')
+      if (saved) { setModal(''); await load() }
+      return saved
+    }} />}
   </>
   if (view === 'team') return <>
     <PageHeading eyebrow="İŞLETME ERİŞİMİ" title="Ekip yönetimi" description="Her çalışana ayrı hesap verin; rolü gerektiğinde değiştirin veya erişimi kapatın." action={<button className="button button-primary" onClick={() => setModal('team-invite')}>＋ Ekip üyesi davet et</button>} />
@@ -838,6 +866,76 @@ function CreateBusinessModal({ close, plans, onCreate }: { close: () => void; pl
   </form></Modal>
 }
 
+function ChangePlanModal({ billing, close, onSubmit }: { billing: any; close: () => void; onSubmit: (code: string) => Promise<boolean> }) {
+  const plans: PlatformPlan[] = billing?.plans?.length ? billing.plans : fallbackPlatformPlans
+  const currentCode = String(billing?.planCode || '')
+  const currentDiscount = Math.max(0, Number(billing?.baseMonthlyPrice || 0) - Number(billing?.monthlyPrice || 0))
+  const [selectedCode, setSelectedCode] = useState(currentCode || plans[0]?.code || '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const selected = plans.find(plan => plan.code === selectedCode)
+  const selectedPrice = Math.max(0, Number(selected?.monthlyPrice || 0) - currentDiscount)
+  const submit = async () => {
+    if (!selected || busy) return
+    if (selected.code === currentCode) { close(); return }
+    setBusy(true); setError('')
+    const saved = await onSubmit(selected.code)
+    if (!saved) setError('Plan değiştirilemedi. Yetkinizi kontrol edip tekrar deneyin.')
+    setBusy(false)
+  }
+  return <Modal title="Abonelik planını değiştir" close={close} wide><div className="modal-form">
+    <div className="inline-note"><span>i</span> Plan değişikliği bir sonraki fatura döneminden itibaren geçerli olur. Geçmiş faturalar ve ödenmiş tutarlar değişmez.</div>
+    <div className="plan-picker">{plans.map(plan => <button type="button" key={plan.code} className={`plan-option${plan.code === selectedCode ? ' selected' : ''}`} onClick={() => { setSelectedCode(plan.code); setError('') }}>
+      <span className="plan-option-top"><b>{plan.name}</b>{plan.code === selectedCode && <span className="plan-check">✓</span>}</span>
+      <strong>{money(Math.max(0, Number(plan.monthlyPrice) - currentDiscount))}<small>/ay</small></strong>
+      <small>{plan.description}</small>
+      {plan.code === currentCode && <span className="plan-current-tag">Mevcut plan</span>}
+    </button>)}</div>
+    <div className="plan-price-summary">
+      <div><span>Mevcut plan</span><b>{billing?.planName || currentCode || '—'}</b></div>
+      <div><span>Yeni plan</span><b>{selected?.name || '—'}</b></div>
+      <div><span>Aylık uygulanacak ücret</span><b>{money(selectedPrice)}</b></div>
+      {currentDiscount > 0 && <div className="plan-discount"><span>Korunan özel indirim</span><b>−{money(currentDiscount)} / ay</b></div>}
+    </div>
+    {currentDiscount > 0 && <div className="inline-note"><span>i</span> İşletmenize tanımlı aylık {money(currentDiscount)} özel indirim yeni plana da uygulanır.</div>}
+    {error && <div className="form-error" role="alert">{error}</div>}
+    <div className="modal-actions"><button type="button" className="button button-light" onClick={close} disabled={busy}>Vazgeç</button><button type="button" className="button button-primary" onClick={() => void submit()} disabled={busy || !selected || selected.code === currentCode}>{busy ? 'Güncelleniyor…' : selected?.code === currentCode ? 'Mevcut plan' : 'Planı değiştir'}</button></div>
+  </div></Modal>
+}
+
+function AuditLogPanel({ businesses, initialTenantId, onClose }: { businesses: any[]; initialTenantId?: string; onClose: () => void }) {
+  const [tenantId, setTenantId] = useState(initialTenantId || '')
+  const [events, setEvents] = useState<any[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const load = useCallback(async () => {
+    setLoading(true); setError('')
+    try {
+      const query = new URLSearchParams({ limit: '200' })
+      if (tenantId) query.set('tenantId', tenantId)
+      setEvents(await api<any[]>(`/platform/audit?${query.toString()}`))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Denetim kayıtları yüklenemedi.')
+      setEvents([])
+    } finally { setLoading(false) }
+  }, [tenantId])
+  useEffect(() => { void load() }, [load])
+  return <section className="panel audit-panel">
+    <div className="panel-head"><div><h2>Denetim kaydı <span className="count-pill">{events.length}</span></h2><p>PostgreSQL AuditEvents tablosundaki son kritik işlemler</p></div><div className="panel-head-actions"><label className="audit-filter">İşletme<select value={tenantId} onChange={e => setTenantId(e.target.value)} aria-label="İşletmeye göre filtrele"><option value="">Tüm işletmeler</option>{businesses.map(business => <option key={business.id} value={business.id}>{business.name}</option>)}</select></label><button type="button" className="button button-light button-small" onClick={() => void load()} disabled={loading}>↻ Yenile</button><button type="button" className="button button-light button-small" onClick={onClose}>Kapat</button></div></div>
+    <div className="audit-note"><span>i</span> Parola görüntüleme, destek girişi, plan değişikliği, iş emri durumu ve müşteri/araç düzenlemeleri burada izlenir. Kayıtlar yalnızca platform sahibi tarafından görülebilir.</div>
+    {error && <div className="form-error" role="alert">{error}</div>}
+    {loading ? <div className="platform-loading">Denetim kayıtları yükleniyor…</div> : events.length ? <div className="table-scroll"><table className="responsive-table audit-table"><thead><tr><th>ZAMAN</th><th>İŞLETME</th><th>KULLANICI</th><th>KAYIT</th><th>ALAN</th><th>DEĞİŞİM</th><th>AÇIKLAMA</th></tr></thead><tbody>{events.map(event => <tr key={event.id}>
+      <td data-label="Zaman">{date(event.changedAt)}</td>
+      <td data-label="İşletme">{event.tenantName || 'Platform'}</td>
+      <td data-label="Kullanıcı">{event.userName || 'Sistem'}</td>
+      <td data-label="Kayıt"><div className="stack-cell"><b>{event.entityType}</b><small>{String(event.entityId || '').slice(0, 8)}</small></div></td>
+      <td data-label="Alan">{event.fieldName || '—'}</td>
+      <td data-label="Değişim"><div className="audit-change">{event.beforeValue && <small>{event.beforeValue}</small>}{event.beforeValue && <span>→</span>}<b>{event.afterValue || '—'}</b></div></td>
+      <td data-label="Açıklama"><span className="audit-reason" title={event.reason || ''}>{event.reason || '—'}</span></td>
+    </tr>)}</tbody></table></div> : <Empty title="Denetim kaydı bulunamadı" body="Seçili işletme için henüz kritik bir işlem kaydedilmedi." />}
+  </section>
+}
+
 function PlatformPage({ act, session }: { act: Act; session: Session }) {
   const [businesses, setBusinesses] = useState<any[]>([])
   const [plans, setPlans] = useState<PlatformPlan[]>(fallbackPlatformPlans)
@@ -850,6 +948,7 @@ function PlatformPage({ act, session }: { act: Act; session: Session }) {
   const [modal, setModal] = useState('')
   const [credential, setCredential] = useState<any>(null)
   const [busy, setBusy] = useState(false)
+  const [auditOpen, setAuditOpen] = useState(false)
 
   const loadBusinesses = useCallback(async () => {
     setLoading(true); setLoadError('')
@@ -925,7 +1024,7 @@ function PlatformPage({ act, session }: { act: Act; session: Session }) {
   const trialCount = businesses.filter(business => business.subscription?.status === 'Trial').length
 
   return <>
-    <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="İşletme ve hesap yönetimi" description="Yeni işletmeleri siz açarsınız; geçici parolaları güvenli kanaldan iletebilir, gerektiğinde yeniden görüntüleyebilirsiniz." action={<div className="heading-actions"><button className="button button-light" onClick={() => void loadBusinesses()} disabled={loading}>↻ Yenile</button><button className="button button-primary" onClick={() => { setCredential(null); setModal('business') }}>＋ İşletme oluştur</button></div>} />
+    <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="İşletme ve hesap yönetimi" description="Yeni işletmeleri siz açarsınız; geçici parolaları güvenli kanaldan iletebilir, gerektiğinde yeniden görüntüleyebilirsiniz." action={<div className="heading-actions"><button className="button button-light" onClick={() => setAuditOpen(open => !open)}><ClipboardList size={17} /> Denetim kaydı</button><button className="button button-light" onClick={() => void loadBusinesses()} disabled={loading}>↻ Yenile</button><button className="button button-primary" onClick={() => { setCredential(null); setModal('business') }}>＋ İşletme oluştur</button></div>} />
     {loadError && <div className="form-error" role="alert">{loadError}</div>}
     <div className="stats-grid stats-three">
       <StatCard label="İşletme" value={businesses.length} delta="Platforma bağlı servisler" icon="⌂" tone="blue" />
@@ -948,12 +1047,12 @@ function PlatformPage({ act, session }: { act: Act; session: Session }) {
           <div className="panel-head"><div><h2>{selected.name} <span className="count-pill">{users.length}</span></h2><p>{selected.ownerEmail || 'Sahip e-postası yok'} · {selected.slug}</p></div><button className="button button-primary button-small" onClick={() => { setCredential(null); setModal('user') }}>＋ Kullanıcı ekle</button></div>
           <div className="platform-security-note"><span>⌘</span><p>Parolalar şifreli kasada saklanır. Görüntüleme ve sıfırlama işlemleri denetim kaydına yazılır. Destek girişi, işletme sahibinin hesabına erişir; işiniz bitince çıkış yapın.</p></div>
           {userError && <div className="form-error" role="alert">{userError}</div>}
-          {usersLoading ? <div className="platform-loading">Kullanıcılar yükleniyor…</div> : users.length ? <div className="table-scroll"><table><thead><tr><th>KULLANICI</th><th>YETKİ</th><th>MESLEK</th><th>PAROLA</th><th>İŞLEM</th></tr></thead><tbody>{users.map(user => <tr key={user.userId}>
-            <td><div className="person-cell"><div className="person-avatar">{user.displayName.slice(0, 1)}</div><div><b>{user.displayName}</b><small>{user.email}{user.isPlatformOwner ? ' · Platform sahibi' : ''}</small></div></div></td>
-            <td><span className={`role-chip role-${String(user.role).toLowerCase()}`}>{roleLabels[user.role] || user.role}</span></td>
-            <td>{user.jobTitle ? jobTitleLabels[user.jobTitle] || user.jobTitle : '—'}</td>
-            <td>{user.hasStoredPassword ? <span className="stock-state stock-ok"><i />Kasada</span> : <span className="stock-state stock-low"><i />Yok</span>}</td>
-            <td><div className="platform-row-actions">
+          {usersLoading ? <div className="platform-loading">Kullanıcılar yükleniyor…</div> : users.length ? <div className="table-scroll"><table className="responsive-table platform-users-table"><thead><tr><th>KULLANICI</th><th>YETKİ</th><th>MESLEK</th><th>PAROLA</th><th>İŞLEM</th></tr></thead><tbody>{users.map(user => <tr key={user.userId}>
+            <td data-label="Kullanıcı"><div className="person-cell"><div className="person-avatar">{user.displayName.slice(0, 1)}</div><div><b>{user.displayName}</b><small>{user.email}{user.isPlatformOwner ? ' · Platform sahibi' : ''}</small></div></div></td>
+            <td data-label="Yetki"><span className={`role-chip role-${String(user.role).toLowerCase()}`}>{roleLabels[user.role] || user.role}</span></td>
+            <td data-label="Meslek">{user.jobTitle ? jobTitleLabels[user.jobTitle] || user.jobTitle : '—'}</td>
+            <td data-label="Parola">{user.hasStoredPassword ? <span className="stock-state stock-ok"><i />Kasada</span> : <span className="stock-state stock-low"><i />Yok</span>}</td>
+            <td data-label="İşlem"><div className="platform-row-actions">
               <button type="button" className="button button-light button-small" disabled={busy || !user.hasStoredPassword} onClick={() => void revealPassword(user)}>Parolayı göster</button>
               <button type="button" className="button button-light button-small" disabled={busy} onClick={() => void resetPassword(user)}>Sıfırla</button>
               {!user.isPlatformOwner && <button type="button" className="button button-primary button-small" disabled={busy || !user.isActive} onClick={() => void supportLogin(user)}>Destek girişi</button>}
@@ -962,6 +1061,7 @@ function PlatformPage({ act, session }: { act: Act; session: Session }) {
         </>}
       </section>
     </div>
+    {auditOpen && <AuditLogPanel businesses={businesses} initialTenantId={selected?.id} onClose={() => setAuditOpen(false)} />}
     {modal === 'business' && <CreateBusinessModal close={() => setModal('')} plans={plans} onCreate={async payload => {
       let result: any
       const saved = await act(async () => { result = await api('/platform/businesses', json(payload)) }, 'İşletme ve sahip hesabı oluşturuldu.')
@@ -996,7 +1096,7 @@ function PlatformPage({ act, session }: { act: Act; session: Session }) {
 
 function OrderTable({ orders, onOpen, compact = false }: { orders: any[]; onOpen: (id: string) => void; compact?: boolean }) {
   if (!orders.length) return <Empty title="Gösterilecek iş emri yok" body="Yeni bir iş emri oluşturarak servis akışını başlatın." />
-  return <div className="table-scroll"><table><thead><tr><th>İŞ EMRİ</th><th>MÜŞTERİ / ARAÇ</th><th>GELİŞ TARİHİ</th><th>DURUM</th><th>{compact ? 'TUTAR' : 'TOPLAM'}</th><th></th></tr></thead><tbody>{orders.map(o => <tr key={o.id} onClick={() => onOpen(o.id)} className="click-row"><td><b className="order-number">{o.number}</b></td><td><div className="stack-cell"><b>{o.customer?.name || o.customer}</b><small>{o.vehicle?.plate || o.plate}{o.vehicle?.make ? ` · ${o.vehicle.make} ${o.vehicle.model || ''}` : ''}</small></div></td><td>{date(o.openedAt)}</td><td><StatusBadge value={o.status} stockWaiting={Boolean(o.stockShortages?.length)} /></td><td className="amount-cell">{money(o.total)}</td><td><button className="row-more" onClick={e => { e.stopPropagation(); onOpen(o.id) }}>···</button></td></tr>)}</tbody></table></div>
+  return <div className="table-scroll"><table className="responsive-table orders-table"><thead><tr><th>İŞ EMRİ</th><th>MÜŞTERİ / ARAÇ</th><th>GELİŞ TARİHİ</th><th>DURUM</th><th>{compact ? 'TUTAR' : 'TOPLAM'}</th><th></th></tr></thead><tbody>{orders.map(o => <tr key={o.id} onClick={() => onOpen(o.id)} className="click-row"><td data-label="İş emri"><b className="order-number">{o.number}</b></td><td data-label="Müşteri / araç"><div className="stack-cell"><b>{o.customer?.name || o.customer}</b><small>{o.vehicle?.plate || o.plate}{o.vehicle?.make ? ` · ${o.vehicle.make} ${o.vehicle.model || ''}` : ''}</small></div></td><td data-label="Geliş tarihi">{date(o.openedAt)}</td><td data-label="Durum"><StatusBadge value={o.status} stockWaiting={Boolean(o.stockShortages?.length)} /></td><td data-label={compact ? 'Tutar' : 'Toplam'} className="amount-cell">{money(o.total)}</td><td data-label="İşlem"><button className="row-more" onClick={e => { e.stopPropagation(); onOpen(o.id) }}>···</button></td></tr>)}</tbody></table></div>
 }
 
 function NewOrderModal({ close, customers, parts, onSubmit }: { close: () => void; customers: any[]; parts: any[]; onSubmit: (e: FormEvent<HTMLFormElement>) => void }) {
@@ -1131,10 +1231,10 @@ function InstantIntakeModal({ close, act, onCreated, vehicles, customers }: { cl
       <label className="quick-plate-label">Plaka
         <input className="quick-plate-input" name="plate" value={plate} onChange={e => setPlate(e.target.value.toLocaleUpperCase('tr-TR'))} required maxLength={20} placeholder="34 ABC 123" autoFocus autoComplete="off" />
       </label>
-      {matchedVehicle ? <div className="quick-match"><Check size={17} /><div><b>Kayıtlı araç bulundu</b><small>{matchedVehicle.plate} · {[matchedVehicle.make, matchedVehicle.model].filter(Boolean).join(' ') || 'Araç bilgisi'}{matchedCustomer ? ` · ${matchedCustomer.name}` : ''}</small></div></div>
+      {matchedVehicle ? <div className="quick-match"><Check size={17} /><div><b>Kayıtlı araç bulundu{matchedCustomer ? ` · son müşteri ${matchedCustomer.name}` : ''}</b><small>{matchedVehicle.plate} · {[matchedVehicle.make, matchedVehicle.model].filter(Boolean).join(' ') || 'Araç bilgisi'} · Araç kaydı korunur, iş emri bu ziyaretin müşterisiyle açılır.</small></div></div>
         : <div className="quick-match"><CarFront size={17} /><div><b>{normalizedPlate.length >= 4 ? 'Yeni plaka' : 'Plakayı yazın'}</b><small>{normalizedPlate.length >= 4 ? 'Araç ve müşteri kaydı gerekirse otomatik oluşturulacak.' : 'Enter veya Kabul et ile iş emri anında açılır.'}</small></div></div>}
     </div>
-    <div className="inline-note"><span>i</span> Hızlı kabul için yalnızca plaka yeterli. Müşteri, şikâyet ve fotoğraf bilgilerini isterseniz aşağıdan ekleyebilirsiniz.</div>
+    <div className="inline-note"><span>i</span> Hızlı kabul için yalnızca plaka yeterli. Aynı plaka farklı bir müşteri adına geliyorsa “Ayrıntı ekle” bölümüne o kişinin adını ve telefonunu yazın; araç kaydı korunur ve iş emri bu ziyaretin müşterisiyle açılır.</div>
     <button type="button" className="button button-light button-small quick-details-toggle" onClick={() => setShowDetails(!showDetails)}>{showDetails ? 'Ayrıntıları gizle' : 'Ayrıntı ekle (isteğe bağlı)'}</button>
     <input type="hidden" name="createClaimLink" value="on" />
     {showDetails && <div className="quick-intake-optional">

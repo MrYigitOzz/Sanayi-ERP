@@ -615,3 +615,89 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   .support-session-bar{align-items:flex-start;flex-wrap:wrap}
   .support-session-bar .button{width:100%}
 }
+
+/* Billing schedule, audit log and mobile-safe data tables. */
+.billing-plan-button{margin-top:9px}
+.invoice-copy{min-width:0}
+.invoice-copy b,.invoice-copy small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.schedule-row .invoice-copy b{font-size:11px}
+.schedule-row .invoice-copy small{display:block;font-size:8px;line-height:1.45}
+.schedule-row.trial .invoice-file{background:#fff6e5;border-color:#f2dfbd;color:#b58127}
+.schedule-row.upcoming .invoice-file{background:#eef2ff;border-color:#dfe5fb;color:#5573cb}
+.invoice-status.trial{background:#fff4df;color:#a16a17}
+.invoice-status.scheduled{background:#eef2ff;color:#5573cb}
+.invoice-status.void{background:#f1f3f5;color:#7d8993}
+.plan-current-tag{align-self:flex-start;padding:3px 7px;border-radius:99px;background:#e8f5ee;color:#1f8558;font-size:8px;font-weight:700;letter-spacing:.3px}
+.audit-panel{margin-top:16px}
+.audit-note{display:flex;align-items:flex-start;gap:8px;margin:0 16px 12px;padding:10px 12px;border:1px solid #e3ece7;border-radius:8px;background:#f6faf8;color:#65796e;font-size:10px;line-height:1.55}
+.audit-note>span{display:grid;place-items:center;width:16px;height:16px;flex:none;margin-top:1px;border-radius:50%;background:#dff2e7;color:#1f8558;font-size:8px;font-weight:800}
+.audit-filter{display:flex;align-items:center;gap:6px;color:#7f8b95;font-size:9px;font-weight:600;white-space:nowrap}
+.audit-filter select{height:32px;max-width:190px;border:1px solid #e2e7eb;border-radius:7px;background:#fff;color:#45545f;font-size:10px;padding:0 8px}
+.audit-table{min-width:980px}
+.audit-change{display:flex;align-items:center;gap:5px;max-width:260px;min-width:0}
+.audit-change small,.audit-change b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.audit-change small{max-width:110px;color:#98a2aa;text-decoration:line-through}
+.audit-change span{color:#aab3ba;flex:none}
+.audit-change b{color:#40505b;font-weight:600}
+.audit-reason{display:block;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.table-scroll{width:100%;max-width:100%;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
+.panel-head-actions .coming-soon{position:relative;margin-top:8px}
+.panel-head-actions .coming-soon .coming-soon-ribbon{top:-8px;right:-3px;bottom:auto;transform:rotate(12deg)}
+.credential-card{padding:18px 22px 22px}
+
+:root[data-theme="dark"] .schedule-row.trial .invoice-file{background:#332f23;border-color:#645537;color:#e3cc8f}
+:root[data-theme="dark"] .schedule-row.upcoming .invoice-file{background:#202b3d;border-color:#34445f;color:#9db1e8}
+:root[data-theme="dark"] .invoice-status.trial{background:#332f23;color:#e3cc8f}
+:root[data-theme="dark"] .invoice-status.scheduled{background:#202b3d;color:#aab9ee}
+:root[data-theme="dark"] .invoice-status.void{background:#26333c;color:#aebac2}
+:root[data-theme="dark"] .plan-current-tag{background:#1c3029;color:#9de0b7}
+:root[data-theme="dark"] .inline-note{background:#202c35;color:#a6b3bc}
+:root[data-theme="dark"] .inline-note>span{border-color:#43515b;color:#a6b3bc}
+:root[data-theme="dark"] .audit-note{background:#1b2a23;border-color:#2f4438;color:#a2b9aa}
+:root[data-theme="dark"] .audit-note>span{background:#1c3029;color:#74d3a0}
+:root[data-theme="dark"] .audit-filter{color:#9ba8b3}
+:root[data-theme="dark"] .audit-filter select{background:#19232c;border-color:#34424d;color:#e2e9ee}
+:root[data-theme="dark"] .audit-change b{color:#dbe5eb}
+:root[data-theme="dark"] .audit-change small{color:#8f9ca6}
+:root[data-theme="dark"] .audit-reason{color:#aebac2}
+
+@media(max-width:980px){
+  .platform-row-actions{min-width:0}
+}
+@media(max-width:590px){
+  .billing-plan-button{width:100%}
+  .schedule-row{flex-wrap:wrap;align-items:flex-start;gap:7px}
+  .schedule-row .invoice-copy{flex:1 1 calc(100% - 42px)}
+  .schedule-row>strong,.schedule-row>.invoice-status{margin-left:40px}
+  .schedule-row>a{margin-left:auto}
+  .audit-panel .panel-head{align-items:flex-start;flex-wrap:wrap}
+  .audit-panel .panel-head-actions{width:100%;justify-content:flex-start}
+  .audit-filter{flex:1 1 100%}
+  .audit-filter select{max-width:none;flex:1}
+  .audit-table{min-width:0!important}
+  .credential-card{padding:15px}
+  .credential-password{font-size:16px;padding:12px}
+
+  /* Work orders, platform users and audit rows become labelled cards instead of
+     squeezed tables on narrow screens. */
+  .responsive-table{min-width:0!important;width:100%;white-space:normal;display:block}
+  .responsive-table thead{display:none}
+  .responsive-table tbody,.responsive-table tr,.responsive-table td{display:block;width:100%}
+  .responsive-table tbody tr{padding:10px 13px;border-top:1px solid #edf0f2}
+  .responsive-table tbody tr:first-child{border-top:0}
+  .responsive-table td{display:grid;grid-template-columns:92px minmax(0,1fr);align-items:start;gap:8px;height:auto;min-height:0;border:0;padding:5px 0;white-space:normal;font-size:11px;line-height:1.5}
+  .responsive-table td::before{content:attr(data-label);color:#98a2aa;font-size:8px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;padding-top:3px}
+  .responsive-table td>*{min-width:0}
+  .responsive-table .person-cell{align-items:flex-start}
+  .responsive-table .platform-row-actions{flex-direction:row;flex-wrap:wrap;align-items:stretch;min-width:0}
+  .responsive-table .platform-row-actions .button{width:auto;flex:1 1 auto;white-space:nowrap}
+  .responsive-table .audit-change{max-width:none}
+  .responsive-table .audit-change small{max-width:none}
+  .responsive-table .audit-reason{max-width:none;white-space:normal}
+  .responsive-table .row-more{margin-left:0}
+  .responsive-table .stack-cell{min-width:0}
+}
+@media(max-width:430px){
+  .responsive-table td{grid-template-columns:82px minmax(0,1fr)}
+  .responsive-table .platform-row-actions .button{flex:1 1 100%}
+}

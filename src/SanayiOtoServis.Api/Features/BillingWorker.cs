@@ -112,7 +112,7 @@ public sealed class BillingWorker(IServiceScopeFactory scopes, ILogger<BillingWo
             if (await db.BillingPeriods.IgnoreQueryFilters().AnyAsync(x => x.TenantId == subscription.TenantId && x.IdempotencyKey == idempotency, ct)) break;
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             var period = new BillingPeriod { TenantId = subscription.TenantId, SubscriptionId = subscription.Id, StartsOn = start, EndsOn = end, Amount = amount, Currency = subscription.Currency, IdempotencyKey = idempotency };
-            var invoice = new Invoice { TenantId = subscription.TenantId, SubscriptionId = subscription.Id, BillingPeriodId = period.Id, Number = $"SA-{invoiceDueDate:yyyyMMdd}-{subscription.Id.ToString("N")[..8].ToUpperInvariant()}", Amount = amount, Currency = subscription.Currency, IssuedAt = now, DueAt = EndOfIstanbulDay(invoiceDueDate) };
+            var invoice = new Invoice { TenantId = subscription.TenantId, SubscriptionId = subscription.Id, BillingPeriodId = period.Id, PlanCode = subscription.PlanCode, Number = $"SA-{invoiceDueDate:yyyyMMdd}-{subscription.Id.ToString("N")[..8].ToUpperInvariant()}", Amount = amount, Currency = subscription.Currency, IssuedAt = now, DueAt = EndOfIstanbulDay(invoiceDueDate) };
             var payment = new Payment { TenantId = subscription.TenantId, InvoiceId = invoice.Id, Amount = amount, Currency = subscription.Currency, IdempotencyKey = $"payment:{idempotency}" };
             db.BillingPeriods.Add(period);
             db.Invoices.Add(invoice);

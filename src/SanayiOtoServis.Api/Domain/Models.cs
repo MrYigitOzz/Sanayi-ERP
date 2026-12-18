@@ -340,6 +340,7 @@ public sealed class Invoice : TenantEntity
 {
     public Guid SubscriptionId { get; set; }
     public Guid BillingPeriodId { get; set; }
+    public string PlanCode { get; set; } = "starter";
     public string Number { get; set; } = "";
     public decimal Amount { get; set; }
     public string Currency { get; set; } = "TRY";

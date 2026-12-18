@@ -20,6 +20,36 @@ public static class PlatformEndpoints
 
         platform.MapGet("/plans", () => Results.Ok(SubscriptionPlans.All));
 
+        // Audit records live in the AuditEvents table. Platform owners can inspect them here
+        // without needing direct database access; tenant filtering keeps the list readable.
+        platform.MapGet("/audit", async (Guid? tenantId, string? entityType, int? limit, AppDbContext db) =>
+        {
+            var take = Math.Clamp(limit ?? 120, 1, 250);
+            var query = db.AuditEvents.AsNoTracking().AsQueryable();
+            if (tenantId is Guid businessId) query = query.Where(x => x.TenantId == businessId);
+            if (!string.IsNullOrWhiteSpace(entityType)) query = query.Where(x => x.EntityType == entityType);
+            var events = await query.OrderByDescending(x => x.ChangedAt).Take(take).ToListAsync();
+            var businessIds = events.Where(x => x.TenantId.HasValue).Select(x => x.TenantId!.Value).Distinct().ToList();
+            var businesses = await db.Businesses.AsNoTracking().Where(x => businessIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name);
+            var userIds = events.Where(x => x.UserId.HasValue).Select(x => x.UserId!.Value).Distinct().ToList();
+            var users = await db.Users.AsNoTracking().Where(x => userIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.DisplayName);
+            return Results.Ok(events.Select(e => new
+            {
+                e.Id,
+                e.TenantId,
+                tenantName = e.TenantId is Guid tenant ? businesses.GetValueOrDefault(tenant) : null,
+                e.UserId,
+                userName = e.UserId is Guid user ? users.GetValueOrDefault(user) : null,
+                e.EntityType,
+                e.EntityId,
+                e.FieldName,
+                e.BeforeValue,
+                e.AfterValue,
+                e.Reason,
+                e.ChangedAt
+            }));
+        });
+
         platform.MapGet("/businesses", async (AppDbContext db) =>
         {
             var businesses = await db.Businesses.AsNoTracking().OrderByDescending(x => x.CreatedAt).ToListAsync();
