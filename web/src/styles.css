@@ -1608,3 +1608,18 @@ button.maintenance-row:hover{background:#fbfcfd}
 :root[data-theme="dark"] .command-foot{border-color:#2d3a44;color:#8f9ca6}
 :root[data-theme="dark"] .command-state{color:#9ba8b3}
 :root[data-theme="dark"] .command-error{color:#f0a09a}
+
+/* Work-order detail tabs and unified line form. */
+.order-tabs{display:flex;gap:4px;flex-wrap:wrap;margin:14px 0 10px;padding:4px;background:#f4f7f6;border-radius:10px}
+.order-tab{border:0;background:transparent;border-radius:7px;padding:7px 12px;font-size:10px;font-weight:600;color:#7a8791}
+.order-tab:hover{color:#3f4e58}
+.order-tab.active{background:#fff;color:#1f7f57;box-shadow:0 1px 4px #10203014}
+.order-detail[data-tab="work"] .order-tab-pane:not(.tab-work),
+.order-detail[data-tab="lines"] .order-tab-pane:not(.tab-lines),
+.order-detail[data-tab="documents"] .order-tab-pane:not(.tab-documents),
+.order-detail[data-tab="history"] .order-tab-pane:not(.tab-history),
+.order-detail[data-tab="contact"] .order-tab-pane:not(.tab-contact){display:none}
+.line-kind-switch{margin-bottom:9px}
+:root[data-theme="dark"] .order-tabs{background:#202b34}
+:root[data-theme="dark"] .order-tab{color:#a6b3bc}
+:root[data-theme="dark"] .order-tab.active{background:#2b3943;color:#8fe0b2;box-shadow:none}
