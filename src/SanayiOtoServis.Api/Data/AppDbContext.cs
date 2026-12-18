@@ -21,6 +21,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
     public DbSet<CustomerVehicle> CustomerVehicles => Set<CustomerVehicle>();
     public DbSet<WorkOrder> WorkOrders => Set<WorkOrder>();
     public DbSet<WorkOrderLine> WorkOrderLines => Set<WorkOrderLine>();
+    public DbSet<WorkOrderTemplate> WorkOrderTemplates => Set<WorkOrderTemplate>();
+    public DbSet<WorkOrderTemplateLine> WorkOrderTemplateLines => Set<WorkOrderTemplateLine>();
     public DbSet<WorkOrderQualityCheckItem> WorkOrderQualityCheckItems => Set<WorkOrderQualityCheckItem>();
     public DbSet<WorkOrderDiagnosis> WorkOrderDiagnoses => Set<WorkOrderDiagnosis>();
     public DbSet<WorkOrderActivity> WorkOrderActivities => Set<WorkOrderActivity>();
@@ -62,6 +64,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
         b.Entity<WorkOrderQualityCheckItem>().HasOne<WorkOrder>().WithMany().HasForeignKey(x => x.WorkOrderId).OnDelete(DeleteBehavior.Cascade);
         b.Entity<WorkOrderDiagnosis>().HasIndex(x => new { x.TenantId, x.WorkOrderId, x.CreatedAt });
         b.Entity<WorkOrderActivity>().HasIndex(x => new { x.TenantId, x.WorkOrderId, x.CreatedAt });
+        b.Entity<WorkOrderTemplate>().HasIndex(x => new { x.TenantId, x.Name }).IsUnique();
+        b.Entity<WorkOrderTemplateLine>().HasIndex(x => new { x.TenantId, x.TemplateId });
+        b.Entity<WorkOrderTemplateLine>().HasOne<WorkOrderTemplate>().WithMany(x => x.Lines).HasForeignKey(x => x.TemplateId).OnDelete(DeleteBehavior.Cascade);
         b.Entity<VehicleMileageReading>().HasIndex(x => new { x.TenantId, x.VehicleId, x.CreatedAt });
         b.Entity<InventoryPart>().HasIndex(x => new { x.TenantId, x.Sku }).IsUnique();
         b.Entity<InventoryPart>().HasIndex(x => new { x.TenantId, x.Barcode }).IsUnique().HasFilter("\"Barcode\" IS NOT NULL");
@@ -100,6 +105,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
         b.Entity<Payment>().Property(x => x.Status).HasConversion<string>();
         b.Entity<WorkOrderLine>().Property(x => x.Quantity).HasPrecision(14, 3);
         b.Entity<WorkOrderLine>().Property(x => x.UnitPrice).HasPrecision(14, 2);
+        b.Entity<WorkOrderTemplateLine>().Property(x => x.Type).HasConversion<string>();
+        b.Entity<WorkOrderTemplateLine>().Property(x => x.Quantity).HasPrecision(14, 3);
+        b.Entity<WorkOrderTemplateLine>().Property(x => x.UnitPrice).HasPrecision(14, 2);
         b.Entity<InventoryPart>().Property(x => x.QuantityOnHand).HasPrecision(14, 3);
         b.Entity<InventoryPart>().Property(x => x.CostPrice).HasPrecision(14, 2);
         b.Entity<InventoryPart>().Property(x => x.SalePrice).HasPrecision(14, 2);

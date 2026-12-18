@@ -206,6 +206,8 @@ public sealed class WorkOrderActivity : TenantEntity
     public DateTimeOffset? DueAt { get; set; }
     public Guid? PartId { get; set; }
     public decimal Quantity { get; set; } = 1;
+    /// <summary>When the customer reminder e-mail for this follow-up was queued. Null means not reminded yet.</summary>
+    public DateTimeOffset? ReminderQueuedAt { get; set; }
 }
 
 public sealed class VehicleMileageReading : TenantEntity
@@ -234,6 +236,27 @@ public sealed class WorkOrderStatusChange : TenantEntity
     public WorkOrderStatus? FromStatus { get; set; }
     public WorkOrderStatus ToStatus { get; set; }
     public string? Note { get; set; }
+}
+
+/// <summary>
+/// A reusable package of labour and part lines (for example an oil change or timing belt job)
+/// that can be applied to a work order in one step.
+/// </summary>
+public sealed class WorkOrderTemplate : TenantEntity
+{
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+    public List<WorkOrderTemplateLine> Lines { get; set; } = [];
+}
+
+public sealed class WorkOrderTemplateLine : TenantEntity
+{
+    public Guid TemplateId { get; set; }
+    public WorkLineType Type { get; set; }
+    public string Description { get; set; } = "";
+    public decimal Quantity { get; set; } = 1;
+    public decimal UnitPrice { get; set; }
+    public Guid? PartId { get; set; }
 }
 
 public sealed class SharedServiceRecord : TenantEntity

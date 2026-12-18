@@ -1308,7 +1308,7 @@ public static class WorkshopEndpoints
             x.CheckedByUserId is Guid titleId && titles.TryGetValue(titleId, out var title) ? title : null)).ToList();
     }
 
-    private static string DescribeLine(WorkOrderLine line, InventoryPart? part)
+    internal static string DescribeLine(WorkOrderLine line, InventoryPart? part)
     {
         var type = line.Type == WorkLineType.Part ? "Parça" : "İşçilik";
         var summary = $"{type}: {line.Description} · {line.Quantity.ToString("0.###", TurkishCulture)} × {line.UnitPrice.ToString("N2", TurkishCulture)} TL";

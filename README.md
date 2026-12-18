@@ -192,6 +192,12 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 - Yüklenen dosya sunucuda saklanmaz; yalnızca aktarım özeti (`DataImportBatches`) ve denetim kaydı tutulur. CSV şablonları ekrandan indirilebilir.
 - Excel'de Türkçe karakterler için **CSV UTF-8** veya `.xlsx` biçimini kullanın; noktalı virgül, virgül, sekme ve `|` ayırıcıları otomatik algılanır.
 
+## Bakım şablonları, hatırlatmalar ve teslim tutanağı
+
+- **Bakım şablonları:** İş emirleri ekranındaki **Bakım şablonları** düğmesi, sık kullanılan işçilik/parça paketlerini (yağ bakımı, fren balatası vb.) tanımlar. Oluşturma ve silme yalnızca işletme sahibi ve yöneticiye açıktır. İş emri detayında şablon tek seçimle uygulanır; parça kalemleri elle eklenen kalemlerle aynı stok kurallarına tabidir (işlem sürüyorsa atomik düşüm, değilse iş başlarken düşüm). Şablon uygulaması iş emrindeki 100 kalem sınırını ve stok yeterliliğini toplu olarak denetler.
+- **Bakım hatırlatmaları:** İş emrinde kaydedilen “Sonraki bakım” (tarih/kilometre) kayıtları Genel bakış ekranındaki **Bakım hatırlatmaları** panelinde listelenir. Arka plan işi, tarihe 7 gün kala veya hedef kilometreye 500 km kala müşteriye e-posta hatırlatması kuyruğa alır; `SMTP_*` yapılandırılmadıysa ileti outbox'ta bekler. Her takip için en fazla bir hatırlatma gönderilir, aynı aracın yalnızca en yeni takip kaydı geçerlidir; e-posta adresi olmayan veya anonimleştirilmiş müşterilere e-posta üretilmez.
+- **Teslim tutanağı:** Tamamlanan veya teslim edilen iş emrinde **Teslim tutanağı yazdır** işletme bilgileri, müşteri/araç bilgileri, iş kalemleri, toplamlar ve imza alanlarıyla yazdırılabilir bir tutanak oluşturur. Bu belge malî belge yerine geçmez; e-Fatura/e-Arşiv kapsamı dışındadır.
+
 ## KVKK veri sahibi talepleri
 
 - Müşteri listesindeki **KVKK** düğmesi, veri sahibinin verilerini JSON olarak dışa aktarma ve müşteri kartını anonimleştirme işlemlerini açar.

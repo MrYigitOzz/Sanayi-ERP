@@ -149,6 +149,7 @@ builder.Services.AddRateLimiter(options =>
 });
 builder.Services.AddHostedService<BillingWorker>();
 builder.Services.AddHostedService<EmailOutboxWorker>();
+builder.Services.AddHostedService<MaintenanceReminderWorker>();
 builder.Services.AddSingleton<IPaymentGateway, UnconfiguredPaymentGateway>();
 
 var app = builder.Build();
@@ -369,6 +370,8 @@ api.MapGet("/me", async (HttpContext context, AppDbContext db) =>
 }).RequireAuthorization();
 api.MapAuthEndpoints();
 api.MapWorkshopEndpoints();
+api.MapTemplateEndpoints();
+api.MapMaintenanceEndpoints();
 api.MapPrivacyEndpoints();
 api.MapDataImportEndpoints();
 api.MapOperationsEndpoints();
