@@ -1543,3 +1543,37 @@ button.maintenance-row:hover{background:#fbfcfd}
 :root[data-theme="dark"] .warranty-editor-summary{background:#1b2630;border-color:#2b3742}
 :root[data-theme="dark"] .warranty-editor-summary b{color:#e0e7eb}
 :root[data-theme="dark"] .warranty-line{color:#74d3a0!important}
+
+/* Suppliers and purchase planning. */
+.supplier-hint{color:#7b8791!important}
+.purchase-panel{margin-bottom:16px}
+.purchase-list{padding:0 19px 10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:0 20px}
+.purchase-group{min-width:0;padding-bottom:8px}
+.purchase-group-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:10px 0 7px;border-bottom:1px solid #eef1f3}
+.purchase-group-head b{font-size:10px;color:#394651}
+.purchase-group-head small{font-size:9px;color:#98a2ab}
+.purchase-row{display:grid;grid-template-columns:minmax(0,1fr) 90px 90px;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid #f3f5f6;font-size:9px}
+.purchase-row>div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.purchase-row b{font-size:10px;color:#4a5761;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.purchase-row small{font-size:8px;color:#98a2ab}
+.purchase-qty{text-align:right;font-weight:700;color:#276b55}
+.purchase-cost{text-align:right;color:#53616c}
+.supplier-list{display:flex;flex-direction:column;border:1px solid #edf0f2;border-radius:9px;overflow:hidden}
+.supplier-row{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border-top:1px solid #f1f3f5}
+.supplier-row:first-child{border-top:0}
+.supplier-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.supplier-copy b{font-size:11px;color:#394651}
+.supplier-copy small{font-size:9px;color:#929da7}
+.supplier-copy p{margin:0;font-size:9px;color:#7b8791}
+.supplier-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.supplier-form{border-top:1px solid #edf0f2;padding-top:13px;display:flex;flex-direction:column;gap:11px}
+@media(max-width:590px){.purchase-list{grid-template-columns:1fr}.purchase-row{grid-template-columns:minmax(0,1fr) 70px 80px}.supplier-row{flex-direction:column}.supplier-actions{width:100%;justify-content:flex-start}}
+:root[data-theme="dark"] .purchase-group-head{border-color:#2c3943}
+:root[data-theme="dark"] .purchase-group-head b{color:#e0e7eb}
+:root[data-theme="dark"] .purchase-row{border-color:#2c3943}
+:root[data-theme="dark"] .purchase-row b{color:#d3dde3}
+:root[data-theme="dark"] .purchase-qty{color:#74d3a0}
+:root[data-theme="dark"] .supplier-list{border-color:#2b3742}
+:root[data-theme="dark"] .supplier-row{border-color:#2c3943}
+:root[data-theme="dark"] .supplier-copy b{color:#e0e7eb}
+:root[data-theme="dark"] .supplier-form{border-color:#2d3a44}

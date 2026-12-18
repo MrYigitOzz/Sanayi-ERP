@@ -8,6 +8,7 @@ Bağımsız sanayi oto servisleri için tenant izolasyonlu, çevrim içi SaaS. S
 - İş emri, eklenebilir/düzenlenebilir/silinabilir işçilik ve parça satırları, sonradan düzeltilebilen kilometre/şikâyet/not/usta bilgileri, onay, kalite kontrolü, teslim ve otomatik gelir kaydı.
 - Randevu müsaitliği, kapasite kontrollü portal randevusu ve dolu saatlerde alternatif öneriler; haftalık takvim görünümü ve randevudan tek adımda iş emri açma.
 - Stok kartı (boyut/varyant ve kutu-paket içi adet dahil), depo hareketi, mal kabul ve iş emrinde parça kullanımında atomik stok düşümü; kalem düzenleme/silmede stok iadesi ve yeniden düşüm.
+- Tedarikçi dizini, kritik stoklardan tedarikçiye göre gruplanmış satın alma önerisi ve barkodlu mal kabulü.
 - Excel/CSV içe aktarma sihirbazı: müşteri, araç ve stok listelerini sütun eşleştirme ve satır doğrulamasıyla önizleyip seçerek aktarma; tek kayıt için hızlı form ve aktarım geçmişi.
 - İş kalemi ve iş emri üst bilgisi (kilometre, şikâyet, hasar/kabul, servis içi not, usta) değişikliklerinde kim, ne zaman, eski/yeni değer ve stok etkisi denetim kaydı.
 - Portal daveti, araç sahibi hesabı, güncel servis iş emri, paylaşılan servis geçmişi ve süreli/geri alınabilir erişim izni.
@@ -216,6 +217,12 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 - Kilometre limiti teslim kilometresine göredir. Aracın güncel kilometresi limiti aştığında veya bitiş tarihi geçtiğinde garanti kapanır.
 - Aktif garanti; iş emri detayında, plaka ile hızlı kabulde ve araç listesinde uyarı olarak görünür. Portal servis geçmişinde garanti koşulları araç sahibine gösterilir.
 - Garanti kaydı olmayan eski iş emirleri etkilenmez; garanti yalnızca teslim sırasında veya sonrasında bilinçli olarak girildiğinde başlar.
+
+## Tedarikçi ve satın alma planlaması
+
+- **Tedarikçiler** dizini stok yönetiminden açılır; ad, telefon, e-posta ve not tutulur. Parça kartına tercih edilen tedarikçi atanabilir; tedarikçi silinirse parçalar stokta kalır, yalnızca tedarikçi bağlantısı kaldırılır.
+- **Satın alma önerileri** paneli kritik seviyeye inen parçaları tedarikçiye göre gruplar. Önerilen miktar, kritik seviyenin iki katına tamamlanacak şekilde hesaplanır (seviye tanımlı değilse en az bir adet) ve tahmini maliyetle birlikte gösterilir. Sipariş listesi tek düğmeyle panoya kopyalanır.
+- **Mal kabulü** arayüzden açılır: barkod/kamera veya kod ile parçalar toplanır, tedarikçi ve irsaliye bilgisi girilir; stok yalnızca kaydedildiğinde artar ve hareket kaydı oluşur.
 
 ## KVKK veri sahibi talepleri
 

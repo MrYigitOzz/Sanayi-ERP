@@ -33,6 +33,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
     public DbSet<HistoryGrant> HistoryGrants => Set<HistoryGrant>();
     public DbSet<Appointment> Appointments => Set<Appointment>();
     public DbSet<InventoryPart> InventoryParts => Set<InventoryPart>();
+    public DbSet<Supplier> Suppliers => Set<Supplier>();
     public DbSet<StockMovement> StockMovements => Set<StockMovement>();
     public DbSet<StockReceipt> StockReceipts => Set<StockReceipt>();
     public DbSet<StockReceiptLine> StockReceiptLines => Set<StockReceiptLine>();
@@ -72,6 +73,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
         b.Entity<VehicleMileageReading>().HasIndex(x => new { x.TenantId, x.VehicleId, x.CreatedAt });
         b.Entity<InventoryPart>().HasIndex(x => new { x.TenantId, x.Sku }).IsUnique();
         b.Entity<InventoryPart>().HasIndex(x => new { x.TenantId, x.Barcode }).IsUnique().HasFilter("\"Barcode\" IS NOT NULL");
+        b.Entity<Supplier>().HasIndex(x => new { x.TenantId, x.Name }).IsUnique();
         b.Entity<StockMovement>().HasIndex(x => new { x.TenantId, x.WorkOrderLineId }).IsUnique();
         b.Entity<StockMovement>().HasIndex(x => new { x.TenantId, x.IdempotencyKey }).IsUnique();
         b.Entity<StockReceipt>().HasIndex(x => new { x.TenantId, x.IdempotencyKey }).IsUnique();

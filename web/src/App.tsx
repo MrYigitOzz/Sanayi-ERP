@@ -1002,12 +1002,80 @@ function TemplateManagerModal({ close, act, canUseInventory, canManage, parts }:
   </Modal>
 }
 
+function SupplierManagerModal({ close, act, onChanged }: { close: () => void; act: Act; onChanged?: () => void }) {
+  const [suppliers, setSuppliers] = useState<any[]>([])
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [editing, setEditing] = useState<any>(null)
+  const [name, setName] = useState('')
+  const [phone, setPhone] = useState('')
+  const [email, setEmail] = useState('')
+  const [notes, setNotes] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [pendingDelete, setPendingDelete] = useState('')
+  const load = useCallback(async () => {
+    setLoading(true); setLoadError('')
+    try { setSuppliers(await api('/inventory/suppliers')) }
+    catch (e) { setLoadError(e instanceof Error ? e.message : 'Tedarikçiler yüklenemedi.') }
+    finally { setLoading(false) }
+  }, [])
+  useEffect(() => { void load() }, [load])
+  const startEdit = (supplier: any | null) => {
+    setEditing(supplier)
+    setName(supplier?.name || ''); setPhone(supplier?.phone || ''); setEmail(supplier?.email || ''); setNotes(supplier?.notes || '')
+  }
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    const payload = { name: name.trim(), phone: phone.trim() || null, email: email.trim() || null, notes: notes.trim() || null }
+    const saved = await act(() => editing
+      ? api(`/inventory/suppliers/${editing.id}`, { method: 'PUT', body: JSON.stringify(payload) })
+      : api('/inventory/suppliers', json(payload)), editing ? 'Tedarikçi güncellendi.' : 'Tedarikçi eklendi.')
+    if (saved) { startEdit(null); await load(); onChanged?.() }
+    setBusy(false)
+  }
+  const remove = async (supplier: any) => {
+    if (await act(() => api(`/inventory/suppliers/${supplier.id}`, { method: 'DELETE' }), 'Tedarikçi silindi.')) { setPendingDelete(''); await load(); onChanged?.() }
+  }
+  return <Modal title="Tedarikçiler" close={close} wide>
+    <div className="modal-form supplier-manager">
+      {loading ? <div className="empty">Tedarikçiler yükleniyor…</div>
+        : loadError ? <div className="form-error" role="alert">{loadError}</div>
+        : suppliers.length ? <div className="supplier-list">{suppliers.map(supplier => <div className="supplier-row" key={supplier.id}>
+          <div className="supplier-copy"><b>{supplier.name}</b><small>{[supplier.phone, supplier.email].filter(Boolean).join(' · ') || 'İletişim bilgisi yok'}{supplier.partCount ? ` · ${supplier.partCount} parça` : ''}</small>{supplier.notes && <p>{supplier.notes}</p>}</div>
+          <div className="supplier-actions">
+            <button type="button" className="button button-light button-small" onClick={() => startEdit(supplier)}>Düzenle</button>
+            {pendingDelete === supplier.id
+              ? <><button type="button" className="button button-danger-small" onClick={() => void remove(supplier)}>Evet, sil</button><button type="button" className="button button-light button-small" onClick={() => setPendingDelete('')}>Vazgeç</button></>
+              : <button type="button" className="button button-light button-small" onClick={() => setPendingDelete(supplier.id)}>Sil</button>}
+          </div>
+        </div>)}</div> : <div className="maintenance-empty"><span>◷</span><div><b>Henüz tedarikçi yok</b><small>Aşağıdaki formdan ekleyin; parça kartlarında seçebilirsiniz.</small></div></div>}
+      <form className="supplier-form" onSubmit={e => void submit(e)}>
+        <div className="template-form-head"><b>{editing ? 'Tedarikçiyi düzenle' : 'Yeni tedarikçi'}</b><small>Parça kartlarında tercih edilen tedarikçi olarak seçilir.</small></div>
+        <div className="form-grid">
+          <label className="span-two">Tedarikçi adı<input value={name} onChange={e => setName(e.target.value)} maxLength={160} required placeholder="Örn. ABC Yedek Parça" /></label>
+          <label>Telefon<input value={phone} onChange={e => setPhone(e.target.value)} maxLength={32} placeholder="0212 000 00 00" /></label>
+          <label>E-posta<input value={email} onChange={e => setEmail(e.target.value)} maxLength={160} type="email" placeholder="siparis@tedarikci.com" /></label>
+          <label className="span-two">Not<input value={notes} onChange={e => setNotes(e.target.value)} maxLength={500} placeholder="Sipariş günü, yetkili kişi…" /></label>
+        </div>
+        <div className="template-form-actions">
+          {editing && <button type="button" className="button button-light" onClick={() => startEdit(null)}>Yeni kayda geç</button>}
+          <button className="button button-primary" disabled={busy}>{busy ? 'Kaydediliyor…' : editing ? 'Değişiklikleri kaydet' : 'Tedarikçi ekle'}</button>
+        </div>
+      </form>
+    </div>
+  </Modal>
+}
+
 function ShopPage({ view, refreshKey, act, session, onSession }: { view: string; refreshKey: number; act: Act; session: Session; onSession: (session: Session) => void }) {
   const [dashboard, setDashboard] = useState<any>(null)
   const [orders, setOrders] = useState<any[]>([])
   const [customers, setCustomers] = useState<any[]>([])
   const [vehicles, setVehicles] = useState<any[]>([])
   const [parts, setParts] = useState<any[]>([])
+  const [suppliers, setSuppliers] = useState<any[]>([])
+  const [purchaseSuggestions, setPurchaseSuggestions] = useState<any>(null)
   const [appointments, setAppointments] = useState<any[]>([])
   const [appointmentView, setAppointmentView] = useState<'agenda' | 'week'>('agenda')
   const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date()))
@@ -1090,7 +1158,10 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
       if (view === 'inventory') {
         const inventoryQuery = new URLSearchParams({ take: String(listLimits.parts) })
         if (search) inventoryQuery.set('q', search)
-        record(await Promise.allSettled([api(`/inventory?${inventoryQuery}`)]).then(x => x[0]), 'Stok listesi yüklenemedi.', setParts)
+        const results = await Promise.allSettled([api(`/inventory?${inventoryQuery}`), api('/inventory/suppliers'), api('/inventory/purchase-suggestions')])
+        record(results[0], 'Stok listesi yüklenemedi.', setParts)
+        record(results[1], 'Tedarikçi listesi yüklenemedi.', setSuppliers)
+        record(results[2], 'Satın alma önerileri yüklenemedi.', setPurchaseSuggestions)
       }
       if (view === 'appointments') {
         const results = await Promise.allSettled([api('/appointments'), api(`/customers?take=${listLimits.customers}`), api(`/vehicles?take=${listLimits.vehicles}`)])
@@ -1227,6 +1298,16 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
   const weekLimit = new Date(); weekLimit.setDate(weekLimit.getDate() + 7)
   const weekAppointmentCount = upcomingAppointments.filter(appointment => new Date(appointment.startsAt) < weekLimit).length
   const nextAppointment = upcomingAppointments[0]
+  const purchaseItems: any[] = purchaseSuggestions?.items || []
+  const purchaseOrderText = purchaseItems.map(item => `${item.supplierName || 'Tedarikçi atanmadı'}: ${item.name}${item.size ? ` (${item.size})` : ''} · ${item.suggestedQuantity} ${item.unit || 'adet'}`).join('\n')
+  const purchaseGroups = purchaseItems.reduce((groups: any[], item) => {
+    const key = item.supplierId || 'none'
+    let group = groups.find(x => x.key === key)
+    if (!group) { group = { key, label: item.supplierName || 'Tedarikçi atanmadı', items: [], total: 0 }; groups.push(group) }
+    group.items.push(item)
+    group.total += item.estimatedCost
+    return groups
+  }, [])
   const orderDetailModal = modal === 'order' && selectedOrder
     ? <OrderDetailModal order={selectedOrder} close={() => setModal('')} changeStatus={changeStatus} act={act} session={session} parts={parts} technicians={technicians} onPartUsed={(partId, quantity) => setParts(old => old.map(part => part.id === partId ? { ...part, quantityOnHand: Math.max(0, Number(part.quantityOnHand) - quantity) } : part))} onOrderUpdated={applyOrderUpdate} onStockRefresh={() => { if (canUseInventory) void api(canFinance ? '/inventory' : '/inventory/catalog').then(setParts).catch(() => undefined) }} />
     : null
@@ -1247,12 +1328,13 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
           <small className="appointment-upsell-note">Başlangıç planında kapalı</small>
         </div>}</div>
     <MaintenancePanel rows={followUps} onOpenOrder={id => void openOrder(id)} />
-    <div className="panel quick-panel"><div className="panel-head"><div><h2>Hızlı işlemler</h2><p>Sık kullanılan servis adımları</p></div></div><div className="quick-actions"><button onClick={() => setModal('instant-intake')}><span className="quick-icon quick-blue"><CarFront size={19} /></span><b>Plaka ile hızlı kabul</b><small>Tek alan: plaka. İş emri anında açılır</small></button><button onClick={() => setModal('new-customer')}><span className="quick-icon quick-green"><UserRound size={18} /></span><b>Müşteri ekle</b><small>Müşteri ve araç kartı oluşturun</small></button>{canUseInventory && canFinance && <ComingSoon className="quick-coming"><button type="button" disabled><span className="quick-icon quick-purple"><Package size={18} /></span><b>Mal kabulü</b><small>Barkodla stok girişini hızlandırın</small></button></ComingSoon>}{canUseAppointments && <button onClick={() => setModal('new-appointment')}><span className="quick-icon quick-orange"><CalendarDays size={18} /></span><b>Randevu planla</b><small>Servis takvimini düzenleyin</small></button>}</div></div>
+    <div className="panel quick-panel"><div className="panel-head"><div><h2>Hızlı işlemler</h2><p>Sık kullanılan servis adımları</p></div></div><div className="quick-actions"><button onClick={() => setModal('instant-intake')}><span className="quick-icon quick-blue"><CarFront size={19} /></span><b>Plaka ile hızlı kabul</b><small>Tek alan: plaka. İş emri anında açılır</small></button><button onClick={() => setModal('new-customer')}><span className="quick-icon quick-green"><UserRound size={18} /></span><b>Müşteri ekle</b><small>Müşteri ve araç kartı oluşturun</small></button>{canUseInventory && canFinance && <button onClick={() => setModal('receipt')}><span className="quick-icon quick-purple"><Package size={18} /></span><b>Mal kabulü</b><small>Barkodla stok girişini hızlandırın</small></button>}{canUseAppointments && <button onClick={() => setModal('new-appointment')}><span className="quick-icon quick-orange"><CalendarDays size={18} /></span><b>Randevu planla</b><small>Servis takvimini düzenleyin</small></button>}</div></div>
     {modal === 'new-order' && <QuickIntakeModal close={() => setModal('')} customers={customers} vehicles={vehicles} parts={parts} technicians={technicians} canOverrideMileage={['Owner', 'Manager'].includes(session.membershipRole || '')} canUseInventory={canUseInventory} autoAssignee={session.maxUsers === 1 ? { userId: session.userId, displayName: session.displayName } : null} onSubmit={async (e, key) => { let succeeded = false; await act(async () => { await createOrder(e, key); succeeded = true }, 'Araç kabulü ve iş emri oluşturuldu.'); return succeeded }} />}
     {modal === 'instant-intake' && <InstantIntakeModal close={() => setModal('')} act={act} onCreated={() => void load()} vehicles={vehicles} customers={customers} />}
     {modal === 'new-customer' && <CustomerModal close={() => setModal('')} onSubmit={async payload => { if (await act(() => api('/customers', json(payload)), payload.plate ? 'Müşteri ve araç kaydedildi.' : 'Müşteri kaydedildi.')) setModal('') }} />}
     {modal === 'new-part' && <PartCardModal close={() => setModal('')} onSubmit={async payload => { await api('/inventory', json(payload)); await act(async () => undefined, 'Stok kartı oluşturuldu.'); setModal('') }} />}
     {modal === 'new-appointment' && <AppointmentModal close={() => setModal('')} customers={customers} vehicles={vehicles} onSubmit={async payload => { const saved = await act(() => api('/appointments', json(payload)), 'Randevu oluşturuldu.'); if (saved) setModal(''); return saved }} />}
+    {modal === 'receipt' && <StockReceiptModal parts={parts} close={() => setModal('')} onSubmit={async payload => { await api('/inventory/receipts', json(payload)); setModal(''); await act(async () => { await load() }, 'Mal kabulü kaydedildi.') }} />}
     {orderDetailModal}
   </>
 
@@ -1296,14 +1378,27 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
   </>
 
   if (view === 'inventory') return <>
-    <PageHeading eyebrow="PARÇA & DEPO" title="Stok yönetimi" description="Parça kartlarını, stok seviyelerini ve hareketleri izleyin." action={<div className="heading-actions"><ComingSoon><button type="button" className="button button-light" disabled><ScanLine size={17} /> Mal kabulü</button></ComingSoon><button className="button button-primary" onClick={() => setModal('part')}><Plus size={17} /> Parça ekle</button></div>} />
+    <PageHeading eyebrow="PARÇA & DEPO" title="Stok yönetimi" description="Parça kartlarını, stok seviyelerini ve hareketleri izleyin." action={<div className="heading-actions"><button className="button button-light" onClick={() => setModal('suppliers')}><Users size={17} /> Tedarikçiler</button><button className="button button-light" onClick={() => setModal('receipt')}><ScanLine size={17} /> Mal kabulü</button><button className="button button-primary" onClick={() => setModal('part')}><Plus size={17} /> Parça ekle</button></div>} />
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="stats-grid stats-three"><StatCard label="Toplam parça kartı" value={parts.length} icon="▧" tone="blue" /><StatCard label="Kritik stok" value={parts.filter(p => p.quantityOnHand <= p.reorderLevel).length} icon="◷" tone="amber" /><StatCard label="Depo değeri" value={money(parts.reduce((sum, p) => sum + p.quantityOnHand * p.costPrice, 0))} icon="₺" tone="purple" /></div>
+    {canFinance && purchaseItems.length > 0 && <section className="panel purchase-panel">
+      <div className="panel-head"><div><h2>Satın alma önerileri <span className="count-pill">{purchaseSuggestions.itemCount}</span></h2><p>Kritik seviyeye inen parçalar · tahmini {money(purchaseSuggestions.estimatedCost)}</p></div><CopyButton value={purchaseOrderText} label="Sipariş listesini kopyala" copiedLabel="Liste kopyalandı ✓" className="button button-light button-small" /></div>
+      <div className="purchase-list">{purchaseGroups.map(group => <div className="purchase-group" key={group.key}>
+        <div className="purchase-group-head"><b>{group.label}</b><small>{group.items.length} kalem · {money(group.total)}</small></div>
+        {group.items.map((item: any) => <div className="purchase-row" key={item.partId}>
+          <div><b>{item.name}{item.size ? ` · ${item.size}` : ''}</b><small>{item.sku} · stok {qty(item.quantityOnHand)} {item.unit || 'adet'} / kritik {qty(item.reorderLevel)}</small></div>
+          <span className="purchase-qty">{item.suggestedQuantity} {item.unit || 'adet'}</span>
+          <span className="purchase-cost">{money(item.estimatedCost)}</span>
+        </div>)}
+      </div>)}</div>
+    </section>}
     <div className="toolbar"><div className="search-box"><Search size={17} /><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Parça adı, boyut, stok kodu veya barkod" /></div><button className="button button-light" onClick={() => void load()}>Yenile</button></div>
-    <div className="panel table-panel"><div className="panel-head"><div><h2>Parça listesi</h2><p>Stok miktarı, boyut, ambalaj ve fiyat bilgisi</p></div></div>{parts.length ? <div className="table-scroll"><table><thead><tr><th>STOK KODU</th><th>BARKOD</th><th>PARÇA</th><th>STOK</th><th>ALIŞ</th><th>SATIŞ</th><th>DURUM</th><th></th></tr></thead><tbody>{parts.map(p => <tr key={p.id}><td className="mono">{p.sku}</td><td className="mono">{p.barcode || '—'}</td><td><div className="stack-cell"><b>{p.name}</b>{partMeta(p) && <small>{partMeta(p)}</small>}</div></td><td><div className="stack-cell"><b>{qty(p.quantityOnHand)} {p.unit || 'adet'}</b>{p.unitsPerPackage ? <small>{qty(Number(p.quantityOnHand) * Number(p.unitsPerPackage))} adet</small> : null}</div></td><td>{money(p.costPrice)}</td><td>{money(p.salePrice)}</td><td><span className={`stock-state ${p.quantityOnHand <= p.reorderLevel ? 'stock-low' : 'stock-ok'}`}><i />{p.quantityOnHand <= p.reorderLevel ? 'Stok az' : 'Stokta'}</span></td><td><div className="row-actions"><button className="button button-light button-small" onClick={() => setModal(`part-edit:${p.id}`)}>Düzenle</button><button className="row-more" title="Stok hareketi" aria-label={`${p.name} stok hareketi`} onClick={() => setModal(`adjust:${p.id}`)}>···</button></div></td></tr>)}</tbody></table></div> : <Empty title="Stok kartı bulunamadı" body="İlk parçanızı ekleyerek stok takibine başlayın." />}{parts.length >= listLimits.parts && <div className="panel-foot"><span>{parts.length} parça gösteriliyor</span><button type="button" className="text-button" disabled={loadingData} onClick={() => loadMore('parts')}>{loadingData ? 'Yükleniyor…' : 'Daha fazla yükle'}</button></div>}</div>
-    {modal === 'part' && <PartCardModal close={() => setModal('')} onSubmit={async payload => { await api('/inventory', json(payload)); await act(async () => undefined, 'Stok kartı oluşturuldu.'); setModal('') }} />}
-    {modal.startsWith('part-edit:') && parts.find(p => p.id === modal.slice('part-edit:'.length)) && <PartCardModal part={parts.find(p => p.id === modal.slice('part-edit:'.length))} close={() => setModal('')} onSubmit={async payload => { await api(`/inventory/${modal.slice('part-edit:'.length)}`, { method: 'PUT', body: JSON.stringify(payload) }); await act(async () => undefined, 'Parça kartı güncellendi.'); setModal('') }} />}
+    <div className="panel table-panel"><div className="panel-head"><div><h2>Parça listesi</h2><p>Stok miktarı, boyut, ambalaj ve fiyat bilgisi</p></div></div>{parts.length ? <div className="table-scroll"><table><thead><tr><th>STOK KODU</th><th>BARKOD</th><th>PARÇA</th><th>STOK</th><th>ALIŞ</th><th>SATIŞ</th><th>DURUM</th><th></th></tr></thead><tbody>{parts.map(p => <tr key={p.id}><td className="mono">{p.sku}</td><td className="mono">{p.barcode || '—'}</td><td><div className="stack-cell"><b>{p.name}</b>{partMeta(p) && <small>{partMeta(p)}</small>}{p.supplierName && <small className="supplier-hint">Tedarikçi: {p.supplierName}</small>}</div></td><td><div className="stack-cell"><b>{qty(p.quantityOnHand)} {p.unit || 'adet'}</b>{p.unitsPerPackage ? <small>{qty(Number(p.quantityOnHand) * Number(p.unitsPerPackage))} adet</small> : null}</div></td><td>{money(p.costPrice)}</td><td>{money(p.salePrice)}</td><td><span className={`stock-state ${p.quantityOnHand <= p.reorderLevel ? 'stock-low' : 'stock-ok'}`}><i />{p.quantityOnHand <= p.reorderLevel ? 'Stok az' : 'Stokta'}</span></td><td><div className="row-actions"><button className="button button-light button-small" onClick={() => setModal(`part-edit:${p.id}`)}>Düzenle</button><button className="row-more" title="Stok hareketi" aria-label={`${p.name} stok hareketi`} onClick={() => setModal(`adjust:${p.id}`)}>···</button></div></td></tr>)}</tbody></table></div> : <Empty title="Stok kartı bulunamadı" body="İlk parçanızı ekleyerek stok takibine başlayın." />}{parts.length >= listLimits.parts && <div className="panel-foot"><span>{parts.length} parça gösteriliyor</span><button type="button" className="text-button" disabled={loadingData} onClick={() => loadMore('parts')}>{loadingData ? 'Yükleniyor…' : 'Daha fazla yükle'}</button></div>}</div>
+    {modal === 'part' && <PartCardModal close={() => setModal('')} suppliers={suppliers} onSubmit={async payload => { await api('/inventory', json(payload)); await act(async () => undefined, 'Stok kartı oluşturuldu.'); setModal('') }} />}
+    {modal.startsWith('part-edit:') && parts.find(p => p.id === modal.slice('part-edit:'.length)) && <PartCardModal part={parts.find(p => p.id === modal.slice('part-edit:'.length))} suppliers={suppliers} close={() => setModal('')} onSubmit={async payload => { await api(`/inventory/${modal.slice('part-edit:'.length)}`, { method: 'PUT', body: JSON.stringify(payload) }); await act(async () => undefined, 'Parça kartı güncellendi.'); setModal('') }} />}
     {modal.startsWith('adjust:') && <StockModal part={parts.find(p => p.id === modal.split(':')[1])} close={() => setModal('')} onSubmit={async payload => { if (await act(() => api(`/inventory/${modal.split(':')[1]}/adjustments`, json({ ...payload, idempotencyKey: crypto.randomUUID() })), 'Stok hareketi kaydedildi.')) setModal('') }} />}
+    {modal === 'suppliers' && <SupplierManagerModal close={() => setModal('')} act={act} onChanged={() => void load()} />}
+    {modal === 'receipt' && <StockReceiptModal parts={parts} close={() => setModal('')} onSubmit={async payload => { await api('/inventory/receipts', json(payload)); setModal(''); await act(async () => { await load() }, 'Mal kabulü kaydedildi.') }} />}
   </>
 
   if (view === 'appointments') return <>
@@ -2218,7 +2313,7 @@ function PortalInviteModal({ customer, vehicles, close, act }: { customer: any; 
   const [invite, setInvite] = useState<any>(null)
   return <Modal title="Araç sahibi portal daveti" close={close}><form className="modal-form" onSubmit={async e => { e.preventDefault(); const f = new FormData(e.currentTarget); let result: any; const email = String(f.get('email') || ''); await act(async () => { result = await api('/portal-invites', json({ customerId: customer.id, vehicleId: f.get('vehicleId'), email })) }, 'Portal daveti oluşturuldu.'); if (result) setInvite({ ...result, email }) }}><div className="part-summary"><b>{customer?.name}</b><span>Araç sahibinin e-posta adresine tek kullanımlı hesap daveti oluşturun.</span></div><label>Araç<select name="vehicleId" required><option value="">Araç seçin</option>{vehicles.map(v => <option key={v.id} value={v.id}>{v.plate} · {v.make} {v.model}</option>)}</select></label><label>E-posta<input name="email" type="email" required defaultValue={customer?.email || ''} placeholder="aracsahibi@eposta.com" /></label>{invite && <div className="invite-result"><b>Davet hazır · 7 gün geçerli</b><small>Bağlantıyı araç sahibine güvenli kanaldan iletin.</small><code>{invite.token}</code><a href={`/?portalInvite=${encodeURIComponent(invite.token)}&email=${encodeURIComponent(invite.email)}`} target="_blank">Portal kayıt bağlantısını aç ↗</a><button type="button" className="button button-light" onClick={() => void navigator.clipboard?.writeText(`${window.location.origin}/?portalInvite=${encodeURIComponent(invite.token)}&email=${encodeURIComponent(invite.email)}`)}>Bağlantıyı kopyala</button></div>}<div className="modal-actions"><button type="button" className="button button-light" onClick={close}>Kapat</button>{!invite && <button className="button button-primary">Davet oluştur</button>}</div></form></Modal>
 }
-function PartCardModal({ close, onSubmit, initialBarcode = '', part }: { close: () => void; onSubmit: (payload: any) => Promise<void> | void; initialBarcode?: string; part?: any }) {
+function PartCardModal({ close, onSubmit, initialBarcode = '', part, suppliers = [] }: { close: () => void; onSubmit: (payload: any) => Promise<void> | void; initialBarcode?: string; part?: any; suppliers?: any[] }) {
   const editing = Boolean(part)
   const initialUnit = String(part?.unit || 'Adet')
   const [unit, setUnit] = useState(isPackageUnit(initialUnit) ? 'Kutu / Paket' : initialUnit)
@@ -2245,6 +2340,7 @@ function PartCardModal({ close, onSubmit, initialBarcode = '', part }: { close: 
         reorderLevel: Number(f.get('reorder')),
         costPrice: Number(f.get('cost')),
         salePrice: Number(f.get('sale')),
+        supplierId: f.get('supplierId') || null,
         ...(editing ? {} : { initialQuantity: Number(f.get('quantity')) }),
       })
     } catch (e) { setError(e instanceof Error ? e.message : 'Parça kartı kaydedilemedi.') } finally { setBusy(false) }
@@ -2257,6 +2353,7 @@ function PartCardModal({ close, onSubmit, initialBarcode = '', part }: { close: 
       <label className="span-two"><FieldLabel required>Parça adı</FieldLabel><input name="name" required maxLength={200} defaultValue={part?.name || ''} placeholder="Motor Yağı" /></label>
       <label><FieldLabel optional="İsteğe bağlı">Boyut / varyant</FieldLabel><input name="size" maxLength={60} defaultValue={part?.size || ''} placeholder="Örn. 5W-30, 1/2 inç, M8x20" /></label>
       <label>Birim<select name="unit" value={unit} onChange={e => setUnit(e.target.value)}>{unitOptions.map(option => <option key={option} value={option}>{option}</option>)}{!unitOptions.includes(unit) && <option value={unit}>{unit}</option>}</select></label>
+      <label className="span-two">Tedarikçi<select name="supplierId" defaultValue={part?.supplierId || ''}><option value="">Tedarikçi seçilmedi</option>{suppliers.map((supplier: any) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></label>
       {packaged && <label><FieldLabel required>Paket içi adet</FieldLabel><input name="unitsPerPackage" type="number" min="1" max="100000" step="1" required value={unitsPerPackage} onChange={e => setUnitsPerPackage(e.target.value)} placeholder="Örn. 12" /><small className="field-hint">1 {unit} içinde kaç adet olduğunu yazın.</small></label>}
       {!editing && <label><FieldLabel optional={packaged ? `${unit} cinsinden` : undefined}>Başlangıç stoku</FieldLabel><StepperInput name="quantity" label="Başlangıç stoku" min={0} initial={0} step={1} /></label>}
       <label>Minimum seviye<StepperInput name="reorder" label="Minimum seviye" min={0} initial={Number(part?.reorderLevel ?? 2)} step={1} /></label>

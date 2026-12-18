@@ -320,6 +320,16 @@ public sealed class InventoryPart : TenantEntity
     public decimal ReorderLevel { get; set; }
     public decimal CostPrice { get; set; }
     public decimal SalePrice { get; set; }
+    public Guid? SupplierId { get; set; }
+}
+
+/// <summary>Directory of parts suppliers used for reorder suggestions and stock receipts.</summary>
+public sealed class Supplier : TenantEntity
+{
+    public string Name { get; set; } = "";
+    public string? Phone { get; set; }
+    public string? Email { get; set; }
+    public string? Notes { get; set; }
 }
 
 public sealed class StockMovement : TenantEntity
