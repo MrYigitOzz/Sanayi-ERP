@@ -7,7 +7,7 @@ Bağımsız sanayi oto servisleri için tenant izolasyonlu, çevrim içi SaaS. S
 - İşletme, ekip/rol, müşteri ve araç kayıtları; plaka geçmişi ve VIN zorunluluğu olmadan kalıcı araç kimliği.
 - İş emri, eklenebilir/düzenlenebilir/silinabilir işçilik ve parça satırları, sonradan düzeltilebilen kilometre/şikâyet/not/usta bilgileri, onay, kalite kontrolü, teslim ve otomatik gelir kaydı.
 - Randevu müsaitliği, kapasite kontrollü portal randevusu ve dolu saatlerde alternatif öneriler.
-- Stok kartı, depo hareketi, mal kabul ve iş emrinde parça kullanımında atomik stok düşümü; kalem düzenleme/silmede stok iadesi ve yeniden düşüm.
+- Stok kartı (boyut/varyant ve kutu-paket içi adet dahil), depo hareketi, mal kabul ve iş emrinde parça kullanımında atomik stok düşümü; kalem düzenleme/silmede stok iadesi ve yeniden düşüm.
 - İş kalemi ve iş emri üst bilgisi (kilometre, şikâyet, hasar/kabul, servis içi not, usta) değişikliklerinde kim, ne zaman, eski/yeni değer ve stok etkisi denetim kaydı.
 - Portal daveti, araç sahibi hesabı, güncel servis iş emri, paylaşılan servis geçmişi ve süreli/geri alınabilir erişim izni.
 - Plaka ile hızlı kabul; araç sahibine 7 gün geçerli, tek kullanımlık sahiplenme bağlantısı. Genel bakıştaki “Yeni iş emri” ve iş emirleri ekranındaki ana kabul akışı hızlı kabul formunu açar; müşteri, fotoğraf ve ilk kalem için ayrıntılı form ayrıca kullanılabilir.

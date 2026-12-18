@@ -4,6 +4,7 @@
 **/dist/
 .env
 .dotnet-cli/
+.data-protection-keys/
 /data/
 *.user
 *.suo

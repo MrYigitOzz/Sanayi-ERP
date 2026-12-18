@@ -39,15 +39,23 @@ public static class OperationsEndpoints
         shop.MapGet("/inventory", async (string? q, AppDbContext db) =>
         {
             var parts = db.InventoryParts.AsNoTracking();
-            if (!string.IsNullOrWhiteSpace(q)) parts = parts.Where(x => x.Sku.ToLower().Contains(q.Trim().ToLower()) || x.Name.ToLower().Contains(q.Trim().ToLower()) || (x.Barcode != null && x.Barcode.ToLower().Contains(q.Trim().ToLower())));
-            return Results.Ok(await parts.OrderBy(x => x.Name).Take(250).Select(x => new InventoryPartDto(x.Id, x.Sku, x.Barcode, x.Name, x.Unit, x.QuantityOnHand, x.ReorderLevel, x.CostPrice, x.SalePrice)).ToListAsync());
+            if (!string.IsNullOrWhiteSpace(q))
+            {
+                var value = q.Trim().ToLower();
+                parts = parts.Where(x => x.Sku.ToLower().Contains(value) || x.Name.ToLower().Contains(value) || (x.Size != null && x.Size.ToLower().Contains(value)) || (x.Barcode != null && x.Barcode.ToLower().Contains(value)));
+            }
+            return Results.Ok(await parts.OrderBy(x => x.Name).ThenBy(x => x.Size).Take(250).Select(x => new InventoryPartDto(x.Id, x.Sku, x.Barcode, x.Name, x.Size, x.Unit, x.UnitsPerPackage, x.QuantityOnHand, x.ReorderLevel, x.CostPrice, x.SalePrice)).ToListAsync());
         }).RequireAuthorization("Finance");
 
         shop.MapGet("/inventory/catalog", async (string? q, AppDbContext db) =>
         {
             var parts = db.InventoryParts.AsNoTracking();
-            if (!string.IsNullOrWhiteSpace(q)) parts = parts.Where(x => x.Sku.ToLower().Contains(q.Trim().ToLower()) || x.Name.ToLower().Contains(q.Trim().ToLower()) || (x.Barcode != null && x.Barcode.ToLower().Contains(q.Trim().ToLower())));
-            return Results.Ok(await parts.OrderBy(x => x.Name).Take(250).Select(x => new InventoryCatalogDto(x.Id, x.Sku, x.Barcode, x.Name, x.Unit, x.QuantityOnHand, x.SalePrice)).ToListAsync());
+            if (!string.IsNullOrWhiteSpace(q))
+            {
+                var value = q.Trim().ToLower();
+                parts = parts.Where(x => x.Sku.ToLower().Contains(value) || x.Name.ToLower().Contains(value) || (x.Size != null && x.Size.ToLower().Contains(value)) || (x.Barcode != null && x.Barcode.ToLower().Contains(value)));
+            }
+            return Results.Ok(await parts.OrderBy(x => x.Name).ThenBy(x => x.Size).Take(250).Select(x => new InventoryCatalogDto(x.Id, x.Sku, x.Barcode, x.Name, x.Size, x.Unit, x.UnitsPerPackage, x.QuantityOnHand, x.SalePrice)).ToListAsync());
         });
 
         shop.MapGet("/inventory/lookup", async (string? code, AppDbContext db) =>
@@ -55,27 +63,54 @@ public static class OperationsEndpoints
             var value = code?.Trim();
             if (string.IsNullOrWhiteSpace(value)) return Results.BadRequest(new { message = "Barkod veya stok kodu gerekli." });
             var part = await db.InventoryParts.AsNoTracking().Where(x => x.Barcode == value)
-                .Select(x => new InventoryPartDto(x.Id, x.Sku, x.Barcode, x.Name, x.Unit, x.QuantityOnHand, x.ReorderLevel, x.CostPrice, x.SalePrice)).FirstOrDefaultAsync();
+                .Select(x => new InventoryPartDto(x.Id, x.Sku, x.Barcode, x.Name, x.Size, x.Unit, x.UnitsPerPackage, x.QuantityOnHand, x.ReorderLevel, x.CostPrice, x.SalePrice)).FirstOrDefaultAsync();
             part ??= await db.InventoryParts.AsNoTracking().Where(x => x.Sku == value.ToUpperInvariant())
-                .Select(x => new InventoryPartDto(x.Id, x.Sku, x.Barcode, x.Name, x.Unit, x.QuantityOnHand, x.ReorderLevel, x.CostPrice, x.SalePrice)).SingleOrDefaultAsync();
+                .Select(x => new InventoryPartDto(x.Id, x.Sku, x.Barcode, x.Name, x.Size, x.Unit, x.UnitsPerPackage, x.QuantityOnHand, x.ReorderLevel, x.CostPrice, x.SalePrice)).SingleOrDefaultAsync();
             return part is null ? Results.NotFound(new { message = "Bu kodla eşleşen parça yok. Yeni parça kartı oluşturabilir veya kodu eşleştirebilirsiniz." }) : Results.Ok(part);
         }).RequireAuthorization("Finance");
 
         shop.MapPost("/inventory", async (InventoryPartRequest request, AppDbContext db) =>
         {
-            if (string.IsNullOrWhiteSpace(request.Sku) || string.IsNullOrWhiteSpace(request.Name) || request.CostPrice < 0 || request.SalePrice < 0 || request.InitialQuantity < 0 || request.ReorderLevel < 0)
-                return Results.BadRequest(new { message = "Stok kodu, ad ve sıfırdan küçük olmayan fiyat/miktar girin." });
-            var sku = request.Sku.Trim().ToUpperInvariant();
+            if (!TryNormalizePartFields(request.Sku, request.Name, request.Size, request.Unit, request.UnitsPerPackage, out var sku, out var name, out var size, out var unit, out var unitsPerPackage, out var fieldError))
+                return Results.BadRequest(new { message = fieldError });
+            if (request.CostPrice < 0 || request.SalePrice < 0 || request.InitialQuantity < 0 || request.ReorderLevel < 0)
+                return Results.BadRequest(new { message = "Fiyat ve miktarlar sıfırdan küçük olamaz." });
             if (await db.InventoryParts.AnyAsync(x => x.Sku == sku)) return Results.Conflict(new { message = "Bu stok kodu zaten kayıtlı." });
             var barcode = NormalizeBarcode(request.Barcode);
+            if (barcode is { Length: > 120 }) return Results.BadRequest(new { message = "Barkod en fazla 120 karakter olabilir." });
             if (barcode is not null && await db.InventoryParts.AnyAsync(x => x.Barcode == barcode)) return Results.Conflict(new { message = "Bu barkod başka bir parça kartında kayıtlı." });
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-            var part = new InventoryPart { Sku = sku, Barcode = barcode, Name = request.Name.Trim(), Unit = request.Unit?.Trim(), ReorderLevel = request.ReorderLevel, CostPrice = request.CostPrice, SalePrice = request.SalePrice, QuantityOnHand = request.InitialQuantity };
+            var part = new InventoryPart { Sku = sku, Barcode = barcode, Name = name, Size = size, Unit = unit, UnitsPerPackage = unitsPerPackage, ReorderLevel = request.ReorderLevel, CostPrice = request.CostPrice, SalePrice = request.SalePrice, QuantityOnHand = request.InitialQuantity };
             db.InventoryParts.Add(part);
             if (request.InitialQuantity > 0) db.StockMovements.Add(new StockMovement { PartId = part.Id, QuantityDelta = request.InitialQuantity, Reason = "Açılış stoku", IdempotencyKey = $"opening:{part.Id}" });
             await db.SaveChangesAsync();
             await tx.CommitAsync();
-            return Results.Created($"/api/v1/inventory/{part.Id}", new InventoryPartDto(part.Id, part.Sku, part.Barcode, part.Name, part.Unit, part.QuantityOnHand, part.ReorderLevel, part.CostPrice, part.SalePrice));
+            return Results.Created($"/api/v1/inventory/{part.Id}", new InventoryPartDto(part.Id, part.Sku, part.Barcode, part.Name, part.Size, part.Unit, part.UnitsPerPackage, part.QuantityOnHand, part.ReorderLevel, part.CostPrice, part.SalePrice));
+        }).RequireAuthorization("Finance");
+
+        shop.MapPut("/inventory/{id:guid}", async (Guid id, InventoryPartUpdateRequest request, AppDbContext db) =>
+        {
+            var part = await db.InventoryParts.SingleOrDefaultAsync(x => x.Id == id);
+            if (part is null) return Results.NotFound();
+            if (!TryNormalizePartFields(request.Sku, request.Name, request.Size, request.Unit, request.UnitsPerPackage, out var sku, out var name, out var size, out var unit, out var unitsPerPackage, out var fieldError))
+                return Results.BadRequest(new { message = fieldError });
+            if (request.CostPrice < 0 || request.SalePrice < 0 || request.ReorderLevel < 0)
+                return Results.BadRequest(new { message = "Fiyat ve miktarlar sıfırdan küçük olamaz." });
+            var barcode = NormalizeBarcode(request.Barcode);
+            if (barcode is { Length: > 120 }) return Results.BadRequest(new { message = "Barkod en fazla 120 karakter olabilir." });
+            if (await db.InventoryParts.AnyAsync(x => x.Id != id && x.Sku == sku)) return Results.Conflict(new { message = "Bu stok kodu zaten kayıtlı." });
+            if (barcode is not null && await db.InventoryParts.AnyAsync(x => x.Id != id && x.Barcode == barcode)) return Results.Conflict(new { message = "Bu barkod başka bir parça kartında kayıtlı." });
+            part.Sku = sku;
+            part.Barcode = barcode;
+            part.Name = name;
+            part.Size = size;
+            part.Unit = unit;
+            part.UnitsPerPackage = unitsPerPackage;
+            part.ReorderLevel = request.ReorderLevel;
+            part.CostPrice = request.CostPrice;
+            part.SalePrice = request.SalePrice;
+            await db.SaveChangesAsync();
+            return Results.Ok(new InventoryPartDto(part.Id, part.Sku, part.Barcode, part.Name, part.Size, part.Unit, part.UnitsPerPackage, part.QuantityOnHand, part.ReorderLevel, part.CostPrice, part.SalePrice));
         }).RequireAuthorization("Finance");
 
         shop.MapPost("/inventory/receipts", async (StockReceiptRequest request, AppDbContext db, CancellationToken ct) =>
@@ -601,6 +636,43 @@ public static class OperationsEndpoints
 
     private static string? NormalizeBarcode(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
+    private static bool IsPackageUnit(string? unit) =>
+        !string.IsNullOrWhiteSpace(unit) &&
+        (unit.Contains("kutu", StringComparison.OrdinalIgnoreCase) || unit.Contains("paket", StringComparison.OrdinalIgnoreCase));
+
+    private static bool TryNormalizePartFields(
+        string? skuInput,
+        string? nameInput,
+        string? sizeInput,
+        string? unitInput,
+        int? unitsPerPackage,
+        out string sku,
+        out string name,
+        out string? size,
+        out string? unit,
+        out int? packageCount,
+        out string? error)
+    {
+        sku = (skuInput ?? "").Trim().ToUpperInvariant();
+        name = (nameInput ?? "").Trim();
+        size = string.IsNullOrWhiteSpace(sizeInput) ? null : sizeInput.Trim();
+        unit = string.IsNullOrWhiteSpace(unitInput) ? null : unitInput.Trim();
+        packageCount = null;
+        error = null;
+
+        if (sku.Length is 0 or > 60) { error = "Stok kodu 1–60 karakter olmalı."; return false; }
+        if (name.Length is 0 or > 200) { error = "Parça adı 1–200 karakter olmalı."; return false; }
+        if (size is { Length: > 60 }) { error = "Boyut en fazla 60 karakter olabilir."; return false; }
+        if (unit is { Length: > 30 }) { error = "Birim en fazla 30 karakter olabilir."; return false; }
+        if (unitsPerPackage is < 1 or > 100000) { error = "Paket içi adet 1–100.000 arasında olmalı."; return false; }
+        if (IsPackageUnit(unit))
+        {
+            if (unitsPerPackage is null) { error = "Kutu veya paket biriminde içindeki adet girilmelidir."; return false; }
+            packageCount = unitsPerPackage;
+        }
+        return true;
+    }
+
     private static DateOnly LocalDate(DateTimeOffset value) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(value, TimeZoneInfo.FindSystemTimeZoneById("Europe/Istanbul")).DateTime);
     private static DateTimeOffset LocalStart(DateOnly date)
     {
@@ -610,9 +682,10 @@ public static class OperationsEndpoints
     }
 }
 
-public sealed record InventoryPartDto(Guid Id, string Sku, string? Barcode, string Name, string? Unit, decimal QuantityOnHand, decimal ReorderLevel, decimal CostPrice, decimal SalePrice);
-public sealed record InventoryCatalogDto(Guid Id, string Sku, string? Barcode, string Name, string? Unit, decimal QuantityOnHand, decimal SalePrice);
-public sealed record InventoryPartRequest(string Sku, string Name, string? Unit, decimal InitialQuantity, decimal ReorderLevel, decimal CostPrice, decimal SalePrice, string? Barcode = null);
+public sealed record InventoryPartDto(Guid Id, string Sku, string? Barcode, string Name, string? Size, string? Unit, int? UnitsPerPackage, decimal QuantityOnHand, decimal ReorderLevel, decimal CostPrice, decimal SalePrice);
+public sealed record InventoryCatalogDto(Guid Id, string Sku, string? Barcode, string Name, string? Size, string? Unit, int? UnitsPerPackage, decimal QuantityOnHand, decimal SalePrice);
+public sealed record InventoryPartRequest(string Sku, string Name, string? Unit, decimal InitialQuantity, decimal ReorderLevel, decimal CostPrice, decimal SalePrice, string? Barcode = null, string? Size = null, int? UnitsPerPackage = null);
+public sealed record InventoryPartUpdateRequest(string Sku, string Name, string? Unit, decimal ReorderLevel, decimal CostPrice, decimal SalePrice, string? Barcode = null, string? Size = null, int? UnitsPerPackage = null);
 public sealed record StockAdjustmentRequest(decimal QuantityDelta, string Reason, string IdempotencyKey);
 public sealed record StockReceiptRequest(string IdempotencyKey, List<StockReceiptLineRequest> Lines, string? SupplierName, string? Reference);
 public sealed record StockReceiptLineRequest(Guid PartId, decimal Quantity);

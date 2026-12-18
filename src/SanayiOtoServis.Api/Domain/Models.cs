@@ -267,7 +267,9 @@ public sealed class InventoryPart : TenantEntity
     public string Sku { get; set; } = "";
     public string? Barcode { get; set; }
     public string Name { get; set; } = "";
+    public string? Size { get; set; }
     public string? Unit { get; set; }
+    public int? UnitsPerPackage { get; set; }
     public decimal QuantityOnHand { get; set; }
     public decimal ReorderLevel { get; set; }
     public decimal CostPrice { get; set; }

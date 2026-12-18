@@ -1167,3 +1167,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   .header-edit-form .form-grid{grid-template-columns:1fr}
   .header-edit-form .span-two{grid-column:auto}
 }
+
+/* Stok kartı: boyut, varyant ve kutu/paket içi adet */
+.row-actions{display:flex;align-items:center;gap:4px}
+.field-hint{font-size:10px;color:#8d98a1;font-weight:400;line-height:1.4}
+:root[data-theme="dark"] .field-hint{color:#9eabb5}
