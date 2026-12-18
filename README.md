@@ -129,6 +129,7 @@ Migration'lar idempotenttir; yine de her sürüm öncesi yedek ve staging geri y
 - `data/documents`: servis belgeleri ve araç fotoğrafları.
 - `data/keys`: ASP.NET Data Protection anahtar halkası. **Bu dizin kaybolursa kasada saklanan parolalar okunamaz** (sıfırlama gerekir) ve açık oturumlar geçersiz olur. Veritabanıyla birlikte yedekleyin.
 - Geri yükleme sonrası giriş, belge indirme, portal sahiplenme ve platform parola görüntülemeyi test edin.
+- Şifreleme, offsite/immutable kopya, günlük zamanlama ve geri yükleme testi için [güvenlik yol haritası](docs/security/guvenlik-yol-haritasi.md) Bölüm 10.4'e bakın.
 
 ### 8. Mobil / PWA
 
@@ -177,7 +178,7 @@ Migration'lar idempotenttir; yine de her sürüm öncesi yedek ve staging geri y
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_ENABLE_SSL` | Davet/hatırlatma e-postaları. Tanımlanmazsa iletiler outbox'ta bekler. |
 | `DOCUMENT_STORAGE_PATH`, `DATA_PROTECTION_PATH` | Özel belgeler ve anahtar halkası için kalıcı disk dizinleri. Compose `./data` altını bağlar. |
 
-Abonelik ücreti işletme oluşturulurken seçilen planın liste fiyatı ve varsa özel indirimle belirlenir. Her plan aylık ve yıllık olmak üzere iki dönemde sunulur; yıllık fiyat 10 aylık tutara denk gelir ve tek faturada 12 aylık kullanımı kapsar. Plan veya dönem değişikliği bir sonraki fatura döneminden itibaren geçerlidir; işletmeye tanımlı mutlak aylık indirim korunur, yalnızca plan liste fiyatı değişir. Dönem ücreti 0 olan kayıtlarda deneme sonrasında otomatik ücret üretilmez. Ödeme sağlayıcısı bağlı değilken checkout ucu 503 döner; fatura ve ödeme denemesi kayıtları oluşur.
+Abonelik ücreti işletme oluşturulurken seçilen planın liste fiyatı ve varsa özel indirimle belirlenir. Her plan aylık ve yıllık olmak üzere iki dönemde sunulur; yıllık fiyat 10 aylık tutara denk gelir ve tek faturada 12 aylık kullanımı kapsar. Plan veya dönem değişikliği modül ve kullanıcı erişimini hemen günceller; yeni dönem bedeli bir sonraki fatura döneminden itibaren uygulanır. İşletmeye tanımlı mutlak aylık indirim korunur, yalnızca plan liste fiyatı değişir. Dönem ücreti 0 olan kayıtlarda deneme sonrasında otomatik ücret üretilmez. Ödeme sağlayıcısı bağlı değilken checkout ucu 503 döner; fatura ve ödeme denemesi kayıtları oluşur.
 
 Plan kapsamı API ve arayüzde birlikte uygulanır: **Başlangıç** iş emri ve müşteri yönetimini, **Profesyonel** buna ek olarak stok, randevu, gelir/gider, ekip ve araç sahibi portalını, **Kurumsal** ise gelişmiş raporları, çoklu şubeyi ve öncelikli desteği içerir. Başlangıç en fazla 1, Profesyonel en fazla 10 kullanıcıya izin verir; Kurumsal kullanıcı sınırı yoktur. Planda olmayan bir uç çağrıldığında API `403` döner; menü ve hızlı işlemler de plana göre gizlenir.
 
@@ -188,6 +189,27 @@ Plan kapsamı API ve arayüzde birlikte uygulanır: **Başlangıç** iş emri ve
 - `docker compose down -v` veritabanı hacmini siler; yedek almadan çalıştırmayın.
 - Tam muhasebe, e-Fatura/e-Arşiv, çevrim dışı eşitleme, WhatsApp destek kanalı, yapay zekâ arıza analizi ve tedarikçi pazaryeri kapsam dışıdır.
 
+## Güvenlik
+
+- [Güvenlik politikası ve açık bildirimi](SECURITY.md)
+- [Güvenlik yol haritası](docs/security/guvenlik-yol-haritasi.md)
+- [Olay müdahale planı](docs/security/olay-mudahale-plani.md)
+
+Yol haritası; mevcut kontrolleri, tehdit modelini, tespit alarmlarını, 90 günlük öncelikleri ve MFA/CSP/yedek şifreleme gibi teknik uygulama adımlarını içerir. Güvenlik açığı bildirimi için `[GÜVENLİK E-POSTA]` adresi yayın öncesi doldurulmalıdır.
+
+## Hukuki metinler
+
+Yayın öncesi taslaklar `docs/legal/` altında:
+
+- [KVKK Aydınlatma Metni](docs/legal/01-kvkk-aydinlatma-metni.md)
+- [Gizlilik Politikası](docs/legal/02-gizlilik-politikasi.md)
+- [Kullanım Şartları](docs/legal/03-kullanim-sartlari.md)
+- [Veri İşleyen Sözleşmesi](docs/legal/04-veri-isleyen-sozlesmesi.md)
+- [Pilot Sözleşmesi](docs/legal/05-pilot-sozlesmesi.md)
+- [Hukuki metinler dizini ve yayın kontrol listesi](docs/legal/README.md)
+
+Metinler taslaktır. Yayımlamadan önce şirket bilgileri, alt veri işleyenler, sunucu lokasyonları ve ticari koşullar doldurulmalı; KVKK, ticaret hukuku ve sözleşmeler konusunda uzman bir avukat tarafından incelenmelidir.
+
 ## Kabul öncesi kontrol listesi
 
 - [ ] HTTPS ve `CLIENT_ORIGIN` doğru; HTTP otomatik HTTPS'e yönleniyor.
@@ -197,4 +219,12 @@ Plan kapsamı API ve arayüzde birlikte uygulanır: **Başlangıç** iş emri ve
 - [ ] Plaka ile hızlı kabul → sahiplenme bağlantısı → portal hesabı → servis geçmişi akışı test edildi.
 - [ ] `data/keys` ve `data/documents` yedeği alınıyor; geri yükleme provası yapıldı.
 - [ ] Mobil kurulum ve kamera/barkod tarama HTTPS altında test edildi.
-- [ ] KVKK/sözleşme metinleri ve gerçek veriyle pilot onayı tamamlandı.
+- [ ] KVKK/sözleşme metinleri hukukçu tarafından incelendi; şirket, sağlayıcı ve pilot bilgileri dolduruldu.
+- [ ] Platform yöneticisi, işletme sahibi ve yönetici hesaplarında MFA zorunlu.
+- [ ] CSP, CSRF token ve genel hız sınırları etkin.
+- [ ] Merkezi log, minimum alarm seti ve yedek takibi çalışıyor.
+- [ ] Yedekler şifreli/offsite; geri yükleme testi başarıyla tamamlandı.
+- [ ] İki kiracılı negatif izolasyon testleri geçti.
+- [ ] Olay müdahale planı ve KVKK bildirim akışı tatbikatı yapıldı.
+- [ ] `[GÜVENLİK E-POSTA]`, `security.txt` ve güvenlik açığı bildirim süreci yayımlandı.
+- [ ] Gerçek veriyle pilot onayı tamamlandı.

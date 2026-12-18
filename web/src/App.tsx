@@ -558,13 +558,28 @@ function ModalFeedback() {
     <button type="button" aria-label="Bildirimi kapat" onClick={clear}>×</button>
   </div>
 }
-function Modal({ title, close, children, wide = false }: { title: string; close: () => void; children: ReactNode; wide?: boolean }) {
+function Modal({ title, close, children, wide = false, insetFeedback = false }: { title: string; close: () => void; children: ReactNode; wide?: boolean; insetFeedback?: boolean }) {
   const { registerModal, clearError } = useContext(FeedbackContext)
   useEffect(() => {
     const unregister = registerModal()
     return () => { unregister(); clearError() }
   }, [registerModal, clearError])
-  return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) close() }}><div className={`modal ${wide ? 'modal-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}><div className="modal-head"><div><span className="modal-eyebrow">SERVİS360</span><h3>{title}</h3></div><button className="icon-button" aria-label="Pencereyi kapat" onClick={close}>×</button></div><ModalFeedback />{children}</div></div>
+  return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) close() }}><div className={`modal ${wide ? 'modal-wide' : ''}${insetFeedback ? ' modal-inset-feedback' : ''}`} role="dialog" aria-modal="true" aria-label={title}><div className="modal-head"><div><span className="modal-eyebrow">SERVİS360</span><h3>{title}</h3></div><button className="icon-button" aria-label="Pencereyi kapat" onClick={close}>×</button></div><ModalFeedback />{children}</div></div>
+}
+function FilePicker({ name, accept, multiple = false, required = false, hint }: { name: string; accept?: string; multiple?: boolean; required?: boolean; hint?: string }) {
+  const [files, setFiles] = useState<File[]>([])
+  const count = files.length
+  const title = count === 0
+    ? (multiple ? 'Dosyaları seç' : 'Dosya seç')
+    : multiple ? `${count} dosya seçildi` : files[0].name
+  const detail = count === 0
+    ? hint || 'PDF, JPG, PNG veya WEBP · en fazla 10 MB'
+    : multiple ? files.map(file => file.name).join(' · ') : `${Math.max(1, Math.round(files[0].size / 1024))} KB · yüklemeye hazır`
+  return <span className={`upload-file-picker${count ? ' has-file' : ''}`}>
+    <input name={name} type="file" accept={accept} multiple={multiple} required={required} onChange={e => setFiles(Array.from(e.currentTarget.files || []))} />
+    <span className="upload-file-icon" aria-hidden="true">{count ? '✓' : '＋'}</span>
+    <span className="upload-file-copy"><b>{title}</b><small>{detail}</small></span>
+  </span>
 }
 function ComingSoon({ children, label = 'Yakında', className = '' }: { children: ReactNode; label?: string; className?: string }) {
   return <span className={`coming-soon ${className}`.trim()} aria-disabled="true">
@@ -758,6 +773,7 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
     setModal('')
   }
   const openOrder = async (id: string) => { try { const [detail, documents] = await Promise.all([api(`/work-orders/${id}`), api(`/work-orders/${id}/documents`)]); setSelectedOrder({ ...detail, documents }); setModal('order') } catch (e) { await act(async () => { throw e }) } }
+  const applyOrderUpdate = (detail: any) => setSelectedOrder((current: any) => current ? { ...current, ...detail, documents: current.documents || [] } : current)
   const quickIntakeByPlate = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const plate = quickPlate.trim()
@@ -791,6 +807,9 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
   const weekLimit = new Date(); weekLimit.setDate(weekLimit.getDate() + 7)
   const weekAppointmentCount = upcomingAppointments.filter(appointment => new Date(appointment.startsAt) < weekLimit).length
   const nextAppointment = upcomingAppointments[0]
+  const orderDetailModal = modal === 'order' && selectedOrder
+    ? <OrderDetailModal order={selectedOrder} close={() => setModal('')} changeStatus={changeStatus} act={act} session={session} parts={parts} onPartUsed={(partId, quantity) => setParts(old => old.map(part => part.id === partId ? { ...part, quantityOnHand: Math.max(0, Number(part.quantityOnHand) - quantity) } : part))} onOrderUpdated={applyOrderUpdate} />
+    : null
 
   if (view === 'overview') return <>
     <PageHeading eyebrow={new Intl.DateTimeFormat('tr-TR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date()).toLocaleUpperCase('tr-TR')} title={greeting} description="Servisinizde bugün olup bitenlere hızlıca göz atın." action={<button className="button button-primary" onClick={() => setModal('new-order')}><b>＋</b> Yeni iş emri</button>} />
@@ -810,9 +829,10 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
     <div className="panel quick-panel"><div className="panel-head"><div><h2>Hızlı işlemler</h2><p>Sık kullanılan servis adımları</p></div></div><div className="quick-actions"><button onClick={() => setModal('instant-intake')}><span className="quick-icon quick-blue"><CarFront size={19} /></span><b>Plaka ile hızlı kabul</b><small>Tek alan: plaka. İş emri anında açılır</small></button><button onClick={() => setModal('new-customer')}><span className="quick-icon quick-green"><UserRound size={18} /></span><b>Müşteri ekle</b><small>Müşteri ve araç kartı oluşturun</small></button>{canUseInventory && canFinance && <ComingSoon className="quick-coming"><button type="button" disabled><span className="quick-icon quick-purple"><Package size={18} /></span><b>Mal kabulü</b><small>Barkodla stok girişini hızlandırın</small></button></ComingSoon>}{canUseAppointments && <button onClick={() => setModal('new-appointment')}><span className="quick-icon quick-orange"><CalendarDays size={18} /></span><b>Randevu planla</b><small>Servis takvimini düzenleyin</small></button>}</div></div>
     {modal === 'new-order' && <QuickIntakeModal close={() => setModal('')} customers={customers} vehicles={vehicles} parts={parts} technicians={technicians} canOverrideMileage={['Owner', 'Manager'].includes(session.membershipRole || '')} onSubmit={async (e, key) => { let succeeded = false; await act(async () => { await createOrder(e, key); succeeded = true }, 'Araç kabulü ve iş emri oluşturuldu.'); return succeeded }} />}
     {modal === 'instant-intake' && <InstantIntakeModal close={() => setModal('')} act={act} onCreated={() => void load()} vehicles={vehicles} customers={customers} />}
-    {modal === 'new-customer' && <CustomerModal close={() => setModal('')} onSubmit={async payload => { if (await act(() => api('/customers', json(payload)), 'Müşteri kaydedildi.')) setModal('') }} />}
+    {modal === 'new-customer' && <CustomerModal close={() => setModal('')} onSubmit={async payload => { if (await act(() => api('/customers', json(payload)), payload.plate ? 'Müşteri ve araç kaydedildi.' : 'Müşteri kaydedildi.')) setModal('') }} />}
     {modal === 'new-part' && <PartCardModal close={() => setModal('')} onSubmit={async payload => { await api('/inventory', json(payload)); await act(async () => undefined, 'Stok kartı oluşturuldu.'); setModal('') }} />}
     {modal === 'new-appointment' && <AppointmentModal close={() => setModal('')} customers={customers} vehicles={vehicles} onSubmit={async payload => { const saved = await act(() => api('/appointments', json(payload)), 'Randevu oluşturuldu.'); if (saved) setModal(''); return saved }} />}
+    {orderDetailModal}
   </>
 
   if (view === 'orders') return <>
@@ -838,7 +858,7 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
     <div className="panel table-panel"><div className="panel-head"><div><h2>Tüm işler <span className="count-pill">{visibleOrders.length}</span></h2><p>{search ? `“${search}” araması · ${visibleOrders.length} sonuç` : statusFilter ? `${statusLabels[statusFilter] || statusFilter} durumundaki işler` : 'En son güncellenenler üstte'}</p></div></div><OrderTable orders={visibleOrders} onOpen={id => void openOrder(id)} emptyTitle={search ? 'Aramanızla eşleşen iş emri yok' : statusFilter ? 'Bu durumda iş emri yok' : 'Gösterilecek iş emri yok'} emptyBody={search ? `“${search}” için müşteri adı, telefon, plaka veya iş emri numarasıyla sonuç bulunamadı.` : statusFilter ? 'Farklı bir durum filtresi seçerek tekrar deneyin.' : 'Yeni bir iş emri oluşturarak servis akışını başlatın.'} /></div>
     {modal === 'new-order' && <QuickIntakeModal close={() => setModal('')} customers={customers} vehicles={vehicles} parts={parts} technicians={technicians} canOverrideMileage={['Owner', 'Manager'].includes(session.membershipRole || '')} onSubmit={async (e, key) => { let succeeded = false; await act(async () => { await createOrder(e, key); succeeded = true }, 'Araç kabulü ve iş emri oluşturuldu.'); return succeeded }} />}
     {modal === 'instant-intake' && <InstantIntakeModal close={() => setModal('')} act={act} onCreated={() => void load()} vehicles={vehicles} customers={customers} />}
-    {modal === 'order' && selectedOrder && <OrderDetailModal order={selectedOrder} close={() => setModal('')} changeStatus={changeStatus} act={act} session={session} parts={parts} onPartUsed={(partId, quantity) => setParts(old => old.map(part => part.id === partId ? { ...part, quantityOnHand: Math.max(0, Number(part.quantityOnHand) - quantity) } : part))} />}
+    {orderDetailModal}
   </>
 
   if (view === 'customers') return <>
@@ -847,7 +867,7 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
     <div className="toolbar"><div className="search-box"><span>⌕</span><input value={search} onChange={e => setSearch(e.target.value)} placeholder="İsim, telefon veya plaka ara" /></div><span className="toolbar-count">{customers.length} müşteri · {vehicles.length} araç</span></div>
     <div className="panel table-panel"><div className="panel-head"><div><h2>Müşteri listesi <span className="count-pill">{customers.length}</span></h2><p>Servisinizde kayıtlı müşteriler</p></div></div>{customers.length ? <div className="table-scroll"><table><thead><tr><th>MÜŞTERİ</th><th>TELEFON</th><th>E-POSTA</th><th>KAYITLI ARAÇLAR</th><th>İŞLEM</th></tr></thead><tbody>{customers.filter(c => !search || `${c.name} ${c.phone} ${c.email}`.toLowerCase().includes(search.toLowerCase())).map(c => <tr key={c.id}><td><div className="person-cell"><div className="person-avatar">{c.name.slice(0, 1)}</div><b>{c.name}</b></div></td><td>{c.phone || '—'}</td><td>{c.email || '—'}</td><td>{vehicles.filter(v => v.customerId === c.id).map(v => v.plate).slice(0, 2).join(', ') || '—'}</td><td><button className="button button-light button-small" onClick={() => setModal(`invite:${c.id}`)}>Portal daveti</button></td></tr>)}</tbody></table></div> : <Empty title="Henüz müşteri kaydı yok" body="İlk müşterinizi ekleyerek servis akışını başlatın." />}</div>
     <VehicleListPanel vehicles={vehicles.filter(v => !search || `${v.plate} ${v.vin} ${v.make} ${v.model}`.toLowerCase().includes(search.toLowerCase()))} onHistory={id => setModal(`history:${id}`)} />
-    {modal === 'customer' && <CustomerModal close={() => setModal('')} onSubmit={async payload => { if (await act(() => api('/customers', json(payload)), 'Müşteri kaydedildi.')) setModal('') }} />}
+    {modal === 'customer' && <CustomerModal close={() => setModal('')} onSubmit={async payload => { if (await act(() => api('/customers', json(payload)), payload.plate ? 'Müşteri ve araç kaydedildi.' : 'Müşteri kaydedildi.')) setModal('') }} />}
     {modal.startsWith('invite:') && <PortalInviteModal customer={customers.find(c => c.id === modal.slice(7))} vehicles={vehicles.filter(v => v.customerId === modal.slice(7))} close={() => setModal('')} act={act} />}
     {modal.startsWith('history:') && <SharedHistoryModal vehicle={vehicles.find(v => v.id === modal.slice('history:'.length))} close={() => setModal('')} />}
   </>
@@ -1307,7 +1327,7 @@ function QuickIntakeModal({ close, customers, vehicles, parts, technicians, canO
     <label>Kilometre<input name="mileage" type="number" min="0" step="1" placeholder="128500" /></label>{canOverrideMileage && <label className="span-two">Kilometre düzeltme gerekçesi <span className="optional">Yalnızca önceki kayıttan düşükse</span><input name="mileageOverrideReason" maxLength={500} placeholder="Örn. kilometre sayacı değiştirildi" /></label>}
     <div className="form-section-title section-gap"><span>02</span><div><b>Servis kabulü</b><small>Sık kullanılan işlemle başlayın; bilgileri düzenleyebilirsiniz</small></div></div>
     <div className="preset-list">{presets.map(([label, issue, line]) => <button type="button" key={label} className={`preset-chip ${lineDescription === line ? 'selected' : ''}`} onClick={() => { setComplaint(issue); setLineDescription(line); setLineType('Labor') }}><Wrench size={15} />{label}</button>)}</div>
-    <div className="form-grid"><label className="span-two">Müşteri şikâyeti<input name="complaint" value={complaint} onChange={e => setComplaint(e.target.value)} placeholder="Araç kabulünde aktarılan şikâyet" /></label><label className="span-two">Hasar / kabul notu<input name="damage" placeholder="Görülen hasar ve teslim alınan eşyalar" /></label><label className="span-two">Servis içi not <span className="optional">Müşteriye gösterilmez</span><input name="internalNotes" placeholder="Usta veya servis ekibi için" /></label><label className="span-two">İlk durum fotoğrafları<input name="intakePhotos" type="file" accept="image/jpeg,image/png,image/webp" multiple /><small>Fotoğraflar başlangıçta servis içinde kalır; araç sahibiyle paylaşım daha sonra seçilir.</small></label></div>
+    <div className="form-grid"><label className="span-two">Müşteri şikâyeti<input name="complaint" value={complaint} onChange={e => setComplaint(e.target.value)} placeholder="Araç kabulünde aktarılan şikâyet" /></label><label className="span-two">Hasar / kabul notu<input name="damage" placeholder="Görülen hasar ve teslim alınan eşyalar" /></label><label className="span-two">Servis içi not <span className="optional">Müşteriye gösterilmez</span><input name="internalNotes" placeholder="Usta veya servis ekibi için" /></label><label className="span-two upload-field"><span className="upload-field-title">İlk durum fotoğrafları <span className="optional">İsteğe bağlı</span></span><FilePicker name="intakePhotos" accept="image/jpeg,image/png,image/webp" multiple hint="JPG, PNG veya WEBP · birden fazla seçebilirsiniz" /><small>Fotoğraflar başlangıçta servis içinde kalır; araç sahibiyle paylaşım daha sonra seçilir.</small></label></div>
     <div className="form-section-title section-gap"><span>03</span><div><b>İş emri ve sorumlu usta</b><small>İlk teklif satırını ve atamayı kontrol edin</small></div></div>
     <div className="form-grid"><label>Usta ataması<select name="assignedUserId" defaultValue=""><option value="">Henüz atanmadı</option>{technicians.map(t => <option key={t.userId} value={t.userId}>{t.displayName}</option>)}</select></label><label>İşlem türü<select name="lineType" value={lineType} onChange={e => setLineType(e.target.value)}><option value="Labor">İşçilik</option><option value="Part">Parça</option></select></label>{lineType === 'Part' && <label>Stoktan parça<select name="partId" defaultValue=""><option value="">Parça seçin</option>{parts.map(p => <option key={p.id} value={p.id}>{p.sku} · {p.name} ({p.quantityOnHand})</option>)}</select></label>}<label className="span-two">İlk iş kalemi<input name="lineDescription" value={lineDescription} onChange={e => setLineDescription(e.target.value)} required placeholder="Örn. Periyodik bakım işçiliği" /></label><label>Miktar<StepperInput name="quantity" label="Miktar" min={1} initial={1} step={1} /></label><label>Birim fiyat (₺)<StepperInput name="unitPrice" label="Birim fiyat" min={0} initial={0} step={100} /></label></div>
     {submitError && <div className="form-error" role="alert">{submitError}</div>}
@@ -1359,7 +1379,7 @@ function InstantIntakeModal({ close, act, onCreated, vehicles, customers }: { cl
     } catch (e) { setError(e instanceof Error ? e.message : 'Hızlı kabul tamamlanamadı.') }
     finally { setBusy(false) }
   }
-  if (result) return <Modal title={`${result.number} açıldı`} close={close}><div className="instant-result">
+  if (result) return <Modal title={`${result.number} açıldı`} close={close} insetFeedback><div className="instant-result">
     <div className="instant-result-head"><span className="instant-result-icon"><Check size={22} /></span><div><b>{result.plate} kabul edildi</b><small>İş emri {result.number} · İlk durum: Kabul edildi</small></div></div>
     {claimUrl ? <>
       <div className="claim-link-panel">
@@ -1383,7 +1403,7 @@ function InstantIntakeModal({ close, act, onCreated, vehicles, customers }: { cl
     <button type="button" className="button button-light button-small quick-details-toggle" onClick={() => setShowDetails(!showDetails)}>{showDetails ? 'Ayrıntıları gizle' : 'Ayrıntı ekle (isteğe bağlı)'}</button>
     <input type="hidden" name="createClaimLink" value="on" />
     {showDetails && <div className="quick-intake-optional">
-      <div className="form-grid"><label>Müşteri adı<input name="customerName" maxLength={160} placeholder="Ad soyad" /></label><label>Telefon<input name="phone" maxLength={32} placeholder="05xx xxx xx xx" /></label><label className="span-two">E-posta <span className="optional">Bağlantıyı bu adrese bağlar</span><input name="email" type="email" placeholder="aracsahibi@eposta.com" /></label><label>Şasi no (VIN)<input name="vin" maxLength={32} placeholder="İsteğe bağlı" /></label><label>Marka<input name="make" maxLength={80} placeholder="Örn. Renault" /></label><label>Model<input name="model" maxLength={80} placeholder="Örn. Clio" /></label><label>Model yılı<input name="modelYear" type="number" min="1950" max="2036" placeholder="2022" /></label><label>Kilometre<input name="mileage" type="number" min="0" step="1" placeholder="128500" /></label><label className="span-two">Müşteri şikâyeti<input name="complaint" maxLength={2000} placeholder="Araç kabulünde aktarılan şikâyet" /></label><label className="span-two">Servis içi not <span className="optional">Müşteriye gösterilmez</span><input name="internalNotes" maxLength={2000} placeholder="Usta veya servis ekibi için" /></label><label className="span-two">Kabul fotoğrafları <span className="optional">İsteğe bağlı</span><input name="photos" type="file" accept="image/jpeg,image/png,image/webp" multiple /><small>Fotoğraflar başlangıçta servis içinde kalır; araç sahibiyle paylaşım sonradan seçilir.</small></label></div>
+      <div className="form-grid"><label>Müşteri adı<input name="customerName" maxLength={160} placeholder="Ad soyad" /></label><label>Telefon<input name="phone" maxLength={32} placeholder="05xx xxx xx xx" /></label><label className="span-two">E-posta <span className="optional">Bağlantıyı bu adrese bağlar</span><input name="email" type="email" placeholder="aracsahibi@eposta.com" /></label><label>Şasi no (VIN)<input name="vin" maxLength={32} placeholder="İsteğe bağlı" /></label><label>Marka<input name="make" maxLength={80} placeholder="Örn. Renault" /></label><label>Model<input name="model" maxLength={80} placeholder="Örn. Clio" /></label><label>Model yılı<input name="modelYear" type="number" min="1950" max="2036" placeholder="2022" /></label><label>Kilometre<input name="mileage" type="number" min="0" step="1" placeholder="128500" /></label><label className="span-two">Müşteri şikâyeti<input name="complaint" maxLength={2000} placeholder="Araç kabulünde aktarılan şikâyet" /></label><label className="span-two">Servis içi not <span className="optional">Müşteriye gösterilmez</span><input name="internalNotes" maxLength={2000} placeholder="Usta veya servis ekibi için" /></label><label className="span-two upload-field"><span className="upload-field-title">Kabul fotoğrafları <span className="optional">İsteğe bağlı</span></span><FilePicker name="photos" accept="image/jpeg,image/png,image/webp" multiple hint="JPG, PNG veya WEBP · birden fazla seçebilirsiniz" /><small>Fotoğraflar başlangıçta servis içinde kalır; araç sahibiyle paylaşım sonradan seçilir.</small></label></div>
     </div>}
     {error && <div className="form-error" role="alert">{error}</div>}
     <div className="modal-actions"><button type="button" className="button button-light" disabled={busy} onClick={close}>Vazgeç</button><button className="button button-primary" disabled={busy || !plate.trim()}><CarFront size={17} /> {busy ? 'Kabul ediliyor…' : 'Plakayı kabul et ve iş emri aç'}</button></div>
@@ -1394,16 +1414,30 @@ function CustomerModal({ close, onSubmit }: { close: () => void; onSubmit: (payl
   return <Modal title="Yeni müşteri" close={close}><form className="modal-form" onSubmit={e => {
     e.preventDefault()
     const f = new FormData(e.currentTarget)
-    onSubmit({ firstName: f.get('firstName'), lastName: f.get('lastName'), companyName: null, phone: f.get('phone'), email: f.get('email'), notes: f.get('notes') })
+    onSubmit({
+      firstName: f.get('firstName'), lastName: f.get('lastName'), companyName: null, phone: f.get('phone'), email: f.get('email'), notes: f.get('notes'),
+      plate: f.get('plate') || null, vin: f.get('vin') || null, make: f.get('make') || null, model: f.get('model') || null,
+      modelYear: f.get('modelYear') ? Number(f.get('modelYear')) : null,
+    })
   }}>
     <div className="customer-kind-row">
       <div className="segmented"><button type="button" className="selected">Bireysel müşteri</button><ComingSoon className="segmented-coming"><button type="button" disabled>Firma</button></ComingSoon></div>
     </div>
     <div className="inline-note customer-kind-note"><span>i</span> Firma/filo müşteri kartları; kurumsal yetkili kişi, vergi bilgileri ve e-fatura akışıyla birlikte yakında açılacak. Şimdilik bireysel müşteri kartı oluşturabilirsiniz.</div>
+    <div className="form-section-title"><span>01</span><div><b>Müşteri bilgisi</b><small>İletişim bilgileri ve servis notu</small></div></div>
     <div className="form-grid"><label>Ad<input name="firstName" required maxLength={80} placeholder="Müşteri adı" /></label><label>Soyad<input name="lastName" maxLength={80} placeholder="Soyadı" /></label></div>
     <label>Telefon<input name="phone" maxLength={32} placeholder="05xx xxx xx xx" /></label>
     <label>E-posta<input name="email" type="email" placeholder="ornek@eposta.com" /></label>
     <label>Not<textarea name="notes" rows={3} placeholder="İsteğe bağlı müşteri notu" /></label>
+    <div className="form-section-title section-gap"><span>02</span><div><b>Araç bilgisi</b><small>Plaka girerseniz araç kartı müşteriye bağlanır</small></div></div>
+    <div className="form-grid">
+      <label><span className="field-label-line">Plaka <span className="optional">İsteğe bağlı</span></span><input name="plate" maxLength={20} placeholder="34 ABC 123" autoComplete="off" /></label>
+      <label>Şasi no (VIN)<input name="vin" maxLength={32} placeholder="İsteğe bağlı" /></label>
+      <label>Marka<input name="make" maxLength={80} placeholder="Örn. Renault" /></label>
+      <label>Model<input name="model" maxLength={80} placeholder="Örn. Clio" /></label>
+      <label>Model yılı<input name="modelYear" type="number" min="1950" max={new Date().getFullYear() + 1} placeholder="2022" /></label>
+    </div>
+    <div className="inline-note"><span>i</span> Plaka boş bırakılırsa yalnızca müşteri kartı oluşturulur. Plaka girildiğinde araç, aynı plaka daha önce kaydedilmişse mevcut kayıtla eşleştirilir.</div>
     <div className="modal-actions"><button type="button" className="button button-light" onClick={close}>Vazgeç</button><button className="button button-primary">Müşteriyi kaydet</button></div>
   </form></Modal>
 }
@@ -1631,7 +1665,7 @@ function AppointmentSettingsModal({ close, act }: { close: () => void; act: Act 
 
 function CashModal({ close, onSubmit }: { close: () => void; onSubmit: (payload: any) => void }) { return <Modal title="Kasa kaydı ekle" close={close}><form className="modal-form" onSubmit={e => { e.preventDefault(); const f = new FormData(e.currentTarget); onSubmit({ type: f.get('type'), category: f.get('category'), description: f.get('description'), amount: Number(f.get('amount')), entryDate: f.get('entryDate') || new Date().toISOString().slice(0, 10) }) }}><label>Kayıt türü<select name="type"><option value="Income">Gelir / tahsilat</option><option value="Expense">Gider</option></select></label><label>Kategori<input name="category" required placeholder="İşçilik tahsilatı / kira" /></label><label>Açıklama<input name="description" placeholder="İsteğe bağlı detay" /></label><label>Tutar (₺)<input name="amount" required type="number" min="0.01" step="0.01" /></label><label>Tarih<input name="entryDate" type="date" defaultValue={new Date().toISOString().slice(0, 10)} /></label><div className="modal-actions"><button type="button" className="button button-light" onClick={close}>Vazgeç</button><button className="button button-primary">Kaydı ekle</button></div></form></Modal> }
 
-function WorkOrderServiceLog({ order, canDiagnose, parts, onPartUsed }: { order: any; canDiagnose: boolean; parts: any[]; onPartUsed?: (partId: string, quantity: number) => void }) {
+function WorkOrderServiceLog({ order, canDiagnose, canUseInventory, parts, onPartUsed, onOrderUpdated }: { order: any; canDiagnose: boolean; canUseInventory: boolean; parts: any[]; onPartUsed?: (partId: string, quantity: number) => void; onOrderUpdated?: (detail: any) => void }) {
   const [diagnoses, setDiagnoses] = useState<any[]>(order.diagnoses || [])
   const [activities, setActivities] = useState<any[]>(order.activities || [])
   const [diagError, setDiagError] = useState('')
@@ -1644,13 +1678,15 @@ function WorkOrderServiceLog({ order, canDiagnose, parts, onPartUsed }: { order:
   const [partQuantity, setPartQuantity] = useState('1')
   const selectedPart = parts.find(part => part.id === partId)
   const partQuantityNumber = Number(partQuantity) || 0
-  const insufficientStock = activityType === 'PartReplaced' && Boolean(selectedPart) && partQuantityNumber > Number(selectedPart?.quantityOnHand || 0)
+  const insufficientStock = activityType === 'PartReplaced' && canUseInventory && Boolean(selectedPart) && partQuantityNumber > Number(selectedPart?.quantityOnHand || 0)
   useEffect(() => { setDiagnoses(order.diagnoses || []); setActivities(order.activities || []) }, [order.id, order.diagnoses, order.activities])
   useEffect(() => { if (activityType !== 'PartReplaced') { setPartId(''); setPartQuantity('1') } }, [activityType])
   const refresh = async () => {
     const detail = await api<any>(`/work-orders/${order.id}`)
     setDiagnoses(detail.diagnoses || [])
     setActivities(detail.activities || [])
+    onOrderUpdated?.(detail)
+    return detail
   }
   const saveDiagnosis = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -1672,12 +1708,17 @@ function WorkOrderServiceLog({ order, canDiagnose, parts, onPartUsed }: { order:
     const data = new FormData(form)
     const type = activityType
     const quantity = type === 'PartReplaced' ? Number(partQuantity) || 0 : 1
-    if (type === 'PartReplaced' && (!partId || quantity <= 0)) { setActivityError('Değişen parça için stoktan bir parça ve sıfırdan büyük miktar seçin.'); return }
+    const manualPartName = String(data.get('partName') || '').trim()
+    if (type === 'PartReplaced' && canUseInventory && (!partId || quantity <= 0)) { setActivityError('Değişen parça için stoktan bir parça ve sıfırdan büyük miktar seçin.'); return }
+    if (type === 'PartReplaced' && !canUseInventory && !manualPartName) { setActivityError('Değişen parçanın adını girin.'); return }
     if (type === 'PartReplaced' && insufficientStock) { setActivityError('Seçilen miktar stokta mevcut değil.'); return }
     const dueAtMileage = data.get('dueAtMileage')
     const dueAt = data.get('dueAt')
     if (type === 'FollowUp' && !dueAtMileage && !dueAt) { setActivityError('Sonraki bakım için kilometre veya tarih girin.'); return }
-    const summary = String(data.get('activitySummary') || '').trim() || (type === 'PartReplaced' && selectedPart ? `${selectedPart.name} değiştirildi` : '')
+    const summaryInput = String(data.get('activitySummary') || '').trim()
+    const summary = type === 'PartReplaced' && !canUseInventory
+      ? summaryInput || `${manualPartName} değiştirildi`
+      : summaryInput || (type === 'PartReplaced' && selectedPart ? `${selectedPart.name} değiştirildi` : '')
     if (!summary) { setActivityError('Kısa bir açıklama girin.'); return }
     setActivityBusy(true); setActivityError('')
     try {
@@ -1688,10 +1729,10 @@ function WorkOrderServiceLog({ order, canDiagnose, parts, onPartUsed }: { order:
         shareWithOwner: data.get('shareActivity') === 'on',
         dueAtMileage: type === 'FollowUp' && dueAtMileage ? Number(dueAtMileage) : null,
         dueAt: type === 'FollowUp' && dueAt ? new Date(String(dueAt)).toISOString() : null,
-        partId: type === 'PartReplaced' ? partId : null,
+        partId: type === 'PartReplaced' && canUseInventory ? partId : null,
         quantity,
       }))
-      if (type === 'PartReplaced') onPartUsed?.(partId, quantity)
+      if (type === 'PartReplaced' && canUseInventory) onPartUsed?.(partId, quantity)
       await refresh()
       form.reset()
       setActivityType('WorkPerformed'); setPartId(''); setPartQuantity('1')
@@ -1734,7 +1775,7 @@ function WorkOrderServiceLog({ order, canDiagnose, parts, onPartUsed }: { order:
     {activities.length > 0 && <section className="service-log-block">
       <div className="panel-head"><div><h3>Servis günlüğü</h3><p>Yapılan işlemler, değişen parçalar ve takip notları</p></div></div>
       <div className="service-log-list">{activities.map(item => <article key={item.id}>
-        <div className="service-log-item-head"><b>{activityTypeLabels[item.type] || item.type}</b>{item.type === 'PartReplaced' && <span className="part-usage-tag">{item.partName || 'Stok parçası'}{item.quantity ? ` × ${item.quantity}` : ''}</span>}</div>
+        <div className="service-log-item-head"><b>{activityTypeLabels[item.type] || item.type}</b>{item.type === 'PartReplaced' && item.partName && <span className="part-usage-tag">{item.partName}{item.quantity ? ` × ${item.quantity}` : ''}</span>}</div>
         <p className="activity-summary">{item.summary}</p>
         <small>{date(item.createdAt)}{item.actorName ? ` · ${item.actorName}` : ''}{item.actorJobTitle ? ` · ${jobTitleLabels[item.actorJobTitle] || item.actorJobTitle}` : ''}{item.shareWithOwner ? ' · Araç sahibiyle paylaşılıyor' : ''}</small>
         {item.note && <p>{item.note}</p>}
@@ -1743,16 +1784,19 @@ function WorkOrderServiceLog({ order, canDiagnose, parts, onPartUsed }: { order:
       </article>)}</div>
     </section>}
     {(order.status === 'InProgress' || order.status === 'QualityCheck') && <section className="service-log-block">
-      <div className="panel-head"><div><h3>Günlüğe işlem ekle</h3><p>İşlem türünü seçin; değişen parça seçildiğinde stok otomatik düşülür.</p></div></div>
+      <div className="panel-head"><div><h3>Günlüğe işlem ekle</h3><p>{canUseInventory ? 'İşlem türünü seçin; değişen parça seçildiğinde stok otomatik düşülür.' : 'İşlem türünü seçin; değişen parçayı serbest metinle kaydedin, stok düşümü yapılmaz.'}</p></div></div>
       <form className="service-log-form" onSubmit={e => void saveActivity(e)}>
         <div className="activity-types">{activityTypes.map(type => <button type="button" key={type} className={`activity-type-chip ${activityType === type ? 'selected' : ''}`} onClick={() => setActivityType(type)}>{activityTypeLabels[type]}</button>)}</div>
         <div className="form-grid">
-          {activityType === 'PartReplaced' && <>
+          {activityType === 'PartReplaced' && (canUseInventory ? <>
             <label>Stoktan parça<select value={partId} onChange={e => setPartId(e.target.value)} required><option value="">Parça seçin</option>{parts.map((part: any) => <option key={part.id} value={part.id} disabled={Number(part.quantityOnHand) <= 0}>{part.sku} · {part.name} ({part.quantityOnHand} {part.unit})</option>)}</select></label>
             <label>Miktar<input name="partQuantity" type="number" min="0.001" step="any" value={partQuantity} onChange={e => setPartQuantity(e.target.value)} required /></label>
             {selectedPart && <div className="span-two stock-pick-note">Stokta <b>{selectedPart.quantityOnHand} {selectedPart.unit}</b> var. Kaydettiğinizde <b>{partQuantityNumber || 0} {selectedPart.unit}</b> stoktan düşülecek.</div>}
             {insufficientStock && <div className="form-warning span-two">Seçilen miktar stokta yok. Miktarı azaltın veya stok girişi yapın.</div>}
-          </>}
+          </> : <>
+            <label className="span-two">Değişen parça adı<input name="partName" required placeholder="Örn. Ön fren balatası" /></label>
+            <div className="span-two stock-pick-note">Başlangıç planında stok takibi kapalı. Parça adı servis günlüğüne yazılır; stok düşümü yapılmaz.</div>
+          </>)}
           <label className="span-two">{activityType === 'FollowUp' ? 'Takip açıklaması' : 'Özet'}<input name="activitySummary" placeholder={activityType === 'PartReplaced' ? 'Boş bırakırsanız “parça değiştirildi” olarak kaydedilir' : activityType === 'FollowUp' ? 'Örn. 15.000 km sonra bakım' : 'Örn. Ön fren balataları kontrol edildi'} /></label>
           <label className="span-two">Not<textarea name="activityNote" rows={2} placeholder="Ölçüm, kalan ömür veya dikkat edilmesi gerekenler" /></label>
           {activityType === 'FollowUp' && <>
@@ -1762,27 +1806,33 @@ function WorkOrderServiceLog({ order, canDiagnose, parts, onPartUsed }: { order:
           <label className="checkbox-row span-two"><input type="checkbox" name="shareActivity" /> Araç sahibiyle paylaş</label>
         </div>
         {activityError && <div className="form-error" role="alert">{activityError}</div>}
-        <div className="modal-actions"><button className="button button-primary" disabled={activityBusy || insufficientStock}>{activityBusy ? 'Kaydediliyor…' : activityType === 'PartReplaced' ? 'Parçayı uygula ve stoktan düş' : 'Günlüğe ekle'}</button></div>
+        <div className="modal-actions"><button className="button button-primary" disabled={activityBusy || insufficientStock}>{activityBusy ? 'Kaydediliyor…' : activityType === 'PartReplaced' ? (canUseInventory ? 'Parçayı uygula ve stoktan düş' : 'Değişen parçayı kaydet') : 'Günlüğe ekle'}</button></div>
       </form>
     </section>}
   </section>
 }
 
-function OrderDetailModal({ order, close, changeStatus, act, session, parts, onPartUsed }: { order: any; close: () => void; changeStatus: (status: string, note?: string) => Promise<void>; act: Act; session: Session; parts: any[]; onPartUsed?: (partId: string, quantity: number) => void }) {
+function OrderDetailModal({ order, close, changeStatus, act, session, parts, onPartUsed, onOrderUpdated }: { order: any; close: () => void; changeStatus: (status: string, note?: string) => Promise<void>; act: Act; session: Session; parts: any[]; onPartUsed?: (partId: string, quantity: number) => void; onOrderUpdated?: (detail: any) => void }) {
   const total = order.lines.reduce((s: number, l: any) => s + l.quantity * l.unitPrice, 0)
   const currentIndex = workOrderFlow.indexOf(order.status)
   const canManuallyApprove = ['Owner', 'Manager'].includes(session.membershipRole || '')
   const [approvalNote, setApprovalNote] = useState('')
   const [approvalBusy, setApprovalBusy] = useState(false)
+  const [uploadFile, setUploadFile] = useState<File | null>(null)
+  const [uploadBusy, setUploadBusy] = useState(false)
   const upload = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault(); const form = e.currentTarget; const data = new FormData(form); const file = data.get('file') as File
     if (!file?.size) return
-    await act(async () => {
-      const query = new URLSearchParams({ fileName: file.name, category: String(data.get('category')), sharedWithOwner: String(data.get('sharedWithOwner') === 'on') })
-      const response = await fetch(`${API}/work-orders/${order.id}/documents?${query}`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': file.type }, body: file })
-      if (!response.ok) { let reason = 'Dosya yüklenemedi.'; try { reason = (await response.json()).message || reason } catch { /* ignored */ } throw new Error(reason) }
-      setDocuments(await api(`/work-orders/${order.id}/documents`)); form.reset()
-    }, 'Belge güvenli depoya yüklendi.')
+    setUploadBusy(true)
+    try {
+      const saved = await act(async () => {
+        const query = new URLSearchParams({ fileName: file.name, category: String(data.get('category')), sharedWithOwner: String(data.get('sharedWithOwner') === 'on') })
+        const response = await fetch(`${API}/work-orders/${order.id}/documents?${query}`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': file.type }, body: file })
+        if (!response.ok) { let reason = 'Dosya yüklenemedi.'; try { reason = (await response.json()).message || reason } catch { /* ignored */ } throw new Error(reason) }
+        setDocuments(await api(`/work-orders/${order.id}/documents`)); form.reset()
+      }, 'Belge güvenli depoya yüklendi.')
+      if (saved) setUploadFile(null)
+    } finally { setUploadBusy(false) }
   }
   const [documents, setDocuments] = useState<any[]>(order.documents || [])
   const [portalInvite, setPortalInvite] = useState<any>(null)
@@ -1873,7 +1923,7 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, onP
         <div className="approval-panel-actions"><button type="button" className="button button-primary" disabled={!approvalNote.trim() || approvalBusy} onClick={() => void approveManually()}>{approvalBusy ? 'Kaydediliyor…' : 'Müşteri onayını kaydet'}</button></div>
       </> : <div className="inline-note"><span>i</span> Onayı portal müşterisi veya işletme sahibi/yöneticisi kaydedebilir. Yetkiniz yoksa müşteriden portal üzerinden onay vermesini isteyin.</div>}
     </section>}
-    <WorkOrderServiceLog order={order} canDiagnose={['Owner', 'Manager', 'Technician'].includes(session.membershipRole || '')} parts={parts} onPartUsed={onPartUsed} />
+    <WorkOrderServiceLog order={order} canDiagnose={['Owner', 'Manager', 'Technician'].includes(session.membershipRole || '')} canUseInventory={planAllows(session, 'inventory')} parts={parts} onPartUsed={onPartUsed} onOrderUpdated={onOrderUpdated} />
     <div className="detail-columns"><div><span className="subtle-label">MÜŞTERİ ŞİKÂYETİ</span><p>{order.customerComplaint || 'Belirtilmedi'}</p></div><div><span className="subtle-label">HASAR / KABUL</span><p>{order.damageNotes || 'Belirtilmedi'}</p></div></div>
     <div className="subtle-label detail-label">İŞ KALEMLERİ</div>
     <div className="line-list">{order.lines.map((l: any) => <div className="line-row" key={l.id}><span className="line-type">{l.type === 'Labor' ? 'İşçilik' : 'Parça'}</span><b>{l.description}</b><span>{l.quantity} × {money(l.unitPrice)}</span><strong>{money(l.quantity * l.unitPrice)}</strong></div>)}</div>
@@ -1881,7 +1931,26 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, onP
     {(order.status === 'Completed' || order.status === 'Delivered') && <div className={`delivery-income-panel ${order.deliveryIncomeRecorded ? 'recorded' : 'pending'}`}><span className="delivery-income-icon">₺</span><div><b>{order.deliveryIncomeRecorded ? 'Gelir kaydı oluşturuldu' : 'Teslimatta otomatik gelir'}</b><p>{incomeMessage}</p></div><strong>{money(total)}</strong></div>}
     {order.internalNotes && <div className="internal-note"><b>🔒 Servis içi not</b><p>{order.internalNotes}</p></div>}
     {order.status === 'QualityCheck' && <section className="quality-panel"><div className="quality-heading"><div><span className="subtle-label">TESLİM ÖNCESİ KONTROL</span><h3>Kalite kontrol listesi</h3><p>Her maddeyi işaretleyin. “Dikkat” seçimine açıklama ekleyin.</p></div><ClipboardCheck size={23} /></div>{qualityChecks.length ? qualityChecks.map(item => <div className="quality-row" key={item.code}><div><b>{item.label}</b>{item.checkedAt && <><small>Son kontrol: {date(item.checkedAt)}</small>{item.checkedByName && <small>Kontrol eden: {item.checkedByName}{item.checkedByJobTitle ? ' · ' + (jobTitleLabels[item.checkedByJobTitle] || item.checkedByJobTitle) : ''}</small>}</>}</div><select aria-label={`${item.label} sonucu`} value={item.result} onChange={e => { setQualityChecks(old => old.map(x => x.code === item.code ? { ...x, result: e.target.value, checkedAt: null } : x)); setQualitySaved(false) }}><option value="Pending">Seçin</option><option value="Pass">Geçti</option><option value="Attention">Dikkat</option><option value="NotApplicable">Uygulanamaz</option></select><label className="quality-share"><input type="checkbox" checked={Boolean(item.shareWithOwner)} onChange={e => { setQualityChecks(old => old.map(x => x.code === item.code ? { ...x, shareWithOwner: e.target.checked, checkedAt: null } : x)); setQualitySaved(false) }} /> Araç sahibi görsün</label>{item.result === 'Attention' && <input value={item.note || ''} onChange={e => { setQualityChecks(old => old.map(x => x.code === item.code ? { ...x, note: e.target.value, checkedAt: null } : x)); setQualitySaved(false) }} placeholder="Kontrol notu zorunlu" />}</div>) : <div className="empty">Kontrol maddeleri yükleniyor…</div>}{qualityError && <div className="form-error">{qualityError}</div>}<div className="quality-footer"><span>{qualitySaved ? 'Kontrol listesi kaydedildi.' : 'Değişiklikleri kaydedin; ardından iş tamamlanabilir.'}</span><button className="button button-primary" type="button" disabled={!qualityChecks.length || qualityBusy || qualityChecks.some(x => x.result === 'Pending' || (x.result === 'Attention' && !x.note?.trim()))} onClick={() => void saveQuality()}>{qualityBusy ? 'Kaydediliyor…' : qualitySaved ? 'Kontrolü güncelle' : 'Kontrolü kaydet'}</button></div></section>}
-    <div className="docs-block"><div className="docs-heading"><span className="subtle-label">ARAÇ FOTOĞRAFLARI & BELGELER</span><span>{documents.length} dosya · en fazla 10 MB</span></div>{documents.map((d: any) => <div className="doc-row" key={d.id}><span className="doc-icon">{d.contentType.startsWith('image/') ? '▧' : '▤'}</span><b>{d.fileName}</b><small>{d.category} · {(d.sizeBytes / 1024).toFixed(0)} KB</small>{d.sharedWithOwner && <span className="shared-tag">Araç sahibiyle paylaşılıyor</span>}<a href={`/api/v1/work-orders/${order.id}/documents/${d.id}`} target="_blank">Aç ↗</a></div>)}<form className="upload-row" onSubmit={e => void upload(e)}><input name="file" type="file" required accept="application/pdf,image/jpeg,image/png,image/webp" /><select name="category"><option value="VehiclePhoto">Araç fotoğrafı</option><option value="Estimate">Teklif</option><option value="Report">Servis raporu</option><option value="Other">Diğer</option></select><label className="share-toggle"><input type="checkbox" name="sharedWithOwner" /> Araç sahibi görsün</label><button className="button button-light">Yükle</button></form></div>
+    <div className="docs-block">
+      <div className="docs-heading"><span className="subtle-label">ARAÇ FOTOĞRAFLARI & BELGELER</span><span>{documents.length} dosya · en fazla 10 MB</span></div>
+      {documents.length > 0 && <div className="doc-list">{documents.map((d: any) => <div className="doc-row" key={d.id}><span className="doc-icon">{d.contentType.startsWith('image/') ? '▧' : '▤'}</span><b>{d.fileName}</b><small>{d.category} · {(d.sizeBytes / 1024).toFixed(0)} KB</small>{d.sharedWithOwner && <span className="shared-tag">Araç sahibiyle paylaşılıyor</span>}<a href={`/api/v1/work-orders/${order.id}/documents/${d.id}`} target="_blank">Aç ↗</a></div>)}</div>}
+      <form className="upload-row" onSubmit={e => void upload(e)}>
+        <label className={`upload-file-picker${uploadFile ? ' has-file' : ''}`}>
+          <input name="file" type="file" required accept="application/pdf,image/jpeg,image/png,image/webp" onChange={e => setUploadFile(e.currentTarget.files?.[0] || null)} />
+          <span className="upload-file-icon" aria-hidden="true">＋</span>
+          <span className="upload-file-copy">
+            <b>{uploadFile ? uploadFile.name : 'Dosya seç'}</b>
+            <small>{uploadFile ? `${Math.max(1, Math.round(uploadFile.size / 1024))} KB · yüklemeye hazır` : 'PDF, JPG, PNG veya WEBP · en fazla 10 MB'}</small>
+          </span>
+        </label>
+        <label className="upload-category">
+          <span>Belge türü</span>
+          <select name="category"><option value="VehiclePhoto">Araç fotoğrafı</option><option value="Estimate">Teklif</option><option value="Report">Servis raporu</option><option value="Other">Diğer</option></select>
+        </label>
+        <label className="upload-share"><input type="checkbox" name="sharedWithOwner" /> <span>Araç sahibi görsün</span></label>
+        <button className="button button-primary upload-submit" disabled={uploadBusy || !uploadFile}>{uploadBusy ? 'Yükleniyor…' : 'Yükle'}</button>
+      </form>
+    </div>
     <section className="claim-owner-panel">
       <div className="claim-owner-head"><span className="claim-owner-icon">◎</span><div><span className="subtle-label">ARAÇ SAHİBİNİN VERİ KONTROLÜ</span><h3>Araç sahibi bağlantısı</h3><p>Araç sahibine tek kullanımlık, 7 gün geçerli bir bağlantı verin. Hesap açtığında aracı ve servis geçmişini kendi portalında yönetir; geçmiş paylaşımını istediği an durdurur.</p></div></div>
       {claimError && <div className="form-error" role="alert">{claimError}</div>}

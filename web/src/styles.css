@@ -459,7 +459,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .credential-card label{font-size:10px;font-weight:700;color:#62717c;text-transform:uppercase;letter-spacing:.5px}
 
 /* Plate-first instant intake and owner claim link */
-.instant-result{display:flex;flex-direction:column;gap:14px;padding:2px 0 0}
+.instant-result{display:flex;flex-direction:column;gap:12px;padding:16px 22px 18px}
 .instant-result-head{display:flex;align-items:center;gap:12px;padding:14px;border:1px solid #dceee3;background:#f4faf6;border-radius:10px}
 .instant-result-icon{width:42px;height:42px;flex:0 0 42px;border-radius:50%;display:grid;place-items:center;background:#d9f3e3;color:#168a58}
 .instant-result-head>div{display:flex;flex-direction:column;gap:3px}
@@ -922,3 +922,68 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   .responsive-table td{grid-template-columns:82px minmax(0,1fr)}
   .responsive-table .platform-row-actions .button{flex:1 1 100%}
 }
+
+/* Document upload surface: custom file picker instead of the native input. */
+.docs-block{margin:16px 0;padding:15px;border:1px solid var(--line);border-radius:12px;background:#fbfcfd}
+.docs-heading{align-items:flex-start;gap:10px;margin-bottom:11px}
+.docs-heading>span:last-child{font-size:10px;color:#98a3ac}
+.doc-list{display:grid;gap:0;border-top:1px solid var(--line)}
+.doc-row{border-top:0;border-bottom:1px solid var(--line);padding:8px 2px}
+.doc-row:last-child{border-bottom:0}
+.upload-row{display:grid;grid-template-columns:minmax(0,1fr) 164px auto;gap:10px;align-items:end;margin-top:12px;padding-top:13px;border-top:1px solid var(--line)}
+.upload-file-picker{grid-column:1/-1;position:relative;display:flex;align-items:center;gap:11px;min-width:0;min-height:56px;padding:9px 12px;border:1px dashed #cdd9e2;border-radius:10px;background:#fff;cursor:pointer;transition:border-color .15s,background .15s,box-shadow .15s}
+.upload-file-picker:hover{border-color:#75bfa0;background:#f7fcf9}
+.upload-file-picker:focus-within{border-color:#20a56d;box-shadow:0 0 0 3px #20a56d14}
+.upload-file-picker.has-file{border-style:solid;border-color:#b9e0cc;background:#f4fbf7}
+.upload-file-picker input[type=file]{position:absolute;inset:0;width:100%;height:100%;max-width:none;opacity:0;cursor:pointer;font-size:0}
+.upload-file-icon{width:36px;height:36px;flex:none;display:grid;place-items:center;border-radius:9px;background:#eaf6ef;color:#1b8a5c;font-size:19px;font-weight:500}
+.upload-file-copy{display:flex;flex-direction:column;gap:3px;min-width:0}
+.upload-file-copy b{font-size:12px;font-weight:650;color:#35434d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.upload-file-copy small{font-size:10px;font-weight:400;color:#8c98a2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.upload-field{gap:7px}
+.upload-field-title{display:flex;align-items:center;gap:4px}
+.upload-field>small{margin:0;font-size:9px;font-weight:400;line-height:1.5;color:#97a1a9}
+.upload-field .upload-file-picker{width:100%}
+.upload-category{display:flex;flex-direction:column;gap:6px;min-width:0;color:#71808b;font-size:10px;font-weight:600}
+.upload-row .upload-category select{width:100%;height:48px;border:1px solid #dfe6ea;border-radius:9px;padding:0 30px 0 11px;background:#fff;color:#42515c;font-size:12px;outline:none}
+.upload-row .upload-category select:focus{border-color:#76c6a1;box-shadow:0 0 0 3px #20a56d12}
+.upload-share{display:flex;align-items:center;gap:7px;min-height:48px;padding:0 11px;border:1px solid #dfe6ea;border-radius:9px;background:#fff;color:#5e6c76;font-size:11px;font-weight:500;white-space:nowrap;cursor:pointer}
+.upload-share input{width:15px;height:15px;min-height:0;accent-color:#20a56d;cursor:pointer}
+.docs-block .upload-submit{height:48px;min-width:96px;padding:0 20px;border-radius:9px;font-size:12px}
+.docs-block .upload-submit:disabled{opacity:.55;transform:none;cursor:not-allowed}
+:root[data-theme="dark"] .docs-block{background:#15202a;border-color:#2b3742}
+:root[data-theme="dark"] .docs-heading>span:last-child{color:#9ba8b3}
+:root[data-theme="dark"] .doc-list,:root[data-theme="dark"] .doc-row{border-color:#2c3943}
+:root[data-theme="dark"] .upload-row{border-color:#2c3943}
+:root[data-theme="dark"] .upload-file-picker{background:#121a21;border-color:#42515d}
+:root[data-theme="dark"] .upload-file-picker:hover{background:#1a2a24;border-color:#4a9170}
+:root[data-theme="dark"] .upload-file-picker.has-file{background:#1c3029;border-color:#315442}
+:root[data-theme="dark"] .upload-file-icon{background:#1c3029;color:#78dca5}
+:root[data-theme="dark"] .upload-file-copy b{color:#e6edf1}
+:root[data-theme="dark"] .upload-file-copy small{color:#9ba8b3}
+:root[data-theme="dark"] .upload-field>small{color:#8f9ca6}
+:root[data-theme="dark"] .upload-category{color:#a6b3bc}
+:root[data-theme="dark"] .upload-row .upload-category select,:root[data-theme="dark"] .upload-share{background:#121a21;border-color:#394752;color:#dce6ec}
+:root[data-theme="dark"] .upload-row .upload-category select:focus{border-color:#4a9170;box-shadow:0 0 0 3px #20a56d1f}
+@media(max-width:700px){
+  .upload-row{grid-template-columns:1fr 1fr}
+  .upload-category{grid-column:1/-1}
+  .upload-share{grid-column:1/2;justify-content:center}
+  .docs-block .upload-submit{grid-column:2/3;width:100%}
+}
+@media(max-width:430px){
+  .upload-row{grid-template-columns:1fr}
+  .upload-share,.docs-block .upload-submit,.upload-category{grid-column:1/-1}
+}
+
+/* Inset feedback and result dialog spacing */
+.modal-inset-feedback .modal-feedback{position:relative;top:auto;margin:12px 16px 0;padding:9px 12px;border:1px solid #f0d7d5;border-radius:9px;box-shadow:none}
+.modal-inset-feedback .modal-feedback-success{border-color:#cfe9db}
+:root[data-theme="dark"] .modal-inset-feedback .modal-feedback{border-color:#674042}
+:root[data-theme="dark"] .modal-inset-feedback .modal-feedback-success{border-color:#315442}
+@media(max-width:590px){
+  .instant-result{padding:14px 15px 16px}
+  .modal-inset-feedback .modal-feedback{margin:10px 10px 0}
+}
+
+.field-label-line{display:flex;align-items:baseline;gap:4px}

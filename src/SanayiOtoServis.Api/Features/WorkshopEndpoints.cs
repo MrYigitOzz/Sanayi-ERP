@@ -38,15 +38,41 @@ public static class WorkshopEndpoints
             return Results.Ok(rows.Select(x => new CustomerDto(x.Id, x.FirstName, x.LastName, x.CompanyName, CustomerDisplayName(x.FirstName, x.LastName, x.CompanyName), x.Phone, x.Email, x.Notes)).ToList());
         });
 
-        shop.MapPost("/customers", async (CustomerRequest request, AppDbContext db) =>
+        shop.MapPost("/customers", async (CustomerRequest request, AppDbContext db, TenantScope scope) =>
         {
             var firstName = request.FirstName?.Trim() ?? "";
             var lastName = request.LastName?.Trim() ?? "";
             var companyName = string.IsNullOrWhiteSpace(request.CompanyName) ? null : request.CompanyName.Trim();
             if (companyName is null && string.IsNullOrWhiteSpace(firstName)) return Results.BadRequest(new { message = "Müşteri adı veya firma adı gerekli." });
             if (firstName.Length > 80 || lastName.Length > 80 || (companyName?.Length ?? 0) > 160) return Results.BadRequest(new { message = "Ad ve soyad en fazla 80, firma adı 160 karakter olabilir." });
+            var plate = string.IsNullOrWhiteSpace(request.Plate) ? null : NormalizePlate(request.Plate);
+            if (plate is { Length: < 4 or > 20 }) return Results.BadRequest(new { message = "Plaka geçersiz." });
+            if (request.ModelYear is int modelYear && (modelYear < 1950 || modelYear > DateTime.UtcNow.Year + 1))
+                return Results.BadRequest(new { message = "Model yılı geçersiz." });
+
             var customer = new Customer { FirstName = firstName, LastName = lastName, CompanyName = companyName, Phone = request.Phone?.Trim(), Email = request.Email?.Trim().ToLowerInvariant(), Notes = request.Notes?.Trim() };
             db.Customers.Add(customer);
+
+            if (plate is not null)
+            {
+                var activePlate = await db.VehiclePlateHistories.AsNoTracking().SingleOrDefaultAsync(x => x.Plate == plate && x.ValidTo == null);
+                var vehicle = activePlate is null ? null : await db.Vehicles.SingleOrDefaultAsync(x => x.Id == activePlate.VehicleId);
+                if (vehicle is null)
+                {
+                    vehicle = new Vehicle { Plate = plate, Vin = NullIfEmpty(request.Vin)?.ToUpperInvariant(), Make = NullIfEmpty(request.Make), Model = NullIfEmpty(request.Model), ModelYear = request.ModelYear };
+                    db.Vehicles.Add(vehicle);
+                    db.VehiclePlateHistories.Add(new VehiclePlateHistory { VehicleId = vehicle.Id, Plate = plate, ChangedByUserId = scope.UserId });
+                }
+                else
+                {
+                    vehicle.Vin ??= NullIfEmpty(request.Vin)?.ToUpperInvariant();
+                    vehicle.Make ??= NullIfEmpty(request.Make);
+                    vehicle.Model ??= NullIfEmpty(request.Model);
+                    vehicle.ModelYear ??= request.ModelYear;
+                }
+                db.CustomerVehicles.Add(new CustomerVehicle { CustomerId = customer.Id, VehicleId = vehicle.Id });
+            }
+
             await db.SaveChangesAsync();
             return Results.Created($"/api/v1/customers/{customer.Id}", new CustomerDto(customer.Id, customer.FirstName, customer.LastName, customer.CompanyName, customer.Name, customer.Phone, customer.Email, customer.Notes));
         });
@@ -616,15 +642,22 @@ public static class WorkshopEndpoints
             if (type == "FollowUp" && request.DueAt is null && request.DueAtMileage is null) return Results.BadRequest(new { message = "Sonraki bakım için tarih veya kilometre girin." });
             if (request.DueAtMileage < 0) return Results.BadRequest(new { message = "Sonraki bakım kilometresi sıfırdan küçük olamaz." });
             if (type != "PartReplaced" && request.PartId.HasValue) return Results.BadRequest(new { message = "Stok parçası yalnızca “Değişen parça” işlem türünde seçilebilir." });
+            var subscription = await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
+            var inventoryEnabled = SubscriptionPlans.HasFeature(subscription?.PlanCode, SubscriptionPlans.Inventory);
             var quantity = type == "PartReplaced" ? request.Quantity ?? 1 : 1;
-            if (type == "PartReplaced" && (request.PartId is null || quantity <= 0)) return Results.BadRequest(new { message = "Değişen parça için stoktan bir parça ve sıfırdan büyük miktar seçin." });
+            if (type == "PartReplaced")
+            {
+                if (quantity <= 0) return Results.BadRequest(new { message = "Değişen parça miktarı sıfırdan büyük olmalı." });
+                if (request.PartId is null && inventoryEnabled) return Results.BadRequest(new { message = "Değişen parça için stoktan bir parça seçin." });
+                if (request.PartId is null && !inventoryEnabled && string.IsNullOrWhiteSpace(request.Summary)) return Results.BadRequest(new { message = "Değişen parça adını girin." });
+            }
 
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
             string? partName = null;
             InventoryPart? part = null;
-            if (type == "PartReplaced")
+            if (type == "PartReplaced" && inventoryEnabled && request.PartId is Guid partId)
             {
-                part = await db.InventoryParts.SingleOrDefaultAsync(x => x.Id == request.PartId);
+                part = await db.InventoryParts.SingleOrDefaultAsync(x => x.Id == partId);
                 if (part is null) return Results.BadRequest(new { message = "Seçilen stok parçası bu işletmede bulunamadı." });
                 if (part.QuantityOnHand < quantity)
                     return Results.Conflict(new { code = "insufficient_stock", message = $"{part.Name} için yeterli stok yok. Mevcut: {part.QuantityOnHand:0.###}, gerekli: {quantity:0.###}.", stockShortages = new[] { new StockShortageDto(part.Id, part.Name, quantity, part.QuantityOnHand, Math.Max(0, quantity - part.QuantityOnHand), order.Id) } });
@@ -909,7 +942,7 @@ public static class WorkshopEndpoints
         DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(value, TimeZoneInfo.FindSystemTimeZoneById("Europe/Istanbul")).DateTime);
 }
 
-public sealed record CustomerRequest(string? FirstName, string? LastName, string? CompanyName, string? Phone, string? Email, string? Notes);
+public sealed record CustomerRequest(string? FirstName, string? LastName, string? CompanyName, string? Phone, string? Email, string? Notes, string? Plate = null, string? Vin = null, string? Make = null, string? Model = null, int? ModelYear = null);
 public sealed record CustomerUpdateRequest(string? FirstName, string? LastName, string? CompanyName, string? Phone, string? Email, string Reason);
 public sealed record CustomerDto(Guid Id, string FirstName, string LastName, string? CompanyName, string Name, string? Phone, string? Email, string? Notes);
 public sealed record VehicleRequest(Guid CustomerId, string Plate, string? Vin, string? Make, string? Model, int? ModelYear);
