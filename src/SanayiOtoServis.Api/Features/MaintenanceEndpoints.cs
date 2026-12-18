@@ -14,18 +14,18 @@ public static class MaintenanceReminderRules
     public const int ReminderLeadDays = 7;
     public const int MileageLeadKm = 500;
 
-    public static bool IsDue(DateTimeOffset? dueAt, int? dueAtMileage, int? latestMileage, DateTimeOffset now)
+    public static bool IsDue(DateTimeOffset? dueAt, int? dueAtMileage, int? latestMileage, DateTimeOffset now, int leadDays = ReminderLeadDays, int mileageLeadKm = MileageLeadKm)
     {
-        if (dueAt is DateTimeOffset date && date <= now.AddDays(ReminderLeadDays)) return true;
-        if (dueAtMileage is int dueKm && latestMileage is int latest && latest >= dueKm - MileageLeadKm) return true;
+        if (dueAt is DateTimeOffset date && date <= now.AddDays(leadDays)) return true;
+        if (dueAtMileage is int dueKm && latestMileage is int latest && latest >= dueKm - mileageLeadKm) return true;
         return false;
     }
 
-    public static string StatusOf(DateTimeOffset? dueAt, int? dueAtMileage, int? latestMileage, DateTimeOffset now)
+    public static string StatusOf(DateTimeOffset? dueAt, int? dueAtMileage, int? latestMileage, DateTimeOffset now, int leadDays = ReminderLeadDays, int mileageLeadKm = MileageLeadKm)
     {
         if (dueAt is DateTimeOffset date && date <= now) return "Due";
         if (dueAtMileage is int dueKm && latestMileage is int latest && latest >= dueKm) return "Due";
-        if (IsDue(dueAt, dueAtMileage, latestMileage, now)) return "DueSoon";
+        if (IsDue(dueAt, dueAtMileage, latestMileage, now, leadDays, mileageLeadKm)) return "DueSoon";
         return "Scheduled";
     }
 
@@ -47,8 +47,11 @@ public static class MaintenanceEndpoints
         var shop = api.MapGroup("/maintenance").RequireAuthorization("Shop");
 
         // The dashboard uses this list to show vehicles whose next service is close.
-        shop.MapGet("/follow-ups", async (AppDbContext db) =>
+        shop.MapGet("/follow-ups", async (AppDbContext db, TenantScope scope) =>
         {
+            var business = await db.Businesses.AsNoTracking().SingleOrDefaultAsync(x => x.Id == scope.TenantId);
+            var leadDays = business?.MaintenanceReminderLeadDays ?? MaintenanceReminderRules.ReminderLeadDays;
+            var leadKm = business?.MaintenanceReminderLeadKm ?? MaintenanceReminderRules.MileageLeadKm;
             var rows = await (from activity in db.WorkOrderActivities.AsNoTracking()
                               join order in db.WorkOrders.AsNoTracking() on activity.WorkOrderId equals order.Id
                               join customer in db.Customers.AsNoTracking() on order.CustomerId equals customer.Id
@@ -96,7 +99,7 @@ public static class MaintenanceEndpoints
             var items = latestPerVehicle.Select(row =>
                 {
                     var latestMileage = MaintenanceReminderRules.LatestMileage(readings, row.VehicleId, row.OrderMileage);
-                    var status = MaintenanceReminderRules.StatusOf(row.DueAt, row.DueAtMileage, latestMileage, now);
+                    var status = MaintenanceReminderRules.StatusOf(row.DueAt, row.DueAtMileage, latestMileage, now, leadDays, leadKm);
                     return new MaintenanceFollowUpDto(row.Id, row.WorkOrderId, row.OrderNumber, row.VehicleId, row.Plate, row.Make, row.Model,
                         string.IsNullOrWhiteSpace(row.CompanyName) ? $"{row.FirstName} {row.LastName}".Trim() : row.CompanyName!,
                         row.Email, row.AnonymizedAt is not null, row.Summary, row.DueAtMileage, row.DueAt, latestMileage,
@@ -179,13 +182,18 @@ public sealed class MaintenanceReminderWorker(IServiceScopeFactory scopes, IConf
 
         foreach (var row in toProcess)
         {
+            businesses.TryGetValue(row.activity.TenantId, out var business);
+            var leadDays = business?.MaintenanceReminderLeadDays ?? MaintenanceReminderRules.ReminderLeadDays;
+            var leadKm = business?.MaintenanceReminderLeadKm ?? MaintenanceReminderRules.MileageLeadKm;
             var latest = MaintenanceReminderRules.LatestMileage(readings, row.vehicle.Id, row.order.Mileage);
-            if (!MaintenanceReminderRules.IsDue(row.activity.DueAt, row.activity.DueAtMileage, latest, now)) continue;
+            if (!MaintenanceReminderRules.IsDue(row.activity.DueAt, row.activity.DueAtMileage, latest, now, leadDays, leadKm)) continue;
+            var emailEnabled = business?.MaintenanceReminderEmail != false;
+            var smsEnabled = business?.MaintenanceReminderSms != false && !string.IsNullOrWhiteSpace(row.customer.Phone);
+            if (!emailEnabled && !smsEnabled) continue;
 
             var key = $"maintenance-reminder:{row.activity.Id}";
-            var alreadyQueued = await db.EmailOutbox.IgnoreQueryFilters()
+            var alreadyQueued = emailEnabled && await db.EmailOutbox.IgnoreQueryFilters()
                 .AnyAsync(x => x.TenantId == row.activity.TenantId && x.IdempotencyKey == key, ct);
-            businesses.TryGetValue(row.activity.TenantId, out var business);
             var dueParts = new List<string>();
             if (row.activity.DueAt is DateTimeOffset dueAt) dueParts.Add($"tarih: {TimeZoneInfo.ConvertTime(dueAt, Istanbul):dd.MM.yyyy}");
             if (row.activity.DueAtMileage is int dueKm) dueParts.Add($"kilometre: {dueKm:N0} km{(latest is int current ? $" (son kayıt: {current:N0} km)" : "")}");
@@ -202,7 +210,7 @@ public sealed class MaintenanceReminderWorker(IServiceScopeFactory scopes, IConf
                 ["phoneLine"] = string.IsNullOrWhiteSpace(phone) ? "" : $" Telefon: {phone}",
                 ["portalLine"] = string.IsNullOrWhiteSpace(origin) ? "" : $"Portal: {origin}"
             };
-            if (!alreadyQueued)
+            if (emailEnabled && !alreadyQueued)
             {
                 db.EmailOutbox.Add(new EmailOutbox
                 {
@@ -213,7 +221,7 @@ public sealed class MaintenanceReminderWorker(IServiceScopeFactory scopes, IConf
                     Body = NotificationTemplates.Render(NotificationTemplates.MaintenanceEmailBody, values)
                 });
             }
-            if (!string.IsNullOrWhiteSpace(row.customer.Phone))
+            if (smsEnabled)
             {
                 var smsKey = $"maintenance-sms:{row.activity.Id}";
                 if (!await db.SmsOutbox.IgnoreQueryFilters().AnyAsync(x => x.TenantId == row.activity.TenantId && x.IdempotencyKey == smsKey, ct))

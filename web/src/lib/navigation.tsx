@@ -1,4 +1,4 @@
-import { CalendarDays, CarFront, ChartColumn, Check, ClipboardList, CreditCard, Gauge, Package, Settings, Upload, Users, Wallet } from 'lucide-react'
+import { Bell, CalendarDays, CarFront, ChartColumn, Check, ClipboardList, CreditCard, Gauge, Package, Settings, Upload, Users, Wallet } from 'lucide-react'
 import type { NavItem, Session } from './types'
 import { planAllows } from './format'
 
@@ -10,6 +10,7 @@ export const shopNav: NavItem[] = [
   { key: 'inventory', label: 'Stok yönetimi', icon: <Package /> },
   { key: 'import', label: 'Hızlı veri aktarımı', icon: <Upload /> },
   { key: 'finance', label: 'Gelir & gider', icon: <Wallet /> },
+  { key: 'notifications', label: 'Bildirimler', icon: <Bell /> },
   { key: 'reports', label: 'Raporlar', icon: <ChartColumn /> },
   { key: 'billing', label: 'Abonelik', icon: <CreditCard />, group: 'HESAP' },
   { key: 'team', label: 'Ekip yönetimi', icon: <Users /> },
@@ -34,6 +35,7 @@ export function navForSession(session: Session): NavItem[] {
   const featureForView: Record<string, string> = { appointments: 'appointments', inventory: 'inventory', finance: 'finance', team: 'team', reports: 'reports' }
   return shopNav.filter(item => {
     if (item.key === 'team' && !canManageTeam) return false
+    if (item.key === 'notifications' && !canManageTeam) return false
     if (item.key === 'import' && !canManageTeam) return false
     if (item.key === 'billing' && !canManageBilling) return false
     if (['inventory', 'finance', 'reports'].includes(item.key) && !canManageBilling) return false

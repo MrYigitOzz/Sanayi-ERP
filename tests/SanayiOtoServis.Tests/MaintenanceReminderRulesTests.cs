@@ -48,6 +48,20 @@ public sealed class MaintenanceReminderRulesTests
     }
 
     [Fact]
+    public void CustomLeadWindow_WidensTheReminder()
+    {
+        Assert.False(MaintenanceReminderRules.IsDue(Now.AddDays(20), null, null, Now));
+        Assert.True(MaintenanceReminderRules.IsDue(Now.AddDays(20), null, null, Now, leadDays: 30));
+    }
+
+    [Fact]
+    public void CustomMileageLead_IsApplied()
+    {
+        Assert.False(MaintenanceReminderRules.IsDue(null, 130_000, 129_000, Now));
+        Assert.True(MaintenanceReminderRules.IsDue(null, 130_000, 129_000, Now, mileageLeadKm: 1500));
+    }
+
+    [Fact]
     public void LatestMileage_UsesTheHigherOfReadingAndOrderEntry()
     {
         var readings = new Dictionary<Guid, int> { [Guid.NewGuid()] = 120_000 };

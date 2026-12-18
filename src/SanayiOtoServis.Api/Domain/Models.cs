@@ -28,6 +28,14 @@ public sealed class Business
     public int AppointmentSlotMinutes { get; set; } = 30;
     public int AppointmentCapacityPerSlot { get; set; } = 2;
     public string AppointmentWorkingDays { get; set; } = "1,2,3,4,5,6";
+    /// <summary>Per-tenant reminder policy used by the maintenance and appointment workers.</summary>
+    public int MaintenanceReminderLeadDays { get; set; } = 7;
+    public int MaintenanceReminderLeadKm { get; set; } = 500;
+    public int AppointmentReminderHours { get; set; } = 24;
+    public bool MaintenanceReminderEmail { get; set; } = true;
+    public bool MaintenanceReminderSms { get; set; } = true;
+    public bool AppointmentReminderEmail { get; set; } = true;
+    public bool AppointmentReminderSms { get; set; } = true;
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 

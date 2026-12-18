@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { CalendarDays, CarFront, ChartColumn, Check, ClipboardCheck, ClipboardList, CreditCard, Download, Gauge, Package, Plus, RotateCcw, ScanLine, Search, Settings, Upload, UserRound, Users, Wallet, Wrench, X } from 'lucide-react'
+import { Bell, CalendarDays, CarFront, ChartColumn, Check, ClipboardCheck, ClipboardList, CreditCard, Download, Gauge, Package, Plus, RotateCcw, ScanLine, Search, Settings, Upload, UserRound, Users, Wallet, Wrench, X } from 'lucide-react'
 import { API, api, csrfHeaders, json } from '../lib/api'
 import { cycleUnit, date, dateOnly, greetingForNow, inDaysInput, isPackageUnit, localDateInput, money, partDisplayName, partMeta, partOptionLabel, planAllows, qty } from '../lib/format'
 import { appointmentWeekdays, documentCategoryLabels, jobTitleLabels, planFeatureLabels, roleLabels, statusLabels } from '../lib/labels'
@@ -43,6 +43,11 @@ export function ShopPage({ view, refreshKey, act, session, onSession }: { view: 
   const [closingDate, setClosingDate] = useState(() => localDateInput())
   const [countedCash, setCountedCash] = useState('')
   const [closingNote, setClosingNote] = useState('')
+  const [notifications, setNotifications] = useState<any[]>([])
+  const [notificationChannel, setNotificationChannel] = useState('')
+  const [notificationStatus, setNotificationStatus] = useState('')
+  const [reminderSettings, setReminderSettings] = useState<any>(null)
+  const [reminderBusy, setReminderBusy] = useState(false)
   const [billing, setBilling] = useState<any>(null)
   const [team, setTeam] = useState<any[]>([])
   const [technicians, setTechnicians] = useState<any[]>([])
@@ -131,9 +136,17 @@ export function ShopPage({ view, refreshKey, act, session, onSession }: { view: 
       if (view === 'billing') record(await Promise.allSettled([api('/billing')]).then(x => x[0]), 'Abonelik bilgisi yüklenemedi.', setBilling)
       if (view === 'team') record(await Promise.allSettled([api('/team')]).then(x => x[0]), 'Ekip bilgileri yüklenemedi.', setTeam)
       if (view === 'reports') record(await Promise.allSettled([api(`/reports/summary?from=${reportFrom}&to=${reportTo}`)]).then(x => x[0]), 'Rapor verileri yüklenemedi.', setReport)
+      if (view === 'notifications') {
+        const query = new URLSearchParams()
+        if (notificationChannel) query.set('channel', notificationChannel)
+        if (notificationStatus) query.set('status', notificationStatus)
+        const results = await Promise.allSettled([api(`/notifications?${query}`), api('/notifications/settings')])
+        record(results[0], 'Bildirim kayıtları yüklenemedi.', setNotifications)
+        record(results[1], 'Hatırlatma ayarları yüklenemedi.', setReminderSettings)
+      }
       setLoadError(failures.join(' '))
     } finally { setLoadingData(false) }
-  }, [view, search, statusFilter, listLimits, canFinance, canUseInventory, canUseTeam, closingDate, reportFrom, reportTo])
+  }, [view, search, statusFilter, listLimits, canFinance, canUseInventory, canUseTeam, closingDate, reportFrom, reportTo, notificationChannel, notificationStatus])
   useEffect(() => { void load() }, [load, refreshKey])
   useEffect(() => {
     const tick = () => setGreeting(greetingForNow())
@@ -272,6 +285,29 @@ export function ShopPage({ view, refreshKey, act, session, onSession }: { view: 
         }
       })
     })
+  }
+  const retryNotification = async (item: any) => {
+    if (await act(() => api(`/notifications/${item.channel}/${item.id}/retry`, { method: 'POST' }), 'Bildirim yeniden kuyruğa alındı.')) await load()
+  }
+  const saveReminderSettings = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (reminderBusy) return
+    const form = new FormData(event.currentTarget)
+    setReminderBusy(true)
+    const saved = await act(() => api('/notifications/settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        maintenanceLeadDays: Number(form.get('maintenanceDays')),
+        maintenanceLeadKm: Number(form.get('maintenanceKm')),
+        appointmentHours: Number(form.get('appointmentHours')),
+        maintenanceEmail: form.get('maintenanceEmail') === 'on',
+        maintenanceSms: form.get('maintenanceSms') === 'on',
+        appointmentEmail: form.get('appointmentEmail') === 'on',
+        appointmentSms: form.get('appointmentSms') === 'on'
+      })
+    }), 'Hatırlatma ayarları kaydedildi.')
+    setReminderBusy(false)
+    if (saved) await load()
   }
   const visibleOrders = statusFilter ? orders.filter(order => order.status === statusFilter) : orders
   const now = Date.now()
@@ -518,6 +554,56 @@ export function ShopPage({ view, refreshKey, act, session, onSession }: { view: 
       </section>
     </>}
     {!report && !loadingData && <div className="panel"><Empty title="Rapor verisi yok" body="Seçili dönem için kayıt bulunamadı. Farklı bir tarih aralığı deneyin." /></div>}
+  </>
+
+  if (view === 'notifications') return <>{globalSearch}
+    <PageHeading eyebrow="İLETİŞİM KAYITLARI" title="Bildirimler" description="Müşterilere giden e-posta ve SMS kayıtlarını izleyin; hatırlatma kurallarını ayarlayın." />
+    <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
+    <div className="notification-layout">
+      <section className="panel notification-settings-panel">
+        <div className="panel-head"><div><h2>Hatırlatma ayarları</h2><p>Bakım ve randevu bildirimlerinin ne zaman gönderileceğini belirleyin.</p></div><span className="report-head-icon"><Bell size={16} /></span></div>
+        {reminderSettings ? <form key={JSON.stringify(reminderSettings)} className="notification-settings-form" onSubmit={e => void saveReminderSettings(e)}>
+          <div className="notification-setting-group">
+            <div className="notification-setting-head"><b>Bakım hatırlatması</b><small>Sonraki bakım kaydına göre</small></div>
+            <div className="form-grid">
+              <label>Kaç gün önce<input name="maintenanceDays" type="number" min="0" max="90" defaultValue={reminderSettings.maintenanceLeadDays} required /></label>
+              <label>Kaç km önce<input name="maintenanceKm" type="number" min="0" max="10000" step="100" defaultValue={reminderSettings.maintenanceLeadKm} required /></label>
+            </div>
+            <div className="notification-channel-row">
+              <label className="checkbox-row"><input name="maintenanceEmail" type="checkbox" defaultChecked={reminderSettings.maintenanceEmail} /> E-posta</label>
+              <label className="checkbox-row"><input name="maintenanceSms" type="checkbox" defaultChecked={reminderSettings.maintenanceSms} /> SMS</label>
+            </div>
+          </div>
+          <div className="notification-setting-group">
+            <div className="notification-setting-head"><b>Randevu hatırlatması</b><small>Onaylı randevulardan önce</small></div>
+            <div className="form-grid">
+              <label>Kaç saat önce<input name="appointmentHours" type="number" min="1" max="72" defaultValue={reminderSettings.appointmentHours} required /></label>
+            </div>
+            <div className="notification-channel-row">
+              <label className="checkbox-row"><input name="appointmentEmail" type="checkbox" defaultChecked={reminderSettings.appointmentEmail} /> E-posta</label>
+              <label className="checkbox-row"><input name="appointmentSms" type="checkbox" defaultChecked={reminderSettings.appointmentSms} /> SMS</label>
+            </div>
+          </div>
+          <div className="notification-settings-actions"><small>Değişiklikler bir sonraki hatırlatma taramasında geçerli olur.</small><button className="button button-primary" disabled={reminderBusy}>{reminderBusy ? 'Kaydediliyor…' : 'Ayarları kaydet'}</button></div>
+        </form> : <div className="empty">Ayarlar yükleniyor…</div>}
+      </section>
+      <section className="panel table-panel notification-log-panel">
+        <div className="panel-head"><div><h2>Gönderim kayıtları <span className="count-pill">{notifications.length}</span></h2><p>Son e-posta ve SMS iletileri</p></div>
+          <div className="panel-head-actions">
+            <select value={notificationChannel} onChange={e => setNotificationChannel(e.target.value)} aria-label="Kanal filtresi"><option value="">Tüm kanallar</option><option value="email">E-posta</option><option value="sms">SMS</option></select>
+            <select value={notificationStatus} onChange={e => setNotificationStatus(e.target.value)} aria-label="Durum filtresi"><option value="">Tüm durumlar</option><option value="Queued">Kuyrukta</option><option value="Sent">Gönderildi</option><option value="Failed">Başarısız</option></select>
+          </div>
+        </div>
+        {notifications.length ? <div className="table-scroll"><table><thead><tr><th>KANAL</th><th>ALICI</th><th>İÇERİK</th><th>DURUM</th><th>TARİH</th><th></th></tr></thead><tbody>{notifications.map((item: any) => <tr key={`${item.channel}-${item.id}`}>
+          <td><span className={`notify-channel notify-${item.channel}`}>{item.channel === 'email' ? 'E-posta' : 'SMS'}</span></td>
+          <td>{item.to}</td>
+          <td><div className="stack-cell"><b>{item.subject || (item.channel === 'sms' ? 'SMS iletisi' : 'E-posta')}</b><small className="notify-body" title={item.body}>{item.body}</small>{item.lastError && <small className="notify-error">{item.lastError}</small>}</div></td>
+          <td><span className={`notify-status notify-${String(item.status).toLowerCase()}`}>{item.status === 'Queued' ? 'Kuyrukta' : item.status === 'Sent' ? 'Gönderildi' : 'Başarısız'}</span></td>
+          <td>{date(item.createdAt)}</td>
+          <td>{item.status === 'Failed' && <button type="button" className="button button-light button-small" onClick={() => void retryNotification(item)}>Tekrar dene</button>}</td>
+        </tr>)}</tbody></table></div> : <Empty title="Bildirim kaydı yok" body="Hatırlatma gönderildiğinde e-posta ve SMS kayıtları burada listelenir." />}
+      </section>
+    </div>
   </>
 
   if (view === 'import') return <>{globalSearch}<DataImportPage act={act} canUseInventory={canUseInventory} /></>

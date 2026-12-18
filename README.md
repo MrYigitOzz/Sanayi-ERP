@@ -213,6 +213,12 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 - **Gelir & gider** ekranındaki gün sonu paneli; günün yöntem bazlı netini, kasada beklenen nakdi, sayılan nakdi, farkı ve notu gösterir. Kapatılan gün tekrar kapatılamaz; yalnızca işletme sahibi kapanışı yeniden açabilir. Kapanış ve yeniden açma denetim kaydına yazılır.
 - Z raporu A4 olarak yazdırılabilir (işletme bilgileri, yöntem tablosu, sayım ve imza alanları). Bu belge kasa mutabakatı içindir; malî belge yerine geçmez.
 
+## Bildirim merkezi ve hatırlatma ayarları
+
+- **Bildirimler** ekranı e-posta ve SMS kuyruklarını tek listede gösterir: kanal, alıcı, içerik, durum (Kuyrukta / Gönderildi / Başarısız), deneme sayısı ve son hata. Kanal ve durumla filtrelenir; başarısız iletiler **Tekrar dene** ile yeniden kuyruğa alınır.
+- Hatırlatma ayarları işletme bazındadır: bakım için kaç gün ve kaç kilometre önce, randevu için kaç saat önce, e-posta ve SMS kanallarının açık olup olmadığı. Varsayılanlar 7 gün, 500 km ve 24 saattir; sınırlar gün 0–90, km 0–10.000, saat 1–72'dir.
+- Ayarlar bir sonraki arka plan taramasında geçerli olur ve değişiklik denetim kaydına yazılır. Ekran ve uçlar işletme sahibi/yönetici yetkisi ister.
+
 ## Garanti takibi
 
 - Araç teslim edilirken **garanti süresi (ay)** ve **kilometre limiti** girilebilir; bitiş tarihi teslim tarihinden hesaplanır. Teslim sonrasında işletme sahibi/yönetici garanti bilgisini düzeltebilir; değişiklik denetim kaydına yazılır.

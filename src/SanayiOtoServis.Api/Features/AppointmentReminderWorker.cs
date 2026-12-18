@@ -29,7 +29,8 @@ public sealed class AppointmentReminderWorker(IServiceScopeFactory scopes, ILogg
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var now = DateTimeOffset.UtcNow;
-        var until = now.AddHours(24);
+        // Fetch the widest allowed window; each tenant's own lead time is applied below.
+        var until = now.AddHours(72);
         var rows = await (from appointment in db.Appointments.IgnoreQueryFilters()
                           join customer in db.Customers.IgnoreQueryFilters() on appointment.CustomerId equals customer.Id
                           join vehicle in db.Vehicles on appointment.VehicleId equals vehicle.Id
@@ -47,6 +48,8 @@ public sealed class AppointmentReminderWorker(IServiceScopeFactory scopes, ILogg
         foreach (var row in rows)
         {
             businesses.TryGetValue(row.appointment.TenantId, out var business);
+            var reminderHours = business?.AppointmentReminderHours ?? 24;
+            if (row.appointment.StartsAt > now.AddHours(reminderHours)) continue;
             var shopName = string.IsNullOrWhiteSpace(business?.Name) ? "Servisiniz" : business!.Name;
             var phone = business?.Phone;
             var localStartsAt = TimeZoneInfo.ConvertTime(row.appointment.StartsAt, Istanbul);
@@ -62,7 +65,7 @@ public sealed class AppointmentReminderWorker(IServiceScopeFactory scopes, ILogg
                 ["phoneLine"] = string.IsNullOrWhiteSpace(phone) ? "" : $" Telefon: {phone}"
             };
             var keyBase = $"appointment-reminder:{row.appointment.Id}:{row.appointment.StartsAt.UtcDateTime:yyyyMMddHHmm}";
-            if (!string.IsNullOrWhiteSpace(row.customer.Email))
+            if (business?.AppointmentReminderEmail != false && !string.IsNullOrWhiteSpace(row.customer.Email))
             {
                 var emailKey = $"{keyBase}:email";
                 if (!await db.EmailOutbox.IgnoreQueryFilters().AnyAsync(x => x.TenantId == row.appointment.TenantId && x.IdempotencyKey == emailKey, ct))
@@ -75,7 +78,7 @@ public sealed class AppointmentReminderWorker(IServiceScopeFactory scopes, ILogg
                         Body = NotificationTemplates.Render(NotificationTemplates.AppointmentEmailBody, values)
                     });
             }
-            if (!string.IsNullOrWhiteSpace(row.customer.Phone))
+            if (business?.AppointmentReminderSms != false && !string.IsNullOrWhiteSpace(row.customer.Phone))
             {
                 var smsKey = $"{keyBase}:sms";
                 if (!await db.SmsOutbox.IgnoreQueryFilters().AnyAsync(x => x.TenantId == row.appointment.TenantId && x.IdempotencyKey == smsKey, ct))
