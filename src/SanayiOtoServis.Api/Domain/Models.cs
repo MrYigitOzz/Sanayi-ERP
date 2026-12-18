@@ -98,6 +98,7 @@ public sealed class Customer : TenantEntity
     public string? Phone { get; set; }
     public string? Email { get; set; }
     public string? Notes { get; set; }
+    public DateTimeOffset? AnonymizedAt { get; set; }
 
     [NotMapped]
     public string Name => string.IsNullOrWhiteSpace(CompanyName) ? $"{FirstName} {LastName}".Trim() : CompanyName!;

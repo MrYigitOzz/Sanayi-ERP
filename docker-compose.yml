@@ -39,6 +39,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
       ASPNETCORE_HTTP_PORTS: 8080
+      E2E_SEED: ${E2E_SEED:-0}
       ConnectionStrings__Main: Host=db;Port=5432;Database=oto_servis;Username=oto_servis;Password=${POSTGRES_PASSWORD:-local-dev-only}
       PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-}
       CLIENT_ORIGIN: ${CLIENT_ORIGIN:-http://localhost:5173,http://localhost:8081}

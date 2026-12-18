@@ -52,6 +52,60 @@ jobs:
       - name: Build
         run: npm run build
 
+  e2e:
+    name: E2E (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+      - name: Install Playwright Chromium
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+      - name: Start Compose stack with E2E seed
+        run: |
+          cat > .env <<'EOF'
+          POSTGRES_PASSWORD=e2e-local-only
+          ASPNETCORE_ENVIRONMENT=Development
+          E2E_SEED=1
+          CLIENT_ORIGIN=http://127.0.0.1:8081
+          WEB_BIND=127.0.0.1
+          EOF
+          docker compose up -d --build
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8081/api/v1/health/ready >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "API did not become ready." >&2
+          docker compose logs --tail=200
+          exit 1
+      - name: Run Playwright tests
+        working-directory: web
+        env:
+          E2E_BASE_URL: http://127.0.0.1:8081
+        run: npm run e2e
+      - name: Upload Playwright artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-artifacts
+          path: |
+            web/playwright-report
+            web/test-results
+          retention-days: 7
+      - name: Container logs
+        if: failure()
+        run: docker compose logs --tail=200
+
   containers:
     name: Container images
     runs-on: ubuntu-latest

@@ -9,6 +9,10 @@ observability/.env
 .data-protection-keys/
 /data/
 /backups/
+web/test-results/
+web/playwright-report/
+web/blob-report/
+web/e2e/.auth/
 *.user
 *.suo
 *.log

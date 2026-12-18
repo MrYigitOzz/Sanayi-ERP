@@ -36,6 +36,21 @@ Yerel `.env` dosyasında `ASPNETCORE_ENVIRONMENT=Development` bırakılabilir. T
 
 > Genel `/register` ucu kapalıdır. Yeni işletme ve çalışan hesapları yalnızca platform sahibi tarafından açılır. Araç sahibi portalı ve ekip üyeliği yalnızca tek kullanımlık davet bağlantısıyla açılabilir.
 
+### Uçtan uca testler (Playwright)
+
+Playwright testleri giriş/MFA, toplu veri aktarımı ve plaka ile iş emri açma akışlarını gerçek API ve PostgreSQL üzerinde çalıştırır. Deterministik test kiracısı yalnızca `E2E_SEED=1` **ve** `ASPNETCORE_ENVIRONMENT=Development` olduğunda oluşturulur; üretim ortamında bayrak yanlışlıkla açılsa bile seed çalışmaz.
+
+```bash
+# Git Bash / WSL: test kiracısını açar, testleri çalıştırır, API'yi seed kapalı halde yeniden başlatır
+./scripts/e2e.sh
+```
+
+- Test kiracısı: `e2e-servis` (`e2e.owner@servis360.test`, `e2e.tech@servis360.test`). Parolalar ve TOTP anahtarı yalnızca test içindir; gerçek işletmede kullanılmamalıdır.
+- Testler aynı kiracıyı yeniden kullanır ve her çalıştırmada yeni test kayıtları bırakır; üretim veritabanına karşı çalıştırmayın.
+- Doğrudan `npm run e2e` çalıştırmak için API `E2E_SEED=1` ile başlatılmış ve web `E2E_BASE_URL` adresinde erişilebilir olmalıdır. MFA tekrar koruması nedeniyle art arda çalıştırmalarda API'yi yeniden başlatın veya `scripts/e2e.sh` kullanın.
+- Windows'ta varsayılan olarak kurulu Chrome kullanılır; `E2E_CHANNEL=msedge` ile Edge seçilebilir. CI, Playwright'ın kendi Chromium derlemesini kurar.
+- Rapor: `cd web; npm run e2e:report`.
+
 ## Üretim kurulumu (VPS / Docker)
 
 ### 1. Sunucu ve DNS
@@ -102,7 +117,7 @@ sudo nginx -t && sudo systemctl reload nginx
 sudo certbot --nginx -d erp.example.com
 ```
 
-Örnek dosyadaki `erp.example.com` ve sertifika yollarını kendi alan adınıza göre düzenleyin. Certbot sonrası HTTP otomatik HTTPS'e yönlenir. `deploy/nginx.conf` konteyner içi HTTP sunucusudur; TLS sonlandırmayı host Nginx yapar. Alternatif olarak Caddy/Traefik kullanabilirsiniz; `X-Forwarded-Proto` başlığını mutlaka iletin.
+Örnek dosyadaki `erp.example.com` ve sertifika yollarını kendi alan adınıza göre düzenleyin. Certbot sonrası HTTP otomatik HTTPS'e yönlenir. `deploy/nginx.conf` konteyner içi HTTP sunucusudur; TLS sonlandırmayı host Nginx yapar. Alternatif olarak Caddy/Traefik kullanabilirsiniz; `X-Forwarded-Proto` başlığını mutlaka iletin. Konteyner web sunucusu bu başlığı API'ye koruyarak aktarır; doğrudan HTTP erişiminde `$scheme` kullanılır.
 
 ### 5. İlk giriş ve işletme açma
 
@@ -145,9 +160,9 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 - `BACKUP_RCLONE_REMOTE` verilmezse yedek yalnızca sunucuda kalır. `rclone config` ile S3/B2/uzak sunucu hedefi tanımlayıp offsite kopyayı açın; `/etc/servis360/ops.env` içinde `BACKUP_REQUIRE_OFFSITE=1` yapın.
 - Varsayılan saklama 14 gündür (`BACKUP_RETENTION_DAYS`). Offsite tarafta ayrıca ömür/immutability politikası uygulayın.
 - Başarılı yedekten sonra `BACKUP_DIR/.last-success` yazılır; ops-check yedek tazeliğini bu işaretin zamanına göre denetler. Offsite kopya başarısızsa işaret güncellenmez.
-- `data/keys`: ASP.NET Data Protection anahtar halkası. **Bu dizin kaybolursa MFA sırları ve eski kasada saklanan parolalar okunamaz**; kullanıcılar MFA'yı yeniden kurar, parolalar sıfırlanır. Veritabanıyla birlikte yedekleyin.
-- Geri yükleme provası: `scripts/restore-test.sh /var/backups/servis360/servis360-....tar.gz.enc`. Betik arşivi çözer, SHA-256 doğrular, geçici bir veritabanına `pg_restore` yapar, tablo sayılarını yazdırır ve geçici veritabanını siler. **Canlı veritabanına dokunmaz.**
-- Gerçek geri yükleme: `RESTORE_DB=oto_servis_restore scripts/restore.sh <arşiv>`. Doğrulama sonrası bakım penceresinde canlı veritabanı ve belge dizini kontrollü şekilde değiştirilir.
+- `data/keys`: ASP.NET Data Protection anahtar halkası. **Bu dizin kaybolursa MFA sırları ve eski kasada saklanan parolalar okunamaz**; kullanıcılar MFA'yı yeniden kurar, parolalar sıfırlanır. Veritabanıyla birlikte yedekleyin ve gerçek geri yüklemede `RESTORE_KEYS_DIR` ile hedef diziye kopyalayın.
+- Geri yükleme provası: `scripts/restore-test.sh /var/backups/servis360/servis360-....tar.gz.enc`. Betik arşivi çözer, SHA-256 doğrular, geçici bir veritabanına `pg_restore` yapar, belgeleri ve anahtar halkasını geçici dizinlere çıkarır, tablo sayılarını yazdırır ve geçici veritabanını siler. **Canlı veritabanına dokunmaz.**
+- Gerçek geri yükleme: `RESTORE_DB=oto_servis_restore RESTORE_DOCUMENTS_DIR=/srv/restore/documents RESTORE_KEYS_DIR=/srv/restore/keys scripts/restore.sh <arşiv>`. Doğrulama sonrası bakım penceresinde canlı veritabanı, belge dizini ve `data/keys` birlikte değiştirilir; anahtar halkası olmadan MFA ve parola kasası açılamaz. Ayrıntılı sıra: [üretim operasyon rehberi](docs/operations/uretim-operasyon.md).
 - `scripts/backup.ps1` yalnızca Windows geliştirme makinesi içindir; şifreleme ve offsite kopya içermez. Üretimde kullanmayın.
 
 ### 8. Mobil / PWA
@@ -176,6 +191,15 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 - Müşteriler telefon veya e-posta ile mevcut kayıtlarla eşleştirilir; aynı plaka küresel araç kaydına bağlanır. Araç aktarımı mevcut bir müşteri gerektirir. Stok aktarımı yalnızca stok özelliği açık planlarda kullanılabilir; mevcut stok kodu/barkod satırları atlanır.
 - Yüklenen dosya sunucuda saklanmaz; yalnızca aktarım özeti (`DataImportBatches`) ve denetim kaydı tutulur. CSV şablonları ekrandan indirilebilir.
 - Excel'de Türkçe karakterler için **CSV UTF-8** veya `.xlsx` biçimini kullanın; noktalı virgül, virgül, sekme ve `|` ayırıcıları otomatik algılanır.
+
+## KVKK veri sahibi talepleri
+
+- Müşteri listesindeki **KVKK** düğmesi, veri sahibinin verilerini JSON olarak dışa aktarma ve müşteri kartını anonimleştirme işlemlerini açar.
+- Dışa aktarma (`GET /api/v1/customers/{id}/privacy/export`) işletme sahibi ve yönetici tarafından kullanılabilir. Müşteri kartı, araçlar, iş emirleri, randevular, portal davetleri, belge listesi ve denetim kayıtları indirilir; belge içerikleri ve depolama anahtarları dosyaya eklenmez. İşlem `Customer / DataExport` olarak denetim kaydına yazılır.
+- Anonimleştirme (`POST /api/v1/customers/{id}/privacy/anonymize`) yalnızca işletme sahibine açıktır; gerekçe, yasal saklama onayı ve `ANONİMLEŞTİR` yazılı onay ister. Ad, firma, telefon, e-posta, not ve portal davetleri silinir; serbest metinlerdeki kimlik bilgileri gizlenir; portal araç erişimi ve servis geçmişi izinleri kapatılır. Anonimleştirilmiş kart düzenlenemez ve karta yeni portal daveti oluşturulamaz; yeni servis için yeni müşteri kartı açılmalıdır.
+- İş emirleri, kasa/finans kayıtları, servis belgeleri ve denetim kayıtları yasal saklama nedeniyle korunur. Belge içerikleri silinmez, yalnızca dosya adlarındaki kimlik bilgileri gizlenir. Plaka/VIN araç kaydı işletmeler arası ortak olduğu için silinmez. Yedek kopyalar en geç 90 gün içinde temizlenir; geri yükleme sonrası açık talepler yeniden uygulanmalıdır.
+- Her iki işlem kiracı kapsamlıdır; başka işletmenin müşteri kimliğiyle çağrılırsa `404` döner. Ayrı hız sınırı 10 istek/dakika/IP'dir.
+- Operasyon adımları ve saklama istisnaları: [KVKK veri sahibi talepleri](docs/operations/kvkk-veri-sahibi-talepleri.md).
 
 ## İzleme ve sağlık kontrolleri
 
@@ -283,6 +307,7 @@ Metinler taslaktır. Yayımlamadan önce şirket bilgileri, alt veri işleyenler
 - [ ] Üretimde `scripts/setup-production-ops.sh` çalıştırıldı; rclone ve webhook test edildi.
 - [ ] Yedekler şifreli/offsite; `scripts/restore-test.sh` ile geri yükleme testi başarıyla tamamlandı.
 - [x] İki kiracılı negatif izolasyon testleri geçti.
+- [x] Playwright E2E: owner MFA girişi, CSV aktarımı/mükerrer atlama, plaka ile iş emri ve teknisyen yetki reddi.
 - [ ] Olay müdahale planı ve KVKK bildirim akışı tatbikatı yapıldı.
 - [ ] `[GÜVENLİK E-POSTA]`, `security.txt` ve güvenlik açığı bildirim süreci yayımlandı.
 - [ ] Gerçek veriyle pilot onayı tamamlandı.

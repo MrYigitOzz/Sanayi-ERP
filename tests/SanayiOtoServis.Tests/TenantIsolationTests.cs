@@ -95,6 +95,62 @@ public sealed class TenantIsolationTests
     }
 
     [Fact]
+    public void EveryTenantEntity_HasAGlobalQueryFilter()
+    {
+        using var db = CreateContext(Guid.NewGuid().ToString("N"), Guid.NewGuid());
+        var tenantTypes = db.Model.GetEntityTypes()
+            .Where(x => typeof(ITenantEntity).IsAssignableFrom(x.ClrType))
+            .ToList();
+
+        Assert.NotEmpty(tenantTypes);
+        foreach (var entityType in tenantTypes)
+            Assert.NotEmpty(entityType.GetDeclaredQueryFilters());
+    }
+
+    [Fact]
+    public async Task EveryTenantEntity_RowIsHiddenFromOtherTenants()
+    {
+        var databaseName = Guid.NewGuid().ToString("N");
+        var tenantA = Guid.NewGuid();
+        var tenantB = Guid.NewGuid();
+        var entityTypes = new List<Type>();
+
+        await using (var db = CreateContext(databaseName, tenantA))
+        {
+            entityTypes = db.Model.GetEntityTypes()
+                .Where(x => typeof(ITenantEntity).IsAssignableFrom(x.ClrType))
+                .Select(x => x.ClrType)
+                .ToList();
+            foreach (var type in entityTypes)
+            {
+                var entity = Activator.CreateInstance(type)!;
+                ((ITenantEntity)entity).TenantId = tenantA;
+                db.Add(entity);
+            }
+            await db.SaveChangesAsync();
+        }
+
+        await using (var tenantAContext = CreateContext(databaseName, tenantA))
+        {
+            foreach (var type in entityTypes)
+                Assert.Single(QueryAll(tenantAContext, type));
+        }
+
+        await using (var tenantBContext = CreateContext(databaseName, tenantB))
+        {
+            foreach (var type in entityTypes)
+                Assert.Empty(QueryAll(tenantBContext, type));
+        }
+    }
+
+    private static List<object> QueryAll(AppDbContext db, Type entityType)
+    {
+        var setMethod = typeof(DbContext).GetMethod(nameof(DbContext.Set), Type.EmptyTypes)!.MakeGenericMethod(entityType);
+        var set = (System.Collections.IEnumerable)setMethod.Invoke(db, null)!;
+        return set.Cast<object>().ToList();
+    }
+
+    [Fact]
     public async Task SaveChanges_RejectsCrossTenantInsert()
     {
         var databaseName = Guid.NewGuid().ToString("N");

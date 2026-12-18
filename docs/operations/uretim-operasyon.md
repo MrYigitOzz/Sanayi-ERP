@@ -68,8 +68,49 @@ sudo ./scripts/restore-test.sh /var/backups/servis360/servis360-....tar.gz.enc
 ```
 
 `restore-test.sh` canlı veritabanına dokunmaz; arşivi çözer, SHA-256 doğrular,
-geçici veritabanına `pg_restore` yapar ve sonunda geçici veritabanını siler.
+geçici veritabanına `pg_restore` yapar, belgeleri ve Data Protection anahtar
+halkasını geçici dizinlere çıkarır ve sonunda geçici veritabanını siler.
 Prova başarısızsa yedeği üretim için kullanmayın.
+
+### Gerçek geri yükleme (felaket kurtarma)
+
+`restore.sh` doğrulama için ayrı bir veritabanına yükler; canlı ortamı
+kendiliğinden değiştirmez. Bakım penceresinde:
+
+```bash
+# 1. Yazmayı durdurun ve son yedeği doğrulayın
+docker compose stop api web
+sudo ./scripts/restore-test.sh /var/backups/servis360/servis360-....tar.gz.enc
+
+# 2. Veritabanı, belgeler ve anahtar halkasını ayrı hedeflere açın
+sudo env RESTORE_DB=oto_servis_restore \
+  RESTORE_DOCUMENTS_DIR=/srv/servis360-restore/documents \
+  RESTORE_KEYS_DIR=/srv/servis360-restore/keys \
+  BACKUP_ENCRYPTION_PASSPHRASE_FILE=/etc/servis360/backup-passphrase \
+  ./scripts/restore.sh /var/backups/servis360/servis360-....tar.gz.enc
+
+# 3. Canlı veritabanını geri dönüş için saklayın, restore edileni devralın
+docker compose exec -T db psql -U oto_servis -d postgres \
+  -c 'ALTER DATABASE "oto_servis" RENAME TO "oto_servis_onceki";'
+docker compose exec -T db psql -U oto_servis -d postgres \
+  -c 'ALTER DATABASE "oto_servis_restore" RENAME TO "oto_servis";'
+
+# 4. Belgeleri ve anahtar halkasını yerleştirin
+mv data/documents data/documents.onceki
+mv data/keys data/keys.onceki
+mv /srv/servis360-restore/documents data/documents
+mv /srv/servis360-restore/keys data/keys
+sudo chown -R 1654:1654 data
+
+# 5. Başlatın ve doğrulayın
+docker compose up -d
+sleep 5
+curl -fsS http://127.0.0.1:8081/api/v1/health/ready
+```
+
+Ardından web girişi, MFA doğrulaması ve bir belge indirme testi yapın. Sorun
+varsa eski veritabanı adını ve `*.onceki` dizinlerini geri alın. `data/keys`
+olmadan MFA sırları ve parola kasası açılamaz; anahtar halkasını atlamayın.
 
 ## 4. Alarm webhook'u
 

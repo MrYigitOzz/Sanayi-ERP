@@ -10,3 +10,7 @@ data/
 *.suo
 *.log
 *.tsbuildinfo
+web/test-results/
+web/playwright-report/
+web/blob-report/
+web/e2e/.auth/

@@ -38,8 +38,8 @@ public static class WorkshopEndpoints
             var pageSize = Math.Clamp(take ?? 100, 1, 500);
             var rows = await query.OrderBy(x => x.CompanyName).ThenBy(x => x.FirstName).ThenBy(x => x.LastName)
                 .Skip(Math.Max(0, skip ?? 0)).Take(pageSize)
-                .Select(x => new { x.Id, x.FirstName, x.LastName, x.CompanyName, x.Phone, x.Email, x.Notes }).ToListAsync();
-            return Results.Ok(rows.Select(x => new CustomerDto(x.Id, x.FirstName, x.LastName, x.CompanyName, CustomerDisplayName(x.FirstName, x.LastName, x.CompanyName), x.Phone, x.Email, x.Notes)).ToList());
+                .Select(x => new { x.Id, x.FirstName, x.LastName, x.CompanyName, x.Phone, x.Email, x.Notes, x.AnonymizedAt }).ToListAsync();
+            return Results.Ok(rows.Select(x => new CustomerDto(x.Id, x.FirstName, x.LastName, x.CompanyName, CustomerDisplayName(x.FirstName, x.LastName, x.CompanyName), x.Phone, x.Email, x.Notes, x.AnonymizedAt)).ToList());
         });
 
         shop.MapPost("/customers", async (CustomerRequest request, AppDbContext db, TenantScope scope) =>
@@ -78,13 +78,14 @@ public static class WorkshopEndpoints
             }
 
             await db.SaveChangesAsync();
-            return Results.Created($"/api/v1/customers/{customer.Id}", new CustomerDto(customer.Id, customer.FirstName, customer.LastName, customer.CompanyName, customer.Name, customer.Phone, customer.Email, customer.Notes));
+            return Results.Created($"/api/v1/customers/{customer.Id}", new CustomerDto(customer.Id, customer.FirstName, customer.LastName, customer.CompanyName, customer.Name, customer.Phone, customer.Email, customer.Notes, customer.AnonymizedAt));
         });
 
         shop.MapPut("/customers/{id:guid}", async (Guid id, CustomerUpdateRequest request, AppDbContext db, TenantScope scope) =>
         {
             var customer = await db.Customers.SingleOrDefaultAsync(x => x.Id == id);
             if (customer is null) return Results.NotFound();
+            if (customer.AnonymizedAt is not null) return Results.Conflict(new { message = "Anonimleştirilmiş müşteri kartı değiştirilemez. Yeni servis için yeni bir müşteri kartı oluşturun." });
             var firstName = request.FirstName?.Trim() ?? "";
             var lastName = request.LastName?.Trim() ?? "";
             var companyName = string.IsNullOrWhiteSpace(request.CompanyName) ? null : request.CompanyName.Trim();
@@ -962,7 +963,7 @@ public static class WorkshopEndpoints
             var checks = await MapQualityChecks(db, qualityChecks);
             var historyPublished = await db.SharedServiceRecords.AsNoTracking().AnyAsync(x => x.WorkOrderId == id);
             var deliveryIncomeRecorded = await db.CashEntries.AsNoTracking().AnyAsync(x => x.WorkOrderId == id && x.SourceKey != null);
-            return Results.Ok(new WorkOrderDetailDto(order.Id, order.Number, order.Status.ToString(), new CustomerDto(customer.Id, customer.FirstName, customer.LastName, customer.CompanyName, customer.Name, customer.Phone, customer.Email, customer.Notes), new VehicleDto(vehicle.Id, vehicle.Plate, vehicle.Vin, vehicle.Make, vehicle.Model, vehicle.ModelYear), order.Mileage, order.CustomerComplaint, order.DamageNotes, order.InternalNotes, order.OpenedAt, order.CompletedAt, order.DeliveredAt, order.AssignedUserId, assignedUserName, order.Lines.Select(l => new WorkOrderLineDto(l.Id, l.Type.ToString(), l.Description, l.Quantity, l.UnitPrice, l.PartId, l.StockDeducted)).ToList(), history, diagnosisDtos, activityDtos, checks, stockShortages, historyPublished, deliveryIncomeRecorded, changeHistory));
+            return Results.Ok(new WorkOrderDetailDto(order.Id, order.Number, order.Status.ToString(), new CustomerDto(customer.Id, customer.FirstName, customer.LastName, customer.CompanyName, customer.Name, customer.Phone, customer.Email, customer.Notes, customer.AnonymizedAt), new VehicleDto(vehicle.Id, vehicle.Plate, vehicle.Vin, vehicle.Make, vehicle.Model, vehicle.ModelYear), order.Mileage, order.CustomerComplaint, order.DamageNotes, order.InternalNotes, order.OpenedAt, order.CompletedAt, order.DeliveredAt, order.AssignedUserId, assignedUserName, order.Lines.Select(l => new WorkOrderLineDto(l.Id, l.Type.ToString(), l.Description, l.Quantity, l.UnitPrice, l.PartId, l.StockDeducted)).ToList(), history, diagnosisDtos, activityDtos, checks, stockShortages, historyPublished, deliveryIncomeRecorded, changeHistory));
         });
 
         shop.MapGet("/work-orders/{id:guid}/quality-check", async (Guid id, AppDbContext db) =>
@@ -1255,6 +1256,7 @@ public static class WorkshopEndpoints
             var linked = await db.CustomerVehicles.AnyAsync(x => x.CustomerId == request.CustomerId && x.VehicleId == request.VehicleId);
             if (!linked) return Results.BadRequest(new { message = "Araç bu müşteriye bağlı değil." });
             var customer = await db.Customers.SingleAsync(x => x.Id == request.CustomerId);
+            if (customer.AnonymizedAt is not null) return Results.Conflict(new { message = "Anonimleştirilmiş müşteriye portal daveti oluşturulamaz." });
             if (customer.Email != null && customer.Email.ToLower() != email)
                 return Results.BadRequest(new { message = "Davet e-postası müşteri kartındaki e-posta ile eşleşmiyor." });
             if (customer.Email is null)
@@ -1336,7 +1338,7 @@ public static class WorkshopEndpoints
 
 public sealed record CustomerRequest(string? FirstName, string? LastName, string? CompanyName, string? Phone, string? Email, string? Notes, string? Plate = null, string? Vin = null, string? Make = null, string? Model = null, int? ModelYear = null);
 public sealed record CustomerUpdateRequest(string? FirstName, string? LastName, string? CompanyName, string? Phone, string? Email, string Reason);
-public sealed record CustomerDto(Guid Id, string FirstName, string LastName, string? CompanyName, string Name, string? Phone, string? Email, string? Notes);
+public sealed record CustomerDto(Guid Id, string FirstName, string LastName, string? CompanyName, string Name, string? Phone, string? Email, string? Notes, DateTimeOffset? AnonymizedAt = null);
 public sealed record VehicleRequest(Guid CustomerId, string Plate, string? Vin, string? Make, string? Model, int? ModelYear);
 public sealed record PlateChangeRequest(string Plate, string Reason);
 public sealed record VehicleDto(Guid Id, string Plate, string? Vin, string? Make, string? Model, int? ModelYear);

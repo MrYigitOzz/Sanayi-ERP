@@ -1183,7 +1183,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .mfa-actions .button{width:100%;justify-content:center}
 :root[data-theme="dark"] .mfa-secret,:root[data-theme="dark"] .mfa-codes code{background:#141d25;border-color:#2b3742;color:#dce6ec}
 
-/* Hýzlý veri aktarýmý */
+/* HÄ±zlÄ± veri aktarÄ±mÄ± */
 .import-tabs{display:flex;align-items:stretch;gap:7px;flex-wrap:wrap;margin:0 0 14px}
 .import-tabs button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:132px;padding:10px 14px;border:1px solid #e5e9ed;border-radius:9px;background:#fff;color:#4d5b66;font:600 12px Manrope,sans-serif;text-align:left;transition:border-color .15s,background .15s,box-shadow .15s}
 .import-tabs button small{font:400 10px 'DM Sans',sans-serif;color:#94a0a9}
@@ -1296,3 +1296,38 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 
 @media(max-width:980px){.import-layout{grid-template-columns:1fr}.import-result-stats{grid-template-columns:1fr 1fr}.import-result-stats>div:nth-child(2){border-right:0}.import-result-stats>div:nth-child(-n+2){border-bottom:1px solid #edf0f2}:root[data-theme="dark"] .import-result-stats>div:nth-child(-n+2){border-bottom-color:#2c3943}}
 @media(max-width:590px){.import-tabs button{flex:1;min-width:104px;padding:9px 11px}.import-mapping{grid-template-columns:1fr;padding:12px 15px}.import-upload-body{padding:0 15px 15px}.import-manual-foot{flex-direction:column;align-items:stretch}.import-manual-foot small{max-width:none}.import-select-bar{flex-wrap:wrap;padding:9px 15px}.import-result-stats>div{padding:11px 15px}.import-error-list>div{padding:8px 15px}}
+
+/* KVKK veri sahibi iÅŸlemleri */
+.privacy-badge{display:inline-flex;align-items:center;border-radius:9px;background:#fff2e4;color:#a56821;padding:3px 7px;font-size:9px;font-weight:700;white-space:nowrap}
+.privacy-modal{gap:14px}
+.privacy-summary{display:flex;align-items:center;justify-content:space-between;gap:14px;border:1px solid #e7ecef;border-radius:10px;padding:14px 15px;background:#fbfcfd}
+.privacy-summary>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.privacy-summary b{font:700 15px Manrope;color:#26343e}
+.privacy-summary small{color:#8c98a2;font-size:10px;overflow-wrap:anywhere}
+.privacy-section{border:1px solid #e7ecef;border-radius:10px;padding:14px 15px;background:#fff}
+.privacy-section h4{margin:0 0 5px;font:700 12px Manrope;color:#2e3c46}
+.privacy-section p{margin:0 0 11px;color:#85919b;font-size:10px;line-height:1.65}
+.privacy-section .button{width:auto}
+.privacy-danger{border:1px solid #f0d7d4;border-radius:10px;padding:14px 15px;background:#fff9f8;display:flex;flex-direction:column;gap:11px}
+.privacy-danger-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.privacy-danger-head>div{display:flex;flex-direction:column;gap:4px}
+.privacy-danger-head b{font:700 12px Manrope;color:#9d453e}
+.privacy-danger-head small{color:#a77b77;font-size:10px;line-height:1.55}
+.privacy-danger-head>span{flex:none;border-radius:9px;background:#f7e5e3;color:#a64c45;padding:3px 7px;font-size:9px;font-weight:700}
+.privacy-danger .button-danger{align-self:flex-start}
+.privacy-done{border-color:#d9eee2;background:#f7fcf9}
+.privacy-done h4{color:#27895e}
+.privacy-danger .button-danger:disabled{opacity:.55;cursor:not-allowed;transform:none}
+.modal-form .checkbox-field{flex-direction:row;align-items:flex-start;gap:9px;font-weight:500;color:#6f7c87;line-height:1.5;cursor:pointer}
+.modal-form .checkbox-field input{width:16px;height:16px;min-height:16px;margin-top:2px;flex:none;accent-color:#bd5a51}
+.modal-form .checkbox-field span{font-size:10px}
+:root[data-theme="dark"] .privacy-summary,:root[data-theme="dark"] .privacy-section{background:#1c2730;border-color:#2f3d47}
+:root[data-theme="dark"] .privacy-summary b,:root[data-theme="dark"] .privacy-section h4{color:#e2e9ee}
+:root[data-theme="dark"] .privacy-summary small,:root[data-theme="dark"] .privacy-section p{color:#93a0aa}
+:root[data-theme="dark"] .privacy-danger{background:#2a2122;border-color:#4a3232}
+:root[data-theme="dark"] .privacy-danger-head b{color:#f0b8b4}
+:root[data-theme="dark"] .privacy-danger-head small{color:#c39a97}
+:root[data-theme="dark"] .privacy-danger-head>span{background:#3a2929;color:#f0b8b4}
+:root[data-theme="dark"] .privacy-done{background:#1b2a23;border-color:#2d4638}
+:root[data-theme="dark"] .privacy-done h4{color:#9de0b7}
+:root[data-theme="dark"] .privacy-badge{background:#3a3020;color:#e7c27f}

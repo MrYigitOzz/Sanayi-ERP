@@ -7,11 +7,13 @@
 # Environment:
 #   RESTORE_DB=oto_servis_restore       target database name
 #   RESTORE_DOCUMENTS_DIR=./data/documents-restored
+#   RESTORE_KEYS_DIR=                   optional target for the Data Protection key ring
 #   BACKUP_ENCRYPTION_PASSPHRASE_FILE=... required for .enc archives
 #
 # This script never overwrites the live database. To promote a verified restore,
 # stop the API, rename the restored database and restore the documents directory
-# during a maintenance window.
+# and the Data Protection key ring during a maintenance window. Without the key
+# ring, MFA secrets and the stored-password vault cannot be decrypted.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,6 +25,7 @@ ARCHIVE="${1:-}"
 
 TARGET_DB="${RESTORE_DB:-oto_servis_restore}"
 DOCS_TARGET="${RESTORE_DOCUMENTS_DIR:-$ROOT/data/documents-restored}"
+KEYS_TARGET="${RESTORE_KEYS_DIR:-}"
 DB_USER="${POSTGRES_USER:-oto_servis}"
 PASSPHRASE_FILE="${BACKUP_ENCRYPTION_PASSPHRASE_FILE:-}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -56,6 +59,16 @@ if [ -d "$WORK/documents" ]; then
   echo "[restore] restoring documents into $DOCS_TARGET"
   mkdir -p "$DOCS_TARGET"
   cp -a "$WORK/documents/." "$DOCS_TARGET/"
+fi
+
+if [ -d "$WORK/keys" ]; then
+  if [ -n "$KEYS_TARGET" ]; then
+    echo "[restore] restoring data-protection keys into $KEYS_TARGET"
+    mkdir -p "$KEYS_TARGET"
+    cp -a "$WORK/keys/." "$KEYS_TARGET/"
+  else
+    echo "[restore] WARNING: archive contains data-protection keys; set RESTORE_KEYS_DIR to restore them" >&2
+  fi
 fi
 
 echo "[restore] row counts"

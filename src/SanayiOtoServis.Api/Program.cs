@@ -98,6 +98,7 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("Portal", policy => policy.RequireAuthenticatedUser().RequireClaim("app_role", "Portal"));
     options.AddPolicy("PlatformOwner", policy => policy.RequireAuthenticatedUser().RequireClaim("platform_owner", "true"));
     options.AddPolicy("Manager", policy => policy.RequireAuthenticatedUser().RequireAssertion(context => context.User.HasClaim("app_role", "Shop") && context.User.FindFirst("membership_role")?.Value is "Owner" or "Manager"));
+    options.AddPolicy("Owner", policy => policy.RequireAuthenticatedUser().RequireAssertion(context => context.User.HasClaim("app_role", "Shop") && context.User.FindFirst("membership_role")?.Value is "Owner"));
     options.AddPolicy("Finance", policy => policy.RequireAuthenticatedUser().RequireAssertion(context => context.User.HasClaim("app_role", "Shop") && context.User.FindFirst("membership_role")?.Value is "Owner" or "Manager" or "Accountant"));
 });
 var allowedOrigins = (builder.Configuration["CLIENT_ORIGIN"] ?? "http://localhost:5173,http://localhost:8081")
@@ -112,6 +113,9 @@ builder.Services.AddRateLimiter(options =>
     // Spreadsheet parsing and bulk writes are intentionally slower than normal API
     // calls; keep a separate budget so an import cannot consume the whole API limit.
     options.AddPolicy("import", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    // KVKK export/anonymization is a sensitive, low-frequency operation; keep a
+    // separate budget so a repeated export cannot exhaust the normal API limit.
+    options.AddPolicy("privacy", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     // Health probes must not consume the general API budget; a failing database
     // should be visible to the monitor, not hidden behind a 429 from the monitor itself.
     options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
@@ -365,6 +369,7 @@ api.MapGet("/me", async (HttpContext context, AppDbContext db) =>
 }).RequireAuthorization();
 api.MapAuthEndpoints();
 api.MapWorkshopEndpoints();
+api.MapPrivacyEndpoints();
 api.MapDataImportEndpoints();
 api.MapOperationsEndpoints();
 api.MapTeamEndpoints();
@@ -413,6 +418,7 @@ await using (var scope = app.Services.CreateAsyncScope())
     await db.Database.EnsureCreatedAsync();
     await db.Database.MigrateAsync();
     await PlatformOwnerSeeder.SeedAsync(scope.ServiceProvider, app.Configuration, app.Logger);
+    await E2eSeed.SeedAsync(scope.ServiceProvider, app.Environment, app.Configuration, app.Logger);
 }
 
 app.Run();

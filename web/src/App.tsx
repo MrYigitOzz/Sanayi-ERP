@@ -212,6 +212,17 @@ async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
   return response.json()
 }
 const json = (value: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(value) })
+function downloadJsonFile(fileName: string, value: unknown) {
+  const blob = new Blob([JSON.stringify(value, null, 2)], { type: 'application/json;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null)
@@ -933,6 +944,7 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
   const loadMore = (key: keyof typeof listLimits) => setListLimits(current => ({ ...current, [key]: current[key] + 100 }))
   const intakeUploads = useRef(new Map<string, { orderId: string; uploadedFiles: Set<string> }>())
   const canFinance = ['Owner', 'Manager', 'Accountant'].includes(session.membershipRole || '')
+  const canManagePrivacy = ['Owner', 'Manager'].includes(session.membershipRole || '')
   const canChangePlan = ['Owner', 'Manager'].includes(session.membershipRole || '')
   const canUseFinance = canFinance && planAllows(session, 'finance')
   const canUseInventory = planAllows(session, 'inventory')
@@ -1145,10 +1157,11 @@ function ShopPage({ view, refreshKey, act, session, onSession }: { view: string;
     <PageHeading eyebrow="MÜŞTERİ & ARAÇ KAYITLARI" title="Müşteri ve araçlar" description="Müşteri ilişkilerinizi ve servis verdiğiniz araçları tek yerde tutun." action={<button className="button button-primary" onClick={() => setModal('customer')}>＋ Müşteri ekle</button>} />
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="toolbar"><div className="search-box"><span>⌕</span><input value={search} onChange={e => setSearch(e.target.value)} placeholder="İsim, telefon veya plaka ara" /></div><span className="toolbar-count">{customers.length} müşteri · {vehicles.length} araç</span></div>
-    <div className="panel table-panel"><div className="panel-head"><div><h2>Müşteri listesi <span className="count-pill">{customers.length}</span></h2><p>Servisinizde kayıtlı müşteriler</p></div></div>{customers.length ? <div className="table-scroll"><table><thead><tr><th>MÜŞTERİ</th><th>TELEFON</th><th>E-POSTA</th><th>KAYITLI ARAÇLAR</th><th>İŞLEM</th></tr></thead><tbody>{customers.filter(c => !search || `${c.name} ${c.phone} ${c.email}`.toLowerCase().includes(search.toLowerCase())).map(c => <tr key={c.id}><td><div className="person-cell"><div className="person-avatar">{c.name.slice(0, 1)}</div><b>{c.name}</b></div></td><td>{c.phone || '—'}</td><td>{c.email || '—'}</td><td>{vehicles.filter(v => v.customerId === c.id).map(v => v.plate).slice(0, 2).join(', ') || '—'}</td><td><button className="button button-light button-small" onClick={() => setModal(`invite:${c.id}`)}>Portal daveti</button></td></tr>)}</tbody></table></div> : <Empty title="Henüz müşteri kaydı yok" body="İlk müşterinizi ekleyerek servis akışını başlatın." />}{customers.length >= listLimits.customers && <div className="panel-foot"><span>{customers.length} müşteri gösteriliyor</span><button type="button" className="text-button" disabled={loadingData} onClick={() => loadMore('customers')}>{loadingData ? 'Yükleniyor…' : 'Daha fazla yükle'}</button></div>}</div>
+    <div className="panel table-panel"><div className="panel-head"><div><h2>Müşteri listesi <span className="count-pill">{customers.length}</span></h2><p>Servisinizde kayıtlı müşteriler</p></div></div>{customers.length ? <div className="table-scroll"><table><thead><tr><th>MÜŞTERİ</th><th>TELEFON</th><th>E-POSTA</th><th>KAYITLI ARAÇLAR</th><th>İŞLEM</th></tr></thead><tbody>{customers.filter(c => !search || `${c.name} ${c.phone} ${c.email}`.toLowerCase().includes(search.toLowerCase())).map(c => <tr key={c.id}><td><div className="person-cell"><div className="person-avatar">{c.name.slice(0, 1)}</div><b>{c.name}</b></div></td><td>{c.phone || '—'}</td><td>{c.email || '—'}</td><td>{vehicles.filter(v => v.customerId === c.id).map(v => v.plate).slice(0, 2).join(', ') || '—'}</td><td><div className="row-actions">{c.anonymizedAt ? <span className="privacy-badge">Anonimleştirildi</span> : canManagePrivacy && <button className="button button-light button-small" onClick={() => setModal(`invite:${c.id}`)}>Portal daveti</button>}{canManagePrivacy && <button className="button button-light button-small" onClick={() => setModal(`privacy:${c.id}`)}>KVKK</button>}</div></td></tr>)}</tbody></table></div> : <Empty title="Henüz müşteri kaydı yok" body="İlk müşterinizi ekleyerek servis akışını başlatın." />}{customers.length >= listLimits.customers && <div className="panel-foot"><span>{customers.length} müşteri gösteriliyor</span><button type="button" className="text-button" disabled={loadingData} onClick={() => loadMore('customers')}>{loadingData ? 'Yükleniyor…' : 'Daha fazla yükle'}</button></div>}</div>
     <VehicleListPanel vehicles={vehicles.filter(v => !search || `${v.plate} ${v.vin} ${v.make} ${v.model}`.toLowerCase().includes(search.toLowerCase()))} onHistory={id => setModal(`history:${id}`)} />
     {modal === 'customer' && <CustomerModal close={() => setModal('')} onSubmit={async payload => { if (await act(() => api('/customers', json(payload)), payload.plate ? 'Müşteri ve araç kaydedildi.' : 'Müşteri kaydedildi.')) setModal('') }} />}
     {modal.startsWith('invite:') && <PortalInviteModal customer={customers.find(c => c.id === modal.slice(7))} vehicles={vehicles.filter(v => v.customerId === modal.slice(7))} close={() => setModal('')} act={act} />}
+    {modal.startsWith('privacy:') && <CustomerPrivacyModal customer={customers.find(c => c.id === modal.slice('privacy:'.length))} close={() => setModal('')} act={act} />}
     {modal.startsWith('history:') && <SharedHistoryModal vehicle={vehicles.find(v => v.id === modal.slice('history:'.length))} close={() => setModal('')} />}
   </>
 
@@ -1980,6 +1993,53 @@ function CustomerModal({ close, onSubmit }: { close: () => void; onSubmit: (payl
     <div className="inline-note"><span>i</span> Plaka boş bırakılırsa yalnızca müşteri kartı oluşturulur. Plaka girildiğinde araç, aynı plaka daha önce kaydedilmişse mevcut kayıtla eşleştirilir.</div>
     <div className="modal-actions"><button type="button" className="button button-light" onClick={close}>Vazgeç</button><button className="button button-primary">Müşteriyi kaydet</button></div>
   </form></Modal>
+}
+function CustomerPrivacyModal({ customer, close, act }: { customer: any; close: () => void; act: Act }) {
+  const [reason, setReason] = useState('')
+  const [confirmed, setConfirmed] = useState(false)
+  const [confirmation, setConfirmation] = useState('')
+  const [busy, setBusy] = useState(false)
+  if (!customer) return null
+  const anonymized = Boolean(customer.anonymizedAt)
+  const canAnonymize = !anonymized && !busy && reason.trim().length >= 10 && confirmed && confirmation.trim() === 'ANONİMLEŞTİR'
+  const download = async () => {
+    setBusy(true)
+    await act(async () => {
+      const data = await api(`/customers/${customer.id}/privacy/export`)
+      downloadJsonFile(`kvkk-veri-ozeti-${customer.id}.json`, data)
+    }, 'KVKK veri özeti indirildi.')
+    setBusy(false)
+  }
+  const anonymize = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (!canAnonymize) return
+    setBusy(true)
+    const saved = await act(
+      () => api(`/customers/${customer.id}/privacy/anonymize`, json({ reason: reason.trim(), confirmation: confirmation.trim() })),
+      'Müşteri verileri anonimleştirildi. Yasal saklama kapsamındaki kayıtlar korunuyor.')
+    setBusy(false)
+    if (saved) close()
+  }
+  return <Modal title="KVKK veri işlemleri" close={close} wide><div className="modal-form privacy-modal">
+    <div className="privacy-summary">
+      <div><span className="eyebrow text-eyebrow">VERİ SAHİBİ</span><b>{customer.name}</b><small>{[customer.email, customer.phone].filter(Boolean).join(' · ') || 'İletişim bilgisi yok'}</small></div>
+      {anonymized && <span className="privacy-badge">Anonimleştirildi</span>}
+    </div>
+    <section className="privacy-section">
+      <h4>Veri özetini indir</h4>
+      <p>Müşteri kartı, bağlı araçlar, iş emirleri, randevular, portal davetleri, belge listesi ve denetim kayıtları JSON olarak indirilir. Belge dosyaları arşive eklenmez; kayıtlı belgeleri iş emri ekranından indirebilirsiniz.</p>
+      <button type="button" className="button button-light" disabled={busy} onClick={() => void download()}>{busy ? 'Hazırlanıyor…' : 'Veri özetini indir (JSON)'}</button>
+    </section>
+    <div className="inline-note"><span>i</span><div><b>Yasal saklama:</b> İş emirleri, kasa/finans kayıtları, servis belgeleri ve denetim kayıtları 10 yıl saklanır. Araç kaydı işletmeler arası ortak olduğu için silinmez. Yedek kopyalar en geç 90 gün içinde temizlenir.</div></div>
+    {anonymized ? <section className="privacy-section privacy-done"><h4>Anonimleştirme tamamlandı</h4><p>Bu müşteri {date(customer.anonymizedAt)} tarihinde anonimleştirildi. İş emri, finans ve belge kayıtları yasal saklama kapsamında korunuyor; portal erişimi kapatıldı.</p></section> : <form className="privacy-danger" onSubmit={e => void anonymize(e)}>
+      <div className="privacy-danger-head"><div><b>Müşteriyi anonimleştir</b><small>Ad, telefon, e-posta, not ve portal davetleri silinir; serbest metinlerdeki kimlik bilgileri gizlenir. İşlem geri alınamaz.</small></div><span>Geri alınamaz</span></div>
+      <label>Talep gerekçesi<textarea value={reason} onChange={e => setReason(e.target.value)} rows={3} minLength={10} maxLength={1000} required placeholder="Örn. Veri sahibi 10.12.2026 tarihli e-posta ile silme talebinde bulundu." /></label>
+      <label className="checkbox-field"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} /><span>Yasal saklama kapsamındaki kayıtların korunacağını ve işlemin geri alınamayacağını anladım.</span></label>
+      <label>Onaylamak için <b>ANONİMLEŞTİR</b> yazın<input value={confirmation} onChange={e => setConfirmation(e.target.value)} autoComplete="off" placeholder="ANONİMLEŞTİR" /></label>
+      <button type="submit" className="button button-danger" disabled={!canAnonymize}>{busy ? 'İşleniyor…' : 'Müşteriyi anonimleştir'}</button>
+    </form>}
+    <div className="modal-actions"><button type="button" className="button button-light" onClick={close}>Kapat</button></div>
+  </div></Modal>
 }
 function PortalInviteModal({ customer, vehicles, close, act }: { customer: any; vehicles: any[]; close: () => void; act: Act }) {
   const [invite, setInvite] = useState<any>(null)
