@@ -645,7 +645,7 @@ function DocumentUploader({ orderId, phase, act, onUploaded }: { orderId: string
         : <select name="category"><option value="VehiclePhoto">Araç fotoğrafı</option><option value="Estimate">Teklif</option><option value="Report">Servis raporu</option><option value="Other">Diğer</option></select>}
     </label>
     <label className="upload-share"><input type="checkbox" name="sharedWithOwner" /> <span>Araç sahibi görsün</span></label>
-    <button className="button button-primary upload-submit" disabled={busy || !file}>{busy ? 'Yükleniyor…' : 'Yükle'}</button>
+    <button className="button button-primary upload-submit" disabled={busy || !file?.size}>{busy ? 'Yükleniyor…' : 'Yükle'}</button>
   </form>
 }
 function ComingSoon({ children, label = 'Yakında', className = '' }: { children: ReactNode; label?: string; className?: string }) {
@@ -1476,6 +1476,7 @@ function InstantIntakeModal({ close, act, onCreated, vehicles, customers }: { cl
       </div>
       <div className="inline-note"><span>i</span> Bağlantıyı SMS, e-posta veya yazdırarak güvenli bir kanaldan iletin. Aynı bağlantıyı iş emri detayından yeniden oluşturabilirsiniz.</div>
     </> : <div className="inline-note"><span>i</span> Bu kabulde araç sahibi bağlantısı oluşturulmadı. İş emri detayından daha sonra oluşturabilirsiniz.</div>}
+    {error && <div className="form-error" role="alert">{error}</div>}
     <div className="modal-actions"><button type="button" className="button button-light" onClick={() => { setResult(null); setError(''); setPlate(''); setShowDetails(false); setFormKey(key => key + 1) }}>Yeni hızlı kabul</button><button type="button" className="button button-primary" onClick={close}>İş emirlerine dön</button></div>
   </div></Modal>
   return <Modal title="Plaka ile hızlı kabul" close={close} wide><form key={formKey} className="modal-form" onSubmit={e => void submit(e)}>
@@ -1910,9 +1911,10 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, tec
   const beforeDocuments = documents.filter((document: any) => !String(document.category || '').startsWith('AfterService'))
   const afterDocuments = documents.filter((document: any) => String(document.category || '').startsWith('AfterService'))
   const isReceived = order.status === 'Received'
+  const isCancelled = order.status === 'Cancelled'
   const diagnosisCount = (order.diagnoses?.length || 0) + (order.activities?.length || 0)
-  const showDiagnosis = !isReceived || diagnosisCount > 0
-  const showLines = !isReceived || order.lines.length > 0
+  const showDiagnosis = diagnosisCount > 0 || (!isReceived && !isCancelled)
+  const showLines = order.lines.length > 0 || (!isReceived && !isCancelled)
   const showAfterDocuments = ['QualityCheck', 'Completed', 'Delivered'].includes(order.status)
   const showChangeHistory = order.changeHistory?.length > 0
   const documentRows = (items: any[]) => <div className="doc-list">{items.map((document: any) => <div className="doc-row" key={document.id}><span className="doc-icon">{document.contentType.startsWith('image/') ? '▧' : '▤'}</span><b>{document.fileName}</b><small>{documentCategoryLabels[document.category] || document.category} · {(document.sizeBytes / 1024).toFixed(0)} KB</small>{document.sharedWithOwner && <span className="shared-tag">Araç sahibiyle paylaşılıyor</span>}<a href={`/api/v1/work-orders/${order.id}/documents/${document.id}`} target="_blank">Aç ↗</a></div>)}</div>
@@ -2201,7 +2203,7 @@ function OrderDetailModal({ order, close, changeStatus, act, session, parts, tec
     {showDiagnosis && <DetailSection title="Arıza tespiti ve servis günlüğü" subtitle="Kontroller, yapılan işlemler ve değişen parçalar" icon={<ClipboardList size={16} />} badge={`${diagnosisCount} kayıt`} defaultOpen={['Diagnosis', 'InProgress'].includes(order.status)}>
       <WorkOrderServiceLog order={order} canDiagnose={['Owner', 'Manager', 'Technician'].includes(session.membershipRole || '')} canUseInventory={canUseInventory} parts={parts} onPartUsed={onPartUsed} onOrderUpdated={onOrderUpdated} />
     </DetailSection>}
-    {showLines && <DetailSection title="İş kalemleri ve tutar" subtitle={`${order.lines.length} kalem · birden fazla parça ekleyebilirsiniz`} icon={<Wrench size={16} />} badge={`${order.lines.length} kalem`} defaultOpen={!isReceived}>
+    {showLines && <DetailSection title="İş kalemleri ve tutar" subtitle={`${order.lines.length} kalem · birden fazla parça ekleyebilirsiniz`} icon={<Wrench size={16} />} badge={`${order.lines.length} kalem`} defaultOpen={!isReceived && !isCancelled}>
       <div className="line-list line-list-v2">{order.lines.map((l: any) => editingLineId === l.id
         ? <form className="line-add-form line-edit-form" key={l.id} onSubmit={e => void saveLine(e, l)}>
             <div className="line-edit-head"><span className={`line-type line-type-${editType.toLowerCase()}`}>{editType === 'Labor' ? 'İşçilik' : 'Parça'}</span><b>Kalemi düzenle</b></div>
