@@ -147,6 +147,8 @@ public sealed class VehicleOwnership
     public DateTimeOffset ValidFrom { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? ValidTo { get; set; }
     public string VerificationSource { get; set; } = "ShopInvite";
+    /// <summary>Owner-chosen alias for the vehicle, shown only in their portal.</summary>
+    public string? Nickname { get; set; }
 }
 
 public sealed class PortalInvite : TenantEntity

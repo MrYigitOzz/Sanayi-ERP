@@ -38,6 +38,12 @@ export default defineConfig({
       use: { ...browser, storageState: 'e2e/.auth/owner.json' },
     },
     {
+      name: 'operations',
+      testMatch: /operations\.spec\.ts/,
+      dependencies: ['setup'],
+      use: { ...browser, storageState: 'e2e/.auth/owner.json' },
+    },
+    {
       name: 'technician',
       testMatch: /technician\.spec\.ts/,
       dependencies: ['setup'],

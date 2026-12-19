@@ -25,8 +25,19 @@ public static class PortalEndpoints
                                   join v in db.Vehicles.AsNoTracking() on o.VehicleId equals v.Id
                                   where o.UserId == userId && o.ValidTo == null
                                   orderby v.Plate
-                                  select new { v.Id, v.Plate, v.Vin, v.Make, v.Model, v.ModelYear, o.ValidFrom }).ToListAsync();
+                                  select new { v.Id, v.Plate, v.Vin, v.Make, v.Model, v.ModelYear, o.ValidFrom, o.Nickname }).ToListAsync();
             return Results.Ok(vehicles);
+        });
+
+        portal.MapPatch("/vehicles/{vehicleId:guid}", async (Guid vehicleId, VehicleNicknameRequest request, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var nickname = string.IsNullOrWhiteSpace(request.Nickname) ? null : request.Nickname.Trim();
+            if ((nickname?.Length ?? 0) > 60) return Results.BadRequest(new { message = "Takma ad en fazla 60 karakter olabilir." });
+            var ownership = await db.VehicleOwnerships.SingleOrDefaultAsync(x => x.VehicleId == vehicleId && x.UserId == UserId(user) && x.ValidTo == null);
+            if (ownership is null) return Results.NotFound();
+            ownership.Nickname = nickname;
+            await db.SaveChangesAsync();
+            return Results.Ok(new { vehicleId, nickname });
         });
 
         portal.MapGet("/work-orders", async (ClaimsPrincipal user, AppDbContext db) =>
@@ -244,8 +255,38 @@ public static class PortalEndpoints
                               join business in db.Businesses.AsNoTracking() on appointment.TenantId equals business.Id
                               where (customer.Email ?? "").ToLower() == email && ownedIds.Contains(appointment.VehicleId)
                               orderby appointment.StartsAt descending
-                              select new { appointment.Id, shop = business.Name, vehicle.Plate, appointment.StartsAt, appointment.Reason, appointment.Status }).Take(100).ToListAsync();
+                              select new { appointment.Id, shop = business.Name, shopSlug = business.Slug, vehicle.Plate, appointment.VehicleId, appointment.StartsAt, appointment.Reason, appointment.Status, appointment.WorkOrderId }).Take(100).ToListAsync();
             return Results.Ok(rows);
+        });
+
+        portal.MapPost("/appointments/{id:guid}/cancel", async (Guid id, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var (appointment, error) = await FindOwnedAppointmentAsync(id, user, db);
+            if (error is not null) return error;
+            if (appointment!.WorkOrderId is not null) return Results.Conflict(new { message = "İş emrine dönüşmüş randevu iptal edilemez." });
+            if (appointment.Status is not ("Scheduled" or "Arrived")) return Results.Conflict(new { message = "Bu randevu artık iptal edilemez." });
+            appointment.Status = "Cancelled";
+            await db.SaveChangesAsync();
+            return Results.Ok(new { appointment.Id, appointment.Status });
+        });
+
+        portal.MapPost("/appointments/{id:guid}/reschedule", async (Guid id, PortalRescheduleRequest request, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            if (request.StartsAt <= DateTimeOffset.UtcNow) return Results.BadRequest(new { message = "Gelecekte bir randevu zamanı seçin." });
+            var (appointment, error) = await FindOwnedAppointmentAsync(id, user, db);
+            if (error is not null) return error;
+            if (appointment!.WorkOrderId is not null) return Results.Conflict(new { message = "İş emrine dönüşmüş randevu ertelenemez." });
+            if (appointment.Status != "Scheduled") return Results.Conflict(new { message = "Yalnızca onaylı randevu ertelenebilir." });
+            if (request.StartsAt.ToUniversalTime() == appointment.StartsAt.ToUniversalTime())
+                return Results.Ok(new { appointment.Id, appointment.StartsAt, appointment.Status });
+            var business = await db.Businesses.AsNoTracking().SingleOrDefaultAsync(x => x.Id == appointment.TenantId);
+            if (business is null) return Results.NotFound();
+            var check = await AppointmentAvailability.CheckAsync(db, business.Id, business, request.StartsAt, appointment.VehicleId);
+            if (!check.Available)
+                return Results.Conflict(new { code = "appointment_slot_full", message = AppointmentAvailability.AlternativeMessage(check.Alternatives), alternatives = check.Alternatives });
+            appointment.StartsAt = check.Slot!.StartsAt;
+            await db.SaveChangesAsync();
+            return Results.Ok(new { appointment.Id, appointment.StartsAt, appointment.Status });
         });
 
         portal.MapPost("/work-orders/{id:guid}/approval", async (Guid id, WorkOrderApprovalRequest request, ClaimsPrincipal user, AppDbContext db) =>
@@ -269,9 +310,24 @@ public static class PortalEndpoints
     }
 
     private static Guid UserId(ClaimsPrincipal user) => Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    private static async Task<(Appointment? Appointment, IResult? Error)> FindOwnedAppointmentAsync(Guid id, ClaimsPrincipal user, AppDbContext db)
+    {
+        var appointment = await db.Appointments.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.Id == id);
+        if (appointment is null) return (null, Results.NotFound());
+        if (!await db.VehicleOwnerships.AnyAsync(x => x.VehicleId == appointment.VehicleId && x.UserId == UserId(user) && x.ValidTo == null))
+            return (null, Results.NotFound());
+        var email = user.FindFirstValue(ClaimTypes.Email) ?? "";
+        var customer = await db.Customers.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.TenantId == appointment.TenantId && x.Id == appointment.CustomerId);
+        if (customer is null || !string.Equals(customer.Email, email, StringComparison.OrdinalIgnoreCase))
+            return (null, Results.NotFound());
+        return (appointment, null);
+    }
 }
 
 public sealed record PortalClaimRequest(string Token);
 public sealed record HistoryGrantRequest(Guid VehicleId, string ShopSlug, DateTimeOffset? ExpiresAt, bool IncludeDocuments = false);
 public sealed record PortalAppointmentRequest(Guid VehicleId, string ShopSlug, DateTimeOffset StartsAt, string Reason);
 public sealed record WorkOrderApprovalRequest(bool Approved, string? Note);
+public sealed record VehicleNicknameRequest(string? Nickname);
+public sealed record PortalRescheduleRequest(DateTimeOffset StartsAt);

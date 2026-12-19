@@ -43,7 +43,7 @@ Yerel `.env` dosyasında `ASPNETCORE_ENVIRONMENT=Development` bırakılabilir. T
 
 ### Uçtan uca testler (Playwright)
 
-Playwright testleri giriş/MFA, toplu veri aktarımı ve plaka ile iş emri açma akışlarını gerçek API ve PostgreSQL üzerinde çalıştırır. Deterministik test kiracısı yalnızca `E2E_SEED=1` **ve** `ASPNETCORE_ENVIRONMENT=Development` olduğunda oluşturulur; üretim ortamında bayrak yanlışlıkla açılsa bile seed çalışmaz.
+Playwright testleri giriş/MFA, toplu veri aktarımı, plaka ile iş emri açma, genel arama (Ctrl+K), iş emri sekmeleri ve kalem ekleme, firma müşteri kartı, bildirim ayarları ve gün sonu akışlarını gerçek API ve PostgreSQL üzerinde çalıştırır. Deterministik test kiracısı yalnızca `E2E_SEED=1` **ve** `ASPNETCORE_ENVIRONMENT=Development` olduğunda oluşturulur; üretim ortamında bayrak yanlışlıkla açılsa bile seed çalışmaz.
 
 ```bash
 # Git Bash / WSL: test kiracısını açar, testleri çalıştırır, API'yi seed kapalı halde yeniden başlatır
@@ -183,6 +183,7 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 - Parolalar ASP.NET `PasswordHasher` ile hash'lenir. Kurtarılabilir `AccountPasswordSecret` kasası varsayılan olarak **kapalıdır** (`ALLOW_PASSWORD_REVEAL=false`); açıkken ASP.NET Data Protection anahtarlarıyla şifrelenir. Kapalıyken yeni parolalar yalnızca hash'lenir ve parola değişiminde eski kasa kaydı silinir.
 - Parola sıfırlama her kurulumda platform panelinden yapılır ve `AuditEvent` olarak kaydedilir. Parola görüntüleme yalnızca `ALLOW_PASSWORD_REVEAL=true` iken kullanılabilir.
 - Sıfırlama `SessionStamp` değerini yeniler; kullanıcının açık oturumları sonraki istekte kapanır.
+- Kullanıcılar Hesap ayarlarından kendi parolalarını değiştirebilir (`POST /auth/password`): mevcut parola doğrulanır, tüm oturumlar kapatılır ve yeniden giriş gerekir.
 - Platform sahibi başka bir platform sahibinin parolasını göremez/sıfırlayamaz.
 - Parolalar hiçbir zaman log'a, tarayıcı `localStorage`'ına veya API yanıtı dışındaki bir yere yazılmaz. Geçici parolayı kopyaladıktan sonra güvenli kanaldan iletin.
 - **İki adımlı doğrulama (TOTP):** platform sahibi, işletme sahibi (Owner) ve yönetici (Manager) hesaplarında zorunludur; ilk girişte authenticator kurulumu istenir. 10 adet tek kullanımlık kurtarma kodu üretilir. Kayıp cihazda platform panelinden **MFA sıfırla** kullanılır; işlem denetim kaydına yazılır ve açık oturumları kapatır.
@@ -280,6 +281,7 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 - Bağlantı e-posta ile sınırlandırılabilir. Araç sahibi yeni hesap açabilir veya mevcut hesabıyla giriş yapıp aracı hesabına bağlayabilir.
 - Hesap açıldığında plaka ile hızlı kabulde "Araç Sahibi" olarak oluşturulan müşteri kaydı, hesabın ad soyad ve e-posta bilgileriyle güncellenir; gerçek ad ve firma kayıtları korunur. Daha önce sahiplenilmiş placeholder kayıtlar için veri göçü uygulanır.
 - Sahiplenme sonrası araç, portalda görünür; servis geçmişi için 1/7/30/90 gün veya süresiz paylaşım izni verilebilir, belge paylaşımı ayrıca seçilir.
+- Araç sahibi portalda araçlarına takma ad verebilir, onaylı randevusunu iptal edebilir veya müsait bir saate erteleyebilir.
 - Servis içi notlar, maliyetler ve diğer müşterilerin bilgileri portal DTO'larına dahil edilmez.
 
 ## Yapılandırma

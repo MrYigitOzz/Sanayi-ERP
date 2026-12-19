@@ -191,6 +191,26 @@ public static class AuthEndpoints
             Csrf.Clear(http);
             return Results.NoContent();
         });
+        // Self-service password change: rotates the session stamp (killing every other
+        // session) and signs the current one out so the new password must be used.
+        group.MapPost("/password", async (PasswordChangeRequest request, AppDbContext db, HttpContext http, PasswordVaultService vault, ClaimsPrincipal user, CancellationToken cancellationToken) =>
+        {
+            if (!Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Results.Unauthorized();
+            var account = await db.Users.SingleOrDefaultAsync(x => x.Id == userId, cancellationToken);
+            if (account is null) return Results.Unauthorized();
+            if (Hasher.VerifyHashedPassword(account, account.PasswordHash, request.CurrentPassword) == PasswordVerificationResult.Failed)
+                return Results.BadRequest(new { message = "Mevcut parola doğru değil." });
+            if (request.NewPassword is not { Length: >= 12 })
+                return Results.BadRequest(new { message = "Yeni parola en az 12 karakter olmalı." });
+            if (request.NewPassword == request.CurrentPassword)
+                return Results.BadRequest(new { message = "Yeni parola mevcut paroladan farklı olmalı." });
+            var secret = await db.AccountPasswordSecrets.SingleOrDefaultAsync(x => x.UserId == userId, cancellationToken);
+            AccountProvisioning.SetPassword(account, request.NewPassword, db, vault, userId, secret);
+            await db.SaveChangesAsync(cancellationToken);
+            await http.SignOutAsync("app-cookie");
+            Csrf.Clear(http);
+            return Results.Ok(new { message = "Parola güncellendi. Yeni parolanızla giriş yapın." });
+        }).RequireRateLimiting("auth");
         group.MapMfaEndpoints();
         return group;
     }
@@ -312,3 +332,4 @@ public sealed record LoginRequest(string Email, string Password, string? Mode, s
 public sealed record PortalRegisterRequest(string Email, string Password, string FirstName, string LastName, string InviteToken);
 public sealed record PortalClaimLoginRequest(string Email, string Password, string InviteToken);
 public sealed record TeamRegisterRequest(string Email, string Password, string FirstName, string LastName, string InviteToken);
+public sealed record PasswordChangeRequest(string CurrentPassword, string NewPassword);

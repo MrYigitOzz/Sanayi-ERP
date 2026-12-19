@@ -14,6 +14,8 @@ export function SettingsPage({ isPortal, session, onProfileSaved }: { isPortal: 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
+  const [pwError, setPwError] = useState('')
+  const [pwBusy, setPwBusy] = useState(false)
   const [firstName, setFirstName] = useState('')
   const [lastName, setLastName] = useState('')
   const [businessName, setBusinessName] = useState('')
@@ -48,6 +50,18 @@ export function SettingsPage({ isPortal, session, onProfileSaved }: { isPortal: 
       onProfileSaved(result.displayName); setSaved(true)
     } catch (e) { setError(e instanceof Error ? e.message : 'Bilgiler kaydedilemedi.') } finally { setBusy(false) }
   }
+  const changePassword = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (pwBusy) return
+    const form = new FormData(event.currentTarget)
+    const newPassword = String(form.get('newPassword') || '')
+    if (newPassword !== String(form.get('confirmPassword') || '')) { setPwError('Yeni parolalar eşleşmiyor.'); return }
+    setPwError(''); setPwBusy(true)
+    try {
+      await api('/auth/password', json({ currentPassword: form.get('currentPassword'), newPassword }))
+      window.location.reload()
+    } catch (e) { setPwError(e instanceof Error ? e.message : 'Parola güncellenemedi.'); setPwBusy(false) }
+  }
   return <>
     <PageHeading eyebrow="HESAP VE TERCİHLER" title="Hesap ayarları" description="Profilinizi, işletme iletişim ve adres bilgilerini ve abonelik durumunu görüntüleyin." />
     {loading ? <div className="panel settings-loading">Hesap bilgileri yükleniyor…</div> : error && !profile ? <div className="settings-error">{error}</div> : <div className="settings-layout">
@@ -62,6 +76,16 @@ export function SettingsPage({ isPortal, session, onProfileSaved }: { isPortal: 
       <aside className="panel settings-side"><span className="subtle-label">HESAP ERİŞİMİ</span><h2>{isPortal ? 'Araç sahibi hesabı' : roleLabels[profile?.membershipRole || session.membershipRole || ''] || profile?.membershipRole || session.membershipRole}</h2><p>{profile?.email || session.email}</p>{!isPortal && <><div className="settings-divider" /><span className="subtle-label">ABONELİK</span><h3>{profile?.subscription?.planName || (profile?.subscription?.status === 'Trial' ? 'Deneme sürüyor' : profile?.subscription?.status === 'Active' ? 'Aktif abonelik' : profile?.subscription?.status || 'Abonelik bilgisi yok')}</h3><p>{profile?.subscription ? `${profile.subscription.planName ? `${profile.subscription.planName} · ` : ''}${money(profile.subscription.monthlyPrice)} / ${cycleUnit(profile.subscription.billingCycle)} · ${profile.subscription.billingCycle === 'Yearly' ? 'yıllık yenileme' : 'yenileme her ayın 5’i'}` : 'Paket bilgisi bulunamadı.'}</p>{profile?.subscription?.status === 'Trial' && <small>Deneme bitişi: {date(profile.subscription.trialEndsAt)}</small>}</>}
         <MfaSettingsCard required={session.role === 'PlatformOwner' || ['Owner', 'Manager'].includes(session.membershipRole || '')} />
       </aside>
+      <section className="panel settings-card settings-password-card">
+        <div className="panel-head"><div><h2>Parola değiştir</h2><p>Hesabınızın parolasını güncelleyin. Diğer oturumlar kapatılır ve yeniden giriş yapmanız istenir.</p></div></div>
+        <form onSubmit={e => void changePassword(e)}>
+          <label>Mevcut parola<input name="currentPassword" type="password" required autoComplete="current-password" /></label>
+          <label>Yeni parola<input name="newPassword" type="password" required minLength={12} autoComplete="new-password" placeholder="En az 12 karakter" /></label>
+          <label>Yeni parola (tekrar)<input name="confirmPassword" type="password" required minLength={12} autoComplete="new-password" /></label>
+          {pwError && <div className="form-error">{pwError}</div>}
+          <div className="modal-actions"><button className="button button-primary" disabled={pwBusy}>{pwBusy ? 'Güncelleniyor…' : 'Parolayı güncelle'}</button></div>
+        </form>
+      </section>
     </div>}
   </>
 }
