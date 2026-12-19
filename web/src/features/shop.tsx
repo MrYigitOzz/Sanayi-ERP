@@ -12,6 +12,7 @@ import { ComingSoon, TeamRoleSelect } from '../components/forms'
 import { DataImportPage } from './DataImportPage'
 import { BranchModal, BranchesPanel, MemberBranchesModal } from './branches'
 import { StockTransferModal } from './stockTransfers'
+import { LaborServicesModal } from './laborServices'
 import { SupportPage } from './support'
 import { printCashDayReport } from './cashDayReport'
 import MaintenancePanel from './MaintenancePanel'
@@ -432,7 +433,7 @@ export function ShopPage({ view, refreshKey, act, session, onSession }: { view: 
   </>
 
   if (view === 'inventory') return <>{globalSearch}
-    <PageHeading eyebrow="PARÇA & DEPO" title="Stok yönetimi" description="Parça kartlarını, stok seviyelerini ve hareketleri izleyin." action={<div className="heading-actions"><button className="button button-light" onClick={() => setModal('transfer')}><ArrowLeftRight size={17} /> Transfer</button><button className="button button-light" onClick={() => { setPurchasePrefill(null); setModal('purchase') }}><ClipboardList size={17} /> Satın alma</button><button className="button button-light" onClick={() => setModal('suppliers')}><Users size={17} /> Tedarikçiler</button><button className="button button-light" onClick={() => setModal('receipt')}><ScanLine size={17} /> Mal kabulü</button><button className="button button-primary" onClick={() => setModal('part')}><Plus size={17} /> Parça ekle</button></div>} />
+    <PageHeading eyebrow="PARÇA & DEPO" title="Stok yönetimi" description="Parça kartlarını, stok seviyelerini ve hareketleri izleyin." action={<div className="heading-actions"><button className="button button-light" onClick={() => setModal('labor')}><Wrench size={17} /> İşçilik</button><button className="button button-light" onClick={() => setModal('transfer')}><ArrowLeftRight size={17} /> Transfer</button><button className="button button-light" onClick={() => { setPurchasePrefill(null); setModal('purchase') }}><ClipboardList size={17} /> Satın alma</button><button className="button button-light" onClick={() => setModal('suppliers')}><Users size={17} /> Tedarikçiler</button><button className="button button-light" onClick={() => setModal('receipt')}><ScanLine size={17} /> Mal kabulü</button><button className="button button-primary" onClick={() => setModal('part')}><Plus size={17} /> Parça ekle</button></div>} />
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="stats-grid stats-three"><StatCard label="Toplam parça kartı" value={parts.length} icon="▧" tone="blue" /><StatCard label="Kritik stok" value={parts.filter(p => p.quantityOnHand <= p.reorderLevel).length} icon="◷" tone="amber" /><StatCard label="Depo değeri" value={money(parts.reduce((sum, p) => sum + p.quantityOnHand * p.costPrice, 0))} icon="₺" tone="purple" /></div>
     {canFinance && purchaseItems.length > 0 && <section className="panel purchase-panel">
@@ -455,6 +456,7 @@ export function ShopPage({ view, refreshKey, act, session, onSession }: { view: 
     {modal === 'receipt' && <StockReceiptModal parts={parts} close={() => setModal('')} onSubmit={async payload => { await api('/inventory/receipts', json(payload)); setModal(''); await act(async () => { await load() }, 'Mal kabulü kaydedildi.') }} />}
     {modal === 'purchase' && <PurchaseOrderModal close={() => setModal('')} act={act} parts={parts} suppliers={suppliers} prefill={purchasePrefill} canApprove={['Owner', 'Manager'].includes(session.membershipRole || '')} approvalLimit={Number(session.purchaseApprovalLimit || 0)} isOwner={session.membershipRole === 'Owner'} />}
     {modal === 'transfer' && <StockTransferModal close={() => setModal('')} act={act} parts={parts} branches={branches} currentBranchId={session.branchId || session.defaultBranchId || ''} />}
+    {modal === 'labor' && <LaborServicesModal close={() => setModal('')} act={act} branches={branches} />}
   </>
 
   if (view === 'appointments') return <>{globalSearch}

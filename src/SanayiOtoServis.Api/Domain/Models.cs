@@ -427,6 +427,23 @@ public sealed class BranchPartPrice : TenantEntity
     public decimal SalePrice { get; set; }
 }
 
+/// <summary>Catalog of labor services used by work order lines.</summary>
+public sealed class LaborService : TenantEntity
+{
+    public string Name { get; set; } = "";
+    public decimal DefaultPrice { get; set; }
+    public string? Note { get; set; }
+    public bool IsActive { get; set; } = true;
+}
+
+/// <summary>Optional per-branch labor price; falls back to LaborService.DefaultPrice.</summary>
+public sealed class BranchLaborPrice : TenantEntity
+{
+    public Guid BranchId { get; set; }
+    public Guid LaborServiceId { get; set; }
+    public decimal Price { get; set; }
+}
+
 /// <summary>Stock moved between branches; source is deducted on send, target added on receive.</summary>
 public sealed class StockTransfer : TenantEntity
 {

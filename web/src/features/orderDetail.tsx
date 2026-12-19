@@ -308,6 +308,8 @@ export function OrderDetailModal({ order, close, changeStatus, act, session, par
   const [newLinePrice, setNewLinePrice] = useState('0')
   const [templates, setTemplates] = useState<any[]>([])
   const [selectedTemplate, setSelectedTemplate] = useState('')
+  const [laborServices, setLaborServices] = useState<any[]>([])
+  const [selectedLaborService, setSelectedLaborService] = useState('')
   const [templateBusy, setTemplateBusy] = useState(false)
   const [printing, setPrinting] = useState(false)
   const [printingDoc, setPrintingDoc] = useState('')
@@ -323,13 +325,14 @@ export function OrderDetailModal({ order, close, changeStatus, act, session, par
   useEffect(() => { setTab('work') }, [order.id])
   useEffect(() => {
     let alive = true
-    if (!canAddLine) { setTemplates([]); return () => { alive = false } }
+    if (!canAddLine) { setTemplates([]); setLaborServices([]); return () => { alive = false } }
     void api<any[]>('/work-order-templates').then(rows => { if (alive) setTemplates(rows) }).catch(() => undefined)
+    void api<any[]>('/labor-services').then(rows => { if (alive) setLaborServices(rows.filter(row => row.isActive)) }).catch(() => undefined)
     return () => { alive = false }
   }, [order.id, canAddLine])
   const startLine = (type: 'Part' | 'Labor') => {
     setLineFormType(current => current === type ? '' : type)
-    setNewLinePartId(''); setNewLineDescription(''); setNewLineQuantity('1'); setNewLinePrice('0'); setLineError('')
+    setNewLinePartId(''); setNewLineDescription(''); setNewLineQuantity('1'); setNewLinePrice('0'); setLineError(''); setSelectedLaborService('')
   }
   const pickNewLinePart = (id: string) => {
     setNewLinePartId(id)
@@ -360,7 +363,7 @@ export function OrderDetailModal({ order, close, changeStatus, act, session, par
       onOrderUpdated?.(detail)
     }, 'İş kalemi eklendi.')
     if (saved) {
-      setLineFormType(''); setNewLinePartId(''); setNewLineDescription(''); setNewLineQuantity('1'); setNewLinePrice('0')
+      setLineFormType(''); setNewLinePartId(''); setNewLineDescription(''); setNewLineQuantity('1'); setNewLinePrice('0'); setSelectedLaborService('')
     }
     setLineBusy(false)
   }
@@ -642,6 +645,7 @@ export function OrderDetailModal({ order, close, changeStatus, act, session, par
             <button type="button" className={lineFormType === 'Part' ? 'selected' : ''} onClick={() => setLineFormType('Part')}>Parça</button>
           </div>
           <div className="form-grid">
+            {lineFormType === 'Labor' && laborServices.length > 0 && <label className="span-two">İşçilik hizmeti<select value={selectedLaborService} onChange={e => { const id = e.target.value; setSelectedLaborService(id); const service = laborServices.find(item => item.id === id); if (service) { setNewLineDescription(service.name); setNewLinePrice(String(service.effectivePrice)) } }}><option value="">Katalogdan seçin (isteğe bağlı)</option>{laborServices.map(service => <option key={service.id} value={service.id}>{service.name} · {money(service.effectivePrice)}</option>)}</select></label>}
             {lineFormType === 'Part' && canUseInventory && <label className="span-two">Stoktan parça<select value={newLinePartId} onChange={e => pickNewLinePart(e.target.value)} required><option value="">Parça seçin</option>{parts.map((part: any) => <option key={part.id} value={part.id} disabled={Number(part.quantityOnHand) <= 0}>{partOptionLabel(part)}</option>)}</select></label>}
             <label className="span-two">{lineFormType === 'Part' && !canUseInventory ? 'Parça adı' : 'Açıklama'}<input value={newLineDescription} onChange={e => setNewLineDescription(e.target.value)} required placeholder={lineFormType === 'Part' && !canUseInventory ? 'Örn. Ön fren balatası' : 'Örn. Fren sistemi işçiliği'} /></label>
             <label>Miktar{newLinePart && isPackageUnit(newLinePart.unit) ? ` (${newLinePart.unit})` : ''}<input type="number" min="0.001" step="any" value={newLineQuantity} onChange={e => setNewLineQuantity(e.target.value)} required /></label>

@@ -514,6 +514,7 @@ api.MapPlatformControlsEndpoints();
 api.MapBranchEndpoints();
 api.MapSupportEndpoints();
 api.MapStockTransferEndpoints();
+api.MapLaborServiceEndpoints();
 api.MapAnnouncementEndpoints();
 api.MapRealtimeEndpoints();
 api.MapTeamEndpoints();

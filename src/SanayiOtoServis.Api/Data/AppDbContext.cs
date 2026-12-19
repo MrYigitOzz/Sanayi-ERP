@@ -42,6 +42,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
     public DbSet<StockMovement> StockMovements => Set<StockMovement>();
     public DbSet<BranchStock> BranchStocks => Set<BranchStock>();
     public DbSet<BranchPartPrice> BranchPartPrices => Set<BranchPartPrice>();
+    public DbSet<LaborService> LaborServices => Set<LaborService>();
+    public DbSet<BranchLaborPrice> BranchLaborPrices => Set<BranchLaborPrice>();
     public DbSet<StockTransfer> StockTransfers => Set<StockTransfer>();
     public DbSet<StockTransferLine> StockTransferLines => Set<StockTransferLine>();
     public DbSet<StockReceipt> StockReceipts => Set<StockReceipt>();
@@ -103,6 +105,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
         b.Entity<BranchStock>().Property(x => x.QuantityOnHand).HasPrecision(14, 3);
         b.Entity<BranchPartPrice>().HasIndex(x => new { x.TenantId, x.BranchId, x.PartId }).IsUnique();
         b.Entity<BranchPartPrice>().Property(x => x.SalePrice).HasPrecision(14, 2);
+        b.Entity<LaborService>().HasIndex(x => new { x.TenantId, x.Name }).IsUnique();
+        b.Entity<LaborService>().Property(x => x.DefaultPrice).HasPrecision(14, 2);
+        b.Entity<BranchLaborPrice>().HasIndex(x => new { x.TenantId, x.BranchId, x.LaborServiceId }).IsUnique();
+        b.Entity<BranchLaborPrice>().Property(x => x.Price).HasPrecision(14, 2);
         b.Entity<StockTransfer>().HasIndex(x => new { x.TenantId, x.Number }).IsUnique();
         b.Entity<StockTransferLine>().HasIndex(x => new { x.TenantId, x.TransferId });
         b.Entity<StockTransferLine>().HasOne<StockTransfer>().WithMany(x => x.Lines).HasForeignKey(x => x.TransferId).OnDelete(DeleteBehavior.Cascade);
