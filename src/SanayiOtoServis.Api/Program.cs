@@ -565,6 +565,7 @@ await using (var scope = app.Services.CreateAsyncScope())
     await PlatformOwnerSeeder.SeedAsync(scope.ServiceProvider, app.Configuration, app.Logger);
     await E2eSeed.SeedAsync(scope.ServiceProvider, app.Environment, app.Configuration, app.Logger);
     await PlanCatalog.SeedAndLoadAsync(db);
+    await DemoSeed.SeedAsync(scope.ServiceProvider, app.Environment, app.Configuration, app.Logger);
     await BranchEndpoints.EnsureDefaultBranchesAsync(db);
     await BranchStockLedger.EnsureBackfillAsync(db);
     var maintenanceSettings = await db.PlatformSettings.AsNoTracking().ToDictionaryAsync(x => x.Key, x => x.Value);

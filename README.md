@@ -56,6 +56,26 @@ Playwright testleri giriş/MFA, toplu veri aktarımı, plaka ile iş emri açma,
 - Windows'ta varsayılan olarak kurulu Chrome kullanılır; `E2E_CHANNEL=msedge` ile Edge seçilebilir. CI, Playwright'ın kendi Chromium derlemesini kurar.
 - Rapor: `cd web; npm run e2e:report`.
 
+## Demo hesapları (yerel geliştirme)
+
+`ASPNETCORE_ENVIRONMENT=Development` iken API açılışta üç demo işletmeyi ve bir demo platform yöneticisini otomatik oluşturur (`DEMO_SEED=0` ile kapatılır; Production ortamında yalnızca açıkça `DEMO_SEED=1` verilirse çalışır). Demo abonelikleri ilgili pakette **%100 indirimli (ücret 0)** ve aktiftir; bu yüzden fatura oluşmaz. Parolalar her API açılışında aşağıdaki değerlere döner.
+
+| Paket | İşletme | Kısa ad | E-posta | Parola |
+| --- | --- | --- | --- | --- |
+| Başlangıç (`starter`) | Demo Başlangıç Oto Servis | `demo-starter` | `demo.starter@servis360.test` | `DemoStarter!2026` |
+| Profesyonel (`professional`) | Demo Profesyonel Oto Servis | `demo-professional` | `demo.professional@servis360.test` | `DemoProfessional!2026` |
+| Kurumsal (`enterprise`) | Demo Kurumsal Oto Servis | `demo-enterprise` | `demo.enterprise@servis360.test` | `DemoEnterprise!2026` |
+
+- Ortak adres: **Cumhuriyet Mahallesi İstiklal Caddesi, Gebze / Kocaeli 41400**
+- Telefonlar: `0262 111 11 11` · `0262 222 22 22` · `0262 333 33 33`
+
+**Platform yöneticisi:** `platform.demo@servis360.test` / `DemoPlatform!2026`
+
+- Platform girişi yalnızca localhost/özel ağ üzerinden görünür ve kabul edilir; ilk girişte authenticator (MFA) kurulumu istenir.
+- Demo işletmelerinin kullanıcıları için MFA zorunlu değildir; isteyen Hesap ayarlarından etkinleştirebilir.
+
+> Bu hesaplar yalnızca geliştirme ve demo amaçlıdır. Üretim ortamında `DEMO_SEED` açık bırakılmamalı ve bu parolalar kullanılmamalıdır.
+
 ## Üretim kurulumu (VPS / Docker)
 
 ### 1. Sunucu ve DNS
