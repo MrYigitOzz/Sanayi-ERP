@@ -110,15 +110,27 @@ builder.Services.AddCors(options => options.AddPolicy("client", policy => policy
 var apiRateLimitPerMinute = int.TryParse(builder.Configuration["RATE_LIMIT_API_PER_MINUTE"], out var configuredRateLimit)
     ? Math.Clamp(configuredRateLimit, 10, 10_000)
     : 300;
+// Endpoint-specific policies are not affected by the global API budget above, so
+// each one is configurable separately. The defaults keep production strict; the
+// E2E suite (one IP, many logins/imports) raises them through the environment.
+var authRateLimitPerMinute = int.TryParse(builder.Configuration["RATE_LIMIT_AUTH_PER_MINUTE"], out var configuredAuthRateLimit)
+    ? Math.Clamp(configuredAuthRateLimit, 1, 10_000)
+    : 10;
+var importRateLimitPerMinute = int.TryParse(builder.Configuration["RATE_LIMIT_IMPORT_PER_MINUTE"], out var configuredImportRateLimit)
+    ? Math.Clamp(configuredImportRateLimit, 1, 10_000)
+    : 20;
+var privacyRateLimitPerMinute = int.TryParse(builder.Configuration["RATE_LIMIT_PRIVACY_PER_MINUTE"], out var configuredPrivacyRateLimit)
+    ? Math.Clamp(configuredPrivacyRateLimit, 1, 10_000)
+    : 10;
 builder.Services.AddRateLimiter(options =>
 {
-    options.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = authRateLimitPerMinute, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     // Spreadsheet parsing and bulk writes are intentionally slower than normal API
     // calls; keep a separate budget so an import cannot consume the whole API limit.
-    options.AddPolicy("import", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("import", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = importRateLimitPerMinute, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     // KVKK export/anonymization is a sensitive, low-frequency operation; keep a
     // separate budget so a repeated export cannot exhaust the normal API limit.
-    options.AddPolicy("privacy", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("privacy", context => RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions { PermitLimit = privacyRateLimitPerMinute, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
     // Health probes must not consume the general API budget; a failing database
     // should be visible to the monitor, not hidden behind a 429 from the monitor itself.
     options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>

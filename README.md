@@ -326,7 +326,8 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 | `PLATFORM_LOGIN_LOCAL_ONLY` | `true` iken platform yöneticisi girişi yalnızca loopback/özel ağdan kabul edilir. Varsayılan `true`; yalnızca ek bir erişim kapısı varsa kapatın. |
 | `ALLOW_PASSWORD_REVEAL` | `true` iken platform sahibi kasada saklanan parolayı görüntüleyebilir. Üretimde varsayılan `false`; parola sıfırlama akışını kullanın. |
 | `LOG_FORMAT` | `json` iken API logları JSON olarak yazılır; merkezi toplayıcılar için önerilir. Boşsa okunabilir metin. |
-| `RATE_LIMIT_API_PER_MINUTE` | IP başına genel API istek sınırı (varsayılan 300/dk, 10–10.000). Giriş/MFA için ayrı 10/dk sınırı vardır; health uçları muaftır. |
+| `RATE_LIMIT_API_PER_MINUTE` | IP başına genel API istek sınırı (varsayılan 300/dk, 10–10.000). Health uçları muaftır. |
+| `RATE_LIMIT_AUTH_PER_MINUTE`, `RATE_LIMIT_IMPORT_PER_MINUTE`, `RATE_LIMIT_PRIVACY_PER_MINUTE` | Uca özel sınırlar: giriş/MFA (varsayılan 10/dk), toplu içe aktarma (20/dk) ve KVKK işlemleri (10/dk). Üretim varsayılanlarını koruyun; yalnızca E2E için yükseltin. |
 | `DOCKER_SUBNET` | Compose ağının sabit alt ağı (varsayılan `172.28.0.0/24`). Değiştirirken `FORWARDED_TRUSTED_NETWORKS` de aynı CIDR olmalı; ağ yeniden oluşturulduğu için `docker compose down && docker compose up -d` gerekir. |
 | `FORWARDED_TRUSTED_NETWORKS` | `X-Forwarded-For/Proto` başlıklarına güvenilecek proxy CIDR'leri (virgülle ayrılmış). Varsayılan yalnızca Compose ağıdır; istemci IP spoofing'ini engeller. |
 | `VITE_SHOW_PLATFORM_LOGIN` | Web derlemesinde platform giriş bağlantısını zorla gösterir (`true`) veya gizler (`false`). Boş bırakılırsa yalnızca localhost/özel IP üzerinde görünür. |
