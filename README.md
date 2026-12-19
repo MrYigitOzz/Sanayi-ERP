@@ -184,6 +184,7 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 - Parola sıfırlama her kurulumda platform panelinden yapılır ve `AuditEvent` olarak kaydedilir. Parola görüntüleme yalnızca `ALLOW_PASSWORD_REVEAL=true` iken kullanılabilir.
 - Sıfırlama `SessionStamp` değerini yeniler; kullanıcının açık oturumları sonraki istekte kapanır.
 - Kullanıcılar Hesap ayarlarından kendi parolalarını değiştirebilir (`POST /auth/password`): mevcut parola doğrulanır, tüm oturumlar kapatılır ve yeniden giriş gerekir.
+- Giriş e-postası değişikliği yeni adrese gönderilen onay koduyla tamamlanır (`/auth/email-change`): kod 2 saat geçerlidir, onay sonrası oturum kapatılır ve yeni adresle giriş yapılır.
 - Platform sahibi başka bir platform sahibinin parolasını göremez/sıfırlayamaz.
 - Parolalar hiçbir zaman log'a, tarayıcı `localStorage`'ına veya API yanıtı dışındaki bir yere yazılmaz. Geçici parolayı kopyaladıktan sonra güvenli kanaldan iletin.
 - **İki adımlı doğrulama (TOTP):** platform sahibi, işletme sahibi (Owner) ve yönetici (Manager) hesaplarında zorunludur; ilk girişte authenticator kurulumu istenir. 10 adet tek kullanımlık kurtarma kodu üretilir. Kayıp cihazda platform panelinden **MFA sıfırla** kullanılır; işlem denetim kaydına yazılır ve açık oturumları kapatır.

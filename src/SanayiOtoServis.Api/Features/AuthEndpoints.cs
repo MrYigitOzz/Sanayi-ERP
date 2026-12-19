@@ -211,6 +211,76 @@ public static class AuthEndpoints
             Csrf.Clear(http);
             return Results.Ok(new { message = "Parola güncellendi. Yeni parolanızla giriş yapın." });
         }).RequireRateLimiting("auth");
+        // Sign-in e-mail change: the new address must confirm a short code before it becomes
+        // the account's e-mail, so a typo cannot lock the user out.
+        group.MapPost("/email-change", async (EmailChangeRequest request, AppDbContext db, TenantScope tenant, ClaimsPrincipal user, CancellationToken cancellationToken) =>
+        {
+            if (!Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Results.Unauthorized();
+            var account = await db.Users.SingleOrDefaultAsync(x => x.Id == userId, cancellationToken);
+            if (account is null) return Results.Unauthorized();
+            var newEmail = NormalizeEmail(request.NewEmail ?? "");
+            if (!IsValidEmail(newEmail)) return Results.BadRequest(new { message = "Geçerli bir e-posta adresi girin." });
+            if (string.Equals(newEmail, account.Email, StringComparison.OrdinalIgnoreCase))
+                return Results.BadRequest(new { message = "Yeni e-posta mevcut adresle aynı." });
+            if (await db.Users.IgnoreQueryFilters().AnyAsync(x => x.Email == newEmail && x.Id != userId, cancellationToken))
+                return Results.Conflict(new { message = "Bu e-posta başka bir hesapta kullanılıyor." });
+            if (Hasher.VerifyHashedPassword(account, account.PasswordHash, request.Password) == PasswordVerificationResult.Failed)
+                return Results.BadRequest(new { message = "Parola doğru değil." });
+
+            var code = NewEmailChangeCode();
+            account.PendingEmail = newEmail;
+            account.EmailChangeCodeHash = HashToken(code);
+            account.EmailChangeExpiresAt = DateTimeOffset.UtcNow.AddHours(2);
+            var values = new Dictionary<string, string?> { ["name"] = account.DisplayName, ["email"] = newEmail, ["code"] = code, ["hours"] = "2" };
+            db.EmailOutbox.Add(new EmailOutbox
+            {
+                // Account-level mail is not owned by a tenant; the outbox worker reads every
+                // tenant with IgnoreQueryFilters, so an empty id keeps it tenant-neutral.
+                TenantId = tenant.TenantId ?? Guid.Empty,
+                To = newEmail,
+                IdempotencyKey = $"email-change:{account.Id}:{Guid.NewGuid():N}",
+                Subject = NotificationTemplates.Render(NotificationTemplates.EmailChangeSubject, values),
+                Body = NotificationTemplates.Render(NotificationTemplates.EmailChangeBody, values)
+            });
+            await db.SaveChangesAsync(cancellationToken);
+            return Results.Ok(new { pendingEmail = newEmail, message = "Onay kodu yeni adrese gönderildi." });
+        }).RequireRateLimiting("auth");
+
+        group.MapPost("/email-change/verify", async (EmailChangeVerifyRequest request, AppDbContext db, HttpContext http, ClaimsPrincipal user, CancellationToken cancellationToken) =>
+        {
+            if (!Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Results.Unauthorized();
+            var account = await db.Users.SingleOrDefaultAsync(x => x.Id == userId, cancellationToken);
+            if (account is null) return Results.Unauthorized();
+            if (account.PendingEmail is null || account.EmailChangeCodeHash is null || account.EmailChangeExpiresAt is null)
+                return Results.BadRequest(new { message = "Bekleyen e-posta değişikliği yok." });
+            if (account.EmailChangeExpiresAt < DateTimeOffset.UtcNow)
+                return Results.BadRequest(new { message = "Onay kodunun süresi doldu; yeni kod isteyin." });
+            if (HashToken(NormalizeEmailChangeCode(request.Code)) != account.EmailChangeCodeHash)
+                return Results.BadRequest(new { message = "Onay kodu geçersiz." });
+            if (await db.Users.IgnoreQueryFilters().AnyAsync(x => x.Email == account.PendingEmail && x.Id != account.Id, cancellationToken))
+                return Results.Conflict(new { message = "Bu e-posta başka bir hesapta kullanılıyor." });
+            account.Email = account.PendingEmail;
+            account.PendingEmail = null;
+            account.EmailChangeCodeHash = null;
+            account.EmailChangeExpiresAt = null;
+            account.SessionStamp = Guid.NewGuid().ToString("N");
+            await db.SaveChangesAsync(cancellationToken);
+            await http.SignOutAsync("app-cookie");
+            Csrf.Clear(http);
+            return Results.Ok(new { email = account.Email, message = "E-posta güncellendi. Yeni adresinizle giriş yapın." });
+        }).RequireRateLimiting("auth");
+
+        group.MapPost("/email-change/cancel", async (AppDbContext db, ClaimsPrincipal user, CancellationToken cancellationToken) =>
+        {
+            if (!Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Results.Unauthorized();
+            var account = await db.Users.SingleOrDefaultAsync(x => x.Id == userId, cancellationToken);
+            if (account is null) return Results.Unauthorized();
+            account.PendingEmail = null;
+            account.EmailChangeCodeHash = null;
+            account.EmailChangeExpiresAt = null;
+            await db.SaveChangesAsync(cancellationToken);
+            return Results.Ok(new { message = "Bekleyen e-posta değişikliği iptal edildi." });
+        }).RequireRateLimiting("auth");
         group.MapMfaEndpoints();
         return group;
     }
@@ -325,6 +395,20 @@ public static class AuthEndpoints
         return string.Join('-', new string(chars).Split('-', StringSplitOptions.RemoveEmptyEntries));
     }
     public static string HashToken(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+
+    private static string NewEmailChangeCode()
+    {
+        const string alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        var chars = new char[10];
+        for (var i = 0; i < chars.Length; i++) chars[i] = alphabet[RandomNumberGenerator.GetInt32(alphabet.Length)];
+        return $"{new string(chars, 0, 5)}-{new string(chars, 5, 5)}";
+    }
+
+    private static string NormalizeEmailChangeCode(string? value)
+    {
+        var raw = new string((value ?? "").Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
+        return raw.Length == 10 ? $"{raw[..5]}-{raw[5..]}" : raw;
+    }
 }
 
 public sealed record RegisterRequest(string Email, string Password, string FirstName, string LastName, string BusinessName, string? Slug, string? Phone, string BusinessCity, string BusinessDistrict, string BusinessAddress, string? BusinessPostalCode);
@@ -333,3 +417,5 @@ public sealed record PortalRegisterRequest(string Email, string Password, string
 public sealed record PortalClaimLoginRequest(string Email, string Password, string InviteToken);
 public sealed record TeamRegisterRequest(string Email, string Password, string FirstName, string LastName, string InviteToken);
 public sealed record PasswordChangeRequest(string CurrentPassword, string NewPassword);
+public sealed record EmailChangeRequest(string NewEmail, string Password);
+public sealed record EmailChangeVerifyRequest(string Code);

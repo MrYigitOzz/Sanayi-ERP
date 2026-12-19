@@ -52,6 +52,10 @@ public sealed class UserAccount
     public string? TotpSecretProtected { get; set; }
     public long? LastTotpStep { get; set; }
     public DateTimeOffset? MfaEnabledAt { get; set; }
+    /// <summary>Pending sign-in e-mail change; only applied after the code sent to the new address is confirmed.</summary>
+    public string? PendingEmail { get; set; }
+    public string? EmailChangeCodeHash { get; set; }
+    public DateTimeOffset? EmailChangeExpiresAt { get; set; }
     public int FailedLoginCount { get; set; }
     public DateTimeOffset? LockoutEnd { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;

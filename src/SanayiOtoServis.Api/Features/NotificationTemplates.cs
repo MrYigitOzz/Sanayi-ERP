@@ -35,6 +35,18 @@ public static class NotificationTemplates
         """;
     public const string AppointmentSms = "{shop}: {date} {time} randevunuz var ({plate}). İptal için: {phone}";
 
+    public const string EmailChangeSubject = "Servis360 · giriş e-postası değişikliği";
+    public const string EmailChangeBody = """
+        Merhaba {name},
+
+        Servis360 hesabınızın giriş e-postasını {email} olarak değiştirmek için bir istek aldık.
+
+        Onay kodu: {code}
+
+        Kodu Hesap ayarları → Giriş e-postası bölümüne girin. Kod {hours} saat geçerlidir.
+        Bu isteği siz yapmadıysanız bu e-postayı yok sayın; mevcut e-posta adresiniz değişmez.
+        """;
+
     public static string Render(string template, IReadOnlyDictionary<string, string?> values) =>
         Regex.Replace(template, "\\{(?<key>[a-zA-Z]+)\\}", match =>
             values.TryGetValue(match.Groups["key"].Value, out var value)

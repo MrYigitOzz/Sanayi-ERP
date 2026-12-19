@@ -16,6 +16,10 @@ export function SettingsPage({ isPortal, session, onProfileSaved }: { isPortal: 
   const [saved, setSaved] = useState(false)
   const [pwError, setPwError] = useState('')
   const [pwBusy, setPwBusy] = useState(false)
+  const [emailPending, setEmailPending] = useState('')
+  const [emailError, setEmailError] = useState('')
+  const [emailNotice, setEmailNotice] = useState('')
+  const [emailBusy, setEmailBusy] = useState(false)
   const [firstName, setFirstName] = useState('')
   const [lastName, setLastName] = useState('')
   const [businessName, setBusinessName] = useState('')
@@ -62,13 +66,40 @@ export function SettingsPage({ isPortal, session, onProfileSaved }: { isPortal: 
       window.location.reload()
     } catch (e) { setPwError(e instanceof Error ? e.message : 'Parola güncellenemedi.'); setPwBusy(false) }
   }
+  const requestEmailChange = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (emailBusy) return
+    const form = new FormData(event.currentTarget)
+    setEmailError(''); setEmailNotice(''); setEmailBusy(true)
+    try {
+      const result = await api<any>('/auth/email-change', json({ newEmail: form.get('newEmail'), password: form.get('password') }))
+      setEmailPending(result.pendingEmail)
+      setEmailNotice(result.message || 'Onay kodu yeni adrese gönderildi.')
+    } catch (e) { setEmailError(e instanceof Error ? e.message : 'Değişiklik başlatılamadı.') }
+    finally { setEmailBusy(false) }
+  }
+  const confirmEmailChange = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (emailBusy) return
+    const form = new FormData(event.currentTarget)
+    setEmailError(''); setEmailBusy(true)
+    try {
+      await api('/auth/email-change/verify', json({ code: form.get('code') }))
+      window.location.reload()
+    } catch (e) { setEmailError(e instanceof Error ? e.message : 'Kod doğrulanamadı.'); setEmailBusy(false) }
+  }
+  const cancelEmailChange = async () => {
+    setEmailBusy(true); setEmailError('')
+    try { await api('/auth/email-change/cancel', { method: 'POST' }); setEmailPending(''); setEmailNotice('') }
+    catch (e) { setEmailError(e instanceof Error ? e.message : 'İptal edilemedi.') }
+    finally { setEmailBusy(false) }
+  }
   return <>
     <PageHeading eyebrow="HESAP VE TERCİHLER" title="Hesap ayarları" description="Profilinizi, işletme iletişim ve adres bilgilerini ve abonelik durumunu görüntüleyin." />
     {loading ? <div className="panel settings-loading">Hesap bilgileri yükleniyor…</div> : error && !profile ? <div className="settings-error">{error}</div> : <div className="settings-layout">
       <form className="panel settings-card" onSubmit={save}><div className="panel-head"><div><h2>Profil bilgileri</h2><p>Adınız ve soyadınız iş emirleri ve ekip listelerinde kullanılır.</p></div><div className="settings-avatar">{(firstName || session.displayName).slice(0, 1).toUpperCase() || <UserRound />}</div></div>
         <label>Ad<input value={firstName} onChange={e => setFirstName(e.target.value)} required maxLength={80} /></label>
         <label>Soyad<input value={lastName} onChange={e => setLastName(e.target.value)} required maxLength={80} /></label>
-        <label className="settings-readonly-email" title="E-posta değişikliği yakında kullanıma açılacak">Giriş e-postası<span className="coming-soon-ribbon">Yakında</span><input value={profile?.email || session.email} readOnly aria-disabled="true" /><small>E-posta değişikliği yakında kullanıma açılacak.</small></label>
         {!isPortal && <><div className="settings-section-label">İŞLETME</div><label>İşletme adı<input value={businessName} onChange={e => setBusinessName(e.target.value)} readOnly={!canEditBusiness} maxLength={160} /></label><label>Telefon<input value={phone} onChange={e => setPhone(e.target.value)} readOnly={!canEditBusiness} maxLength={32} placeholder="İşletme telefon numarası" /></label><label>İl<input value={businessCity} onChange={e => setBusinessCity(e.target.value)} readOnly={!canEditBusiness} maxLength={80} placeholder="Örn. İstanbul" /></label><label>İlçe<input value={businessDistrict} onChange={e => setBusinessDistrict(e.target.value)} readOnly={!canEditBusiness} maxLength={80} placeholder="Örn. Esenyurt" /></label><label>Açık adres<input value={businessAddress} onChange={e => setBusinessAddress(e.target.value)} readOnly={!canEditBusiness} maxLength={300} placeholder="Mahalle, sokak, kapı no" /></label><label>Posta kodu <span className="optional">İsteğe bağlı</span><input value={businessPostalCode} onChange={e => setBusinessPostalCode(e.target.value)} readOnly={!canEditBusiness} maxLength={10} placeholder="34510" /></label><label>İşletme kısa adı<input value={profile?.businessSlug || ''} readOnly /></label>{!canEditBusiness && <p className="settings-hint">İşletme bilgilerini yalnızca Owner veya Manager rolü güncelleyebilir.</p>}</>}
         {error && <div className="form-error">{error}</div>}{saved && <div className="settings-saved"><Check size={16} /> Bilgiler kaydedildi.</div>}
         <div className="modal-actions"><button className="button button-primary" disabled={busy}>{busy ? 'Kaydediliyor…' : 'Değişiklikleri kaydet'}</button></div>
@@ -76,6 +107,21 @@ export function SettingsPage({ isPortal, session, onProfileSaved }: { isPortal: 
       <aside className="panel settings-side"><span className="subtle-label">HESAP ERİŞİMİ</span><h2>{isPortal ? 'Araç sahibi hesabı' : roleLabels[profile?.membershipRole || session.membershipRole || ''] || profile?.membershipRole || session.membershipRole}</h2><p>{profile?.email || session.email}</p>{!isPortal && <><div className="settings-divider" /><span className="subtle-label">ABONELİK</span><h3>{profile?.subscription?.planName || (profile?.subscription?.status === 'Trial' ? 'Deneme sürüyor' : profile?.subscription?.status === 'Active' ? 'Aktif abonelik' : profile?.subscription?.status || 'Abonelik bilgisi yok')}</h3><p>{profile?.subscription ? `${profile.subscription.planName ? `${profile.subscription.planName} · ` : ''}${money(profile.subscription.monthlyPrice)} / ${cycleUnit(profile.subscription.billingCycle)} · ${profile.subscription.billingCycle === 'Yearly' ? 'yıllık yenileme' : 'yenileme her ayın 5’i'}` : 'Paket bilgisi bulunamadı.'}</p>{profile?.subscription?.status === 'Trial' && <small>Deneme bitişi: {date(profile.subscription.trialEndsAt)}</small>}</>}
         <MfaSettingsCard required={session.role === 'PlatformOwner' || ['Owner', 'Manager'].includes(session.membershipRole || '')} />
       </aside>
+      <section className="panel settings-card settings-email-card">
+        <div className="panel-head"><div><h2>Giriş e-postası</h2><p>Şu an: {profile?.email || session.email} · Değişiklik yeni adresten onaylanır.</p></div></div>
+        {emailPending ? <form onSubmit={e => void confirmEmailChange(e)}>
+          <div className="inline-note"><span>i</span>{emailPending} adresine onay kodu gönderildi. Kodu girdiğinizde giriş adresiniz değişir ve yeniden giriş yapmanız istenir.</div>
+          <label>Onay kodu<input name="code" required maxLength={11} placeholder="ABCDE-12345" autoComplete="one-time-code" /></label>
+          {emailError && <div className="form-error">{emailError}</div>}
+          <div className="modal-actions"><button type="button" className="button button-light" disabled={emailBusy} onClick={() => void cancelEmailChange()}>Vazgeç</button><button className="button button-primary" disabled={emailBusy}>{emailBusy ? 'Doğrulanıyor…' : 'Değişikliği onayla'}</button></div>
+        </form> : <form onSubmit={e => void requestEmailChange(e)}>
+          {emailNotice && <div className="settings-saved"><Check size={16} /> {emailNotice}</div>}
+          <label>Yeni e-posta<input name="newEmail" type="email" required placeholder="yeni@ornek.com" autoComplete="email" /></label>
+          <label>Mevcut parola<input name="password" type="password" required autoComplete="current-password" /></label>
+          {emailError && <div className="form-error">{emailError}</div>}
+          <div className="modal-actions"><button className="button button-primary" disabled={emailBusy}>{emailBusy ? 'Gönderiliyor…' : 'Doğrulama kodu gönder'}</button></div>
+        </form>}
+      </section>
       <section className="panel settings-card settings-password-card">
         <div className="panel-head"><div><h2>Parola değiştir</h2><p>Hesabınızın parolasını güncelleyin. Diğer oturumlar kapatılır ve yeniden giriş yapmanız istenir.</p></div></div>
         <form onSubmit={e => void changePassword(e)}>

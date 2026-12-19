@@ -1919,3 +1919,6 @@ button.maintenance-row:hover{background:#fbfcfd}
 /* Self-service password card. */
 .settings-password-card{grid-column:1/-1}
 .settings-password-card form{display:flex;flex-direction:column;gap:13px}
+
+.settings-email-card{grid-column:1/-1}
+.settings-email-card form{display:flex;flex-direction:column;gap:13px}
