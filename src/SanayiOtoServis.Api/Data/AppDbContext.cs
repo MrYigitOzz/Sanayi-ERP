@@ -56,6 +56,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
     public DbSet<TenantFeatureOverride> TenantFeatureOverrides => Set<TenantFeatureOverride>();
     public DbSet<PlatformSetting> PlatformSettings => Set<PlatformSetting>();
     public DbSet<SupportTicket> SupportTickets => Set<SupportTicket>();
+    public DbSet<ServiceRating> ServiceRatings => Set<ServiceRating>();
     public DbSet<BillingPeriod> BillingPeriods => Set<BillingPeriod>();
     public DbSet<Invoice> Invoices => Set<Invoice>();
     public DbSet<Payment> Payments => Set<Payment>();
@@ -82,6 +83,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
         b.Entity<PortalInvite>().HasIndex(x => x.TokenHash).IsUnique();
         b.Entity<WorkOrder>().HasIndex(x => new { x.TenantId, x.Number }).IsUnique();
         b.Entity<WorkOrder>().HasIndex(x => new { x.TenantId, x.IntakeIdempotencyKey }).IsUnique().HasFilter("\"IntakeIdempotencyKey\" IS NOT NULL");
+        b.Entity<ServiceRating>().HasIndex(x => new { x.TenantId, x.WorkOrderId }).IsUnique();
         b.Entity<WorkOrderQualityCheckItem>().HasIndex(x => new { x.TenantId, x.WorkOrderId, x.Code }).IsUnique();
         b.Entity<WorkOrderQualityCheckItem>().HasOne<WorkOrder>().WithMany().HasForeignKey(x => x.WorkOrderId).OnDelete(DeleteBehavior.Cascade);
         b.Entity<WorkOrderDiagnosis>().HasIndex(x => new { x.TenantId, x.WorkOrderId, x.CreatedAt });

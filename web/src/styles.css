@@ -2333,3 +2333,28 @@ button.maintenance-row:hover{background:#fbfcfd}
 :root[data-theme="dark"] .branch-price-editor{background:#1b2630;border-color:#2b3742}
 :root[data-theme="dark"] .branch-price-row{color:#b7c3cb}
 :root[data-theme="dark"] .branch-price-row input{background:#121a21;border-color:#42515d;color:#eef3f6}
+
+/* Service ratings. */
+.ratings-panel{margin-bottom:16px}
+.ratings-list{display:flex;flex-direction:column;padding:0 19px 12px}
+.rating-row{display:flex;align-items:flex-start;gap:11px;padding:9px 0;border-top:1px solid #f1f3f5}
+.rating-row:first-child{border-top:0}
+.rating-stars{color:#d9a03a;font-size:13px;letter-spacing:1px;white-space:nowrap}
+.rating-row.rating-low .rating-stars{color:#c96a60}
+.rating-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
+.rating-copy b{font-size:10px;color:#394651}
+.rating-copy small{font-size:8px;color:#929da7}
+.rating-copy p{margin:2px 0 0;font-size:10px;line-height:1.5;color:#61707b}
+.ratings-empty{padding:16px 19px 20px;color:#8b96a0;font-size:11px}
+.portal-rating{display:flex;align-items:center;gap:9px;margin-top:9px;padding:8px 10px;border:1px solid #e6ece8;border-radius:8px;background:#f8fbf9}
+.portal-rating small{font-size:9px;color:#7b8791}
+.portal-rating-cta{display:flex;align-items:center;justify-content:space-between;gap:9px;margin-top:9px;padding:8px 10px;border:1px dashed #dce5e0;border-radius:8px;font-size:10px;color:#61707b}
+.rating-picker{display:flex;flex-direction:column;gap:6px}
+.rating-picker>div{display:flex;gap:4px}
+.rating-star{border:0;background:transparent;font-size:26px;line-height:1;color:#d7dde1;cursor:pointer;padding:0 2px}
+.rating-star.selected{color:#d9a03a}
+:root[data-theme="dark"] .rating-copy b{color:#e0e7eb}
+:root[data-theme="dark"] .rating-copy p{color:#b0bdc5}
+:root[data-theme="dark"] .portal-rating,:root[data-theme="dark"] .portal-rating-cta{background:#18232c;border-color:#2c3943;color:#b0bdc5}
+:root[data-theme="dark"] .rating-star{color:#42515d}
+:root[data-theme="dark"] .rating-star.selected{color:#e0b155}

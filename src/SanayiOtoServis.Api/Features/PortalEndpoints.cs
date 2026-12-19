@@ -367,6 +367,40 @@ public static class PortalEndpoints
             return Results.Ok(items);
         });
 
+        portal.MapPost("/work-orders/{id:guid}/rating", async (Guid id, ServiceRatingRequest request, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var userId = UserId(user);
+            var order = await db.WorkOrders.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.Id == id);
+            if (order is null) return Results.NotFound();
+            if (order.Status != WorkOrderStatus.Delivered) return Results.Conflict(new { message = "Değerlendirme yalnızca teslim edilen işler için yapılabilir." });
+            if (!await db.VehicleOwnerships.AnyAsync(x => x.VehicleId == order.VehicleId && x.UserId == userId && x.ValidTo == null)) return Results.Forbid();
+            if (request.Score is < 1 or > 5) return Results.BadRequest(new { message = "Puan 1–5 arasında olmalıdır." });
+            var comment = string.IsNullOrWhiteSpace(request.Comment) ? null : request.Comment.Trim();
+            if ((comment?.Length ?? 0) > 1000) return Results.BadRequest(new { message = "Yorum en fazla 1000 karakter olabilir." });
+            if (await db.ServiceRatings.IgnoreQueryFilters().AnyAsync(x => x.TenantId == order.TenantId && x.WorkOrderId == id))
+                return Results.Conflict(new { message = "Bu iş için değerlendirme zaten yapıldı." });
+            var rating = new ServiceRating { TenantId = order.TenantId, WorkOrderId = id, CustomerId = order.CustomerId, Score = request.Score, Comment = comment };
+            db.ServiceRatings.Add(rating);
+            db.AuditEvents.Add(new AuditEvent
+            {
+                TenantId = order.TenantId, UserId = userId, EntityType = "WorkOrder", EntityId = id,
+                FieldName = "Rating", AfterValue = $"{request.Score}/5{(comment is null ? "" : " · " + comment)}",
+                Reason = "Araç sahibi servisi değerlendirdi."
+            });
+            await db.SaveChangesAsync();
+            return Results.Created($"/api/v1/portal/ratings/{rating.Id}", new { rating.WorkOrderId, rating.Score, rating.Comment, rating.CreatedAt });
+        });
+
+        portal.MapGet("/ratings", async (ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var userId = UserId(user);
+            var rows = await db.ServiceRatings.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CreatedByUserId == userId)
+                .Select(x => new { x.WorkOrderId, x.Score, x.Comment, x.CreatedAt })
+                .ToListAsync();
+            return Results.Ok(rows);
+        });
+
         portal.MapPost("/work-orders/{id:guid}/approval", async (Guid id, WorkOrderApprovalRequest request, ClaimsPrincipal user, AppDbContext db, RealtimeStream stream) =>
         {
             var userId = UserId(user);
@@ -428,3 +462,4 @@ public sealed record WorkOrderApprovalRequest(bool Approved, string? Note);
 public sealed record VehicleNicknameRequest(string? Nickname);
 public sealed record PortalRescheduleRequest(DateTimeOffset StartsAt);
 public sealed record PortalNotificationPreferencesRequest(bool NotifyEmail, bool NotifySms);
+public sealed record ServiceRatingRequest(int Score, string? Comment = null);

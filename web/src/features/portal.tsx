@@ -50,7 +50,7 @@ export function SharedHistoryDetails({ entry }: { entry: any }) {
 }
 
 export function PortalPage({ view, refreshKey, act }: { view: string; refreshKey: number; act: Act }) {
-  const [vehicles, setVehicles] = useState<any[]>([]); const [history, setHistory] = useState<any[]>([]); const [grants, setGrants] = useState<any[]>([]); const [shops, setShops] = useState<any[]>([]); const [workOrders, setWorkOrders] = useState<any[]>([]); const [appointments, setAppointments] = useState<any[]>([]); const [maintenance, setMaintenance] = useState<any[]>([]); const [maintenanceVehicleId, setMaintenanceVehicleId] = useState(''); const [maintenanceShopSlug, setMaintenanceShopSlug] = useState(''); const [modal, setModal] = useState(''); const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null)
+  const [vehicles, setVehicles] = useState<any[]>([]); const [history, setHistory] = useState<any[]>([]); const [grants, setGrants] = useState<any[]>([]); const [shops, setShops] = useState<any[]>([]); const [workOrders, setWorkOrders] = useState<any[]>([]); const [appointments, setAppointments] = useState<any[]>([]); const [maintenance, setMaintenance] = useState<any[]>([]); const [maintenanceVehicleId, setMaintenanceVehicleId] = useState(''); const [maintenanceShopSlug, setMaintenanceShopSlug] = useState(''); const [ratings, setRatings] = useState<any[]>([]); const [ratingTarget, setRatingTarget] = useState<any>(null); const [modal, setModal] = useState(''); const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null)
   const [loadError, setLoadError] = useState(''); const [loadingData, setLoadingData] = useState(false)
   const [editingVehicle, setEditingVehicle] = useState<any>(null)
   const [nicknameDraft, setNicknameDraft] = useState('')
@@ -69,10 +69,10 @@ export function PortalPage({ view, refreshKey, act }: { view: string; refreshKey
       else failures.push(label)
     }
     try {
-      const results = await Promise.allSettled([api('/portal/vehicles'), api('/portal/history'), api('/portal/history-grants'), api('/portal/shops'), api('/portal/work-orders'), api('/portal/appointments'), api('/portal/maintenance')])
+      const results = await Promise.allSettled([api('/portal/vehicles'), api('/portal/history'), api('/portal/history-grants'), api('/portal/shops'), api('/portal/work-orders'), api('/portal/appointments'), api('/portal/maintenance'), api('/portal/ratings')])
       record(results[0], 'araçlar', setVehicles); record(results[1], 'servis geçmişi', setHistory); record(results[2], 'erişim izinleri', setGrants)
       record(results[3], 'servis listesi', setShops); record(results[4], 'iş emirleri', setWorkOrders); record(results[5], 'randevular', setAppointments)
-      record(results[6], 'yaklaşan bakımlar', setMaintenance)
+      record(results[6], 'yaklaşan bakımlar', setMaintenance); record(results[7], 'değerlendirmeler', setRatings)
     } catch (error) {
       failures.push(error instanceof Error ? error.message : 'Portal bilgileri yüklenemedi.')
     } finally {
@@ -130,11 +130,12 @@ export function PortalPage({ view, refreshKey, act }: { view: string; refreshKey
     {activeOrders.length ? <div className="portal-order-grid">{activeOrders.map(o => <PortalOrderCard key={o.id} order={o} act={act} reload={load} />)}</div> : <div className="panel"><Empty title="Aktif servis işi yok" body="Aracınız servise alındığında güncel durum burada görünür." /></div>}
     {deliveredOrders.length > 0 && <section className="portal-delivered-section">
       <div className="portal-section-head"><div><span className="subtle-label">TESLİM EDİLENLER</span><h2>Geçmişe taşınan işler</h2><p>Teslim edilen iş emirleri 90 gün boyunca burada kalır.</p></div><button type="button" className="text-button" onClick={() => { window.location.hash = 'portal-history' }}>Servis geçmişi <span>→</span></button></div>
-      <div className="portal-order-grid">{deliveredOrders.map(o => <PortalOrderCard key={o.id} order={o} act={act} reload={load} delivered />)}</div>
+      <div className="portal-order-grid">{deliveredOrders.map(o => <PortalOrderCard key={o.id} order={o} act={act} reload={load} delivered rating={ratings.find(rating => rating.workOrderId === o.id)} onRate={() => setRatingTarget(o)} />)}</div>
     </section>}
     <div className="panel table-panel vehicle-list-panel"><div className="panel-head"><div><h2>Randevularım <span className="count-pill">{appointments.length}</span></h2><p>Servislerden istediğiniz araç kabulleri</p></div></div>{appointments.length ? <div className="table-scroll"><table><thead><tr><th>SERVİS</th><th>ARAÇ</th><th>TARİH & SAAT</th><th>NEDEN</th><th>DURUM</th><th>İŞLEM</th></tr></thead><tbody>{appointments.map(a => <tr key={a.id}><td><b>{a.shop}</b></td><td className="mono">{a.plate}</td><td>{date(a.startsAt)}</td><td>{a.reason}</td><td><span className={`stock-state ${a.status === 'Scheduled' ? 'stock-ok' : 'stock-low'}`}><i />{a.status === 'Scheduled' ? 'Onaylandı' : a.status}</span></td><td><div className="row-actions">{a.status === 'Scheduled' && !a.workOrderId && <><button type="button" className="button button-light button-small" onClick={() => { setRescheduleTarget(a); setRescheduleDate(localDateInput(new Date(a.startsAt))); setRescheduleStartsAt('') }}>Ertele</button><button type="button" className="button button-danger-small" onClick={() => setConfirmRequest({ title: 'Randevu iptal edilsin mi?', body: `${a.shop} · ${a.plate} için ${date(a.startsAt)} randevunuz iptal edilecek.`, confirmLabel: 'Randevuyu iptal et', run: async () => { if (await act(() => api(`/portal/appointments/${a.id}/cancel`, { method: 'POST' }), 'Randevu iptal edildi.')) await load() } })}>İptal</button></>}{a.workOrderId && <span className="muted">İş emrinde</span>}</div></td></tr>)}</tbody></table></div> : <Empty title="Henüz randevu yok" body="Bir servise randevu isteyin; durumunu burada takip edebilirsiniz." />}</div>
     <div className="panel table-panel vehicle-list-panel"><div className="panel-head"><div><h2>Kayıtlı araçlar</h2><p>Araç sahibi hesabınıza bağlı araçlar</p></div></div>{vehicles.length ? <div className="table-scroll"><table><thead><tr><th>ARAÇ</th><th>PLAKA</th><th>TAKMA AD</th><th>ŞASİ NO</th><th>HESABA EKLENME</th><th></th></tr></thead><tbody>{vehicles.map(v => <tr key={v.id}><td><b>{v.make} {v.model} {v.modelYear}</b></td><td className="mono">{v.plate}</td><td>{v.nickname || '—'}</td><td>{v.vin || '—'}</td><td>{date(v.validFrom)}</td><td><button type="button" className="button button-light button-small" onClick={() => { setEditingVehicle(v); setNicknameDraft(v.nickname || '') }}>Takma ad</button></td></tr>)}</tbody></table></div> : <Empty title="Hesabınıza bağlı araç yok" body="Servisinizden size bir portal daveti göndermesini isteyin." />}</div>
     {modal === 'portal-appointment' && <PortalAppointmentModal vehicles={vehicles} shops={shops} close={() => setModal('')} act={act} onSaved={() => void load()} initialVehicleId={maintenanceVehicleId} initialShopSlug={maintenanceShopSlug} />}
+    {ratingTarget && <ServiceRatingModal order={ratingTarget} close={() => setRatingTarget(null)} act={act} onSaved={async () => { setRatingTarget(null); await load() }} />}
     {editingVehicle && <Modal title="Araç takma adı" close={() => setEditingVehicle(null)}><form className="modal-form" onSubmit={e => void saveNickname(e)}><div className="part-summary"><b>{editingVehicle.plate}</b><span>Takma ad yalnızca sizin portalınızda görünür.</span></div><label>Takma ad<input value={nicknameDraft} onChange={e => setNicknameDraft(e.target.value)} maxLength={60} placeholder="Örn. Şirket aracı, Kırmızı Clio" /></label><div className="modal-actions"><button type="button" className="button button-light" onClick={() => setEditingVehicle(null)}>Vazgeç</button><button className="button button-primary">Kaydet</button></div></form></Modal>}
     {rescheduleTarget && <Modal title="Randevuyu ertele" close={() => setRescheduleTarget(null)}><form className="modal-form" onSubmit={e => void reschedule(e)}>
       <div className="part-summary"><b>{rescheduleTarget.shop} · {rescheduleTarget.plate}</b><span>Mevcut randevu: {date(rescheduleTarget.startsAt)}</span></div>
@@ -145,7 +146,7 @@ export function PortalPage({ view, refreshKey, act }: { view: string; refreshKey
   </>
 }
 
-export function PortalOrderCard({ order, act, reload, delivered = false }: { order: any; act: Act; reload: () => Promise<void> | void; delivered?: boolean }) {
+export function PortalOrderCard({ order, act, reload, delivered = false, rating, onRate }: { order: any; act: Act; reload: () => Promise<void> | void; delivered?: boolean; rating?: any; onRate?: () => void }) {
   const [note, setNote] = useState('')
   const decide = async (approved: boolean) => {
     if (await act(() => api(`/portal/work-orders/${order.id}/approval`, json({ approved, note: note.trim() || null })), approved ? 'İş emri onaylandı.' : 'Teklif reddedildi.')) await reload()
@@ -159,10 +160,33 @@ export function PortalOrderCard({ order, act, reload, delivered = false }: { ord
     <div className="portal-total"><span>Paylaşılan teklif toplamı</span><b>{money(order.total)}</b></div>
     {order.documents?.map((d: any) => <a className="portal-doc-link" key={d.id} href={d.url} target="_blank" rel="noreferrer">▤ {d.fileName} · Aç</a>)}
     {delivered && <div className="portal-delivered-note"><Check size={15} /><span><b>Geçmişe taşındı</b><small>Teslim tarihi: {date(order.deliveredAt || order.completedAt)}</small></span></div>}
+    {delivered && (rating
+      ? <div className="portal-rating"><span className="rating-stars">{'★'.repeat(rating.score)}{'☆'.repeat(5 - rating.score)}</span><small>{rating.comment || 'Yorum yazılmadı'}</small></div>
+      : onRate && <div className="portal-rating-cta"><span>Bu servisi değerlendirin</span><button type="button" className="button button-light button-small" onClick={onRate}>Puan ver</button></div>)}
     {!delivered && order.status === 'AwaitingApproval' && <>
       <div className="portal-approval-note"><b>Onayınız gerekiyor</b><p>Servis işlem listesini ve toplam tutarı hazırladı. Onaylamadan işleme başlanamaz. Reddederseniz iş emri iptal edilir.</p></div>
       <input className="approval-note-input" value={note} onChange={e => setNote(e.target.value)} placeholder="Onay veya ret notu (isteğe bağlı)" aria-label="Onay notu" />
       <div className="approval-actions"><button className="button button-light" onClick={() => void decide(false)}>Reddet</button><button className="button button-primary" onClick={() => void decide(true)}>İşi onayla ✓</button></div>
     </>}
   </div>
+}
+
+function ServiceRatingModal({ order, close, act, onSaved }: { order: any; close: () => void; act: Act; onSaved: () => Promise<void> | void }) {
+  const [score, setScore] = useState(0)
+  const [comment, setComment] = useState('')
+  const [busy, setBusy] = useState(false)
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!score || busy) return
+    setBusy(true)
+    const saved = await act(() => api(`/portal/work-orders/${order.id}/rating`, json({ score, comment: comment.trim() || null })), 'Değerlendirmeniz için teşekkürler.')
+    setBusy(false)
+    if (saved) await onSaved()
+  }
+  return <Modal title="Servisi değerlendir" close={close}><form className="modal-form" onSubmit={e => void submit(e)}>
+    <div className="part-summary"><b>{order.shop} · {order.number}</b><span>{order.plate}</span></div>
+    <div className="rating-picker"><span className="field-label">Puanınız</span><div>{[1, 2, 3, 4, 5].map(value => <button type="button" key={value} className={`rating-star${value <= score ? ' selected' : ''}`} aria-label={`${value} yıldız`} onClick={() => setScore(value)}>★</button>)}</div></div>
+    <label>Yorum <span className="optional">İsteğe bağlı</span><textarea rows={3} maxLength={1000} value={comment} onChange={e => setComment(e.target.value)} placeholder="İşçilik, iletişim veya süre hakkında düşünceleriniz" /></label>
+    <div className="modal-actions"><button type="button" className="button button-light" onClick={close}>Vazgeç</button><button className="button button-primary" disabled={!score || busy}>{busy ? 'Gönderiliyor…' : 'Değerlendirmeyi gönder'}</button></div>
+  </form></Modal>
 }

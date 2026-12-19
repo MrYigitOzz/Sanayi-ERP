@@ -41,7 +41,27 @@ public static class OperationsEndpoints
                 .Join(db.Customers, a => a.CustomerId, c => c.Id, (a, c) => new { a.Id, a.VehicleId, Name = c.CompanyName ?? (c.LastName == "" ? c.FirstName : c.FirstName + " " + c.LastName), a.StartsAt, a.Reason })
                 .Join(db.Vehicles, a => a.VehicleId, v => v.Id, (a, v) => new { a.Id, a.Name, a.StartsAt, a.Reason, v.Plate }).ToListAsync();
             if (!canViewAppointments) nextAppointments.Clear();
-            return Results.Ok(new { today, openOrders, awaitingApproval = awaiting, completedToday, monthIncome, lowStock, nextAppointments });
+            var ratingScores = await db.ServiceRatings.Select(x => x.Score).ToListAsync();
+            var ratingAverage = ratingScores.Count == 0 ? (double?)null : Math.Round(ratingScores.Average(), 1);
+            return Results.Ok(new { today, openOrders, awaitingApproval = awaiting, completedToday, monthIncome, lowStock, nextAppointments, ratingAverage, ratingCount = ratingScores.Count });
+        });
+
+        // Customer feedback left in the portal after delivery.
+        shop.MapGet("/ratings", async (int? take, AppDbContext db) =>
+        {
+            var joined = from rating in db.ServiceRatings.AsNoTracking()
+                         join order in db.WorkOrders.AsNoTracking() on rating.WorkOrderId equals order.Id
+                         join customer in db.Customers.AsNoTracking() on order.CustomerId equals customer.Id
+                         join vehicle in db.Vehicles.AsNoTracking() on order.VehicleId equals vehicle.Id
+                         orderby rating.CreatedAt descending
+                         select new
+                         {
+                             rating.Id, rating.WorkOrderId, rating.Score, rating.Comment, rating.CreatedAt,
+                             Number = order.Number,
+                             CustomerName = customer.CompanyName ?? ((customer.FirstName + " " + customer.LastName).Trim()),
+                             vehicle.Plate
+                         };
+            return Results.Ok(await joined.Take(Math.Clamp(take ?? 20, 1, 100)).ToListAsync());
         });
 
         shop.MapGet("/inventory", async (string? q, int? skip, int? take, AppDbContext db, TenantScope scope) =>

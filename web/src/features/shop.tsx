@@ -37,6 +37,7 @@ export function ShopPage({ view, refreshKey, act, session, onSession }: { view: 
   const [appointmentView, setAppointmentView] = useState<'agenda' | 'week'>('agenda')
   const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date()))
   const [followUps, setFollowUps] = useState<any[]>([])
+  const [ratings, setRatings] = useState<any[]>([])
   const [quickPlate, setQuickPlate] = useState('')
   const [quickBusy, setQuickBusy] = useState(false)
   const [cash, setCash] = useState<any[]>([])
@@ -93,6 +94,7 @@ export function ShopPage({ view, refreshKey, act, session, onSession }: { view: 
         if (canUseInventory) requests.push(api(`${canFinance ? '/inventory' : '/inventory/catalog'}?take=${listLimits.parts}`))
         if (canUseTeam) requests.push(api('/team/technicians'))
         requests.push(api('/maintenance/follow-ups'))
+        requests.push(api('/ratings?take=6'))
         const results = await Promise.allSettled(requests)
         record(results[0], 'Ana sayfa özeti yüklenemedi.', setDashboard); record(results[1], 'İş emirleri yüklenemedi.', setOrders)
         record(results[2], 'Müşteriler yüklenemedi.', setCustomers); record(results[3], 'Araçlar yüklenemedi.', setVehicles)
@@ -100,6 +102,7 @@ export function ShopPage({ view, refreshKey, act, session, onSession }: { view: 
         if (canUseInventory) record(results[index++], 'Parça listesi yüklenemedi.', setParts); else setParts([])
         if (canUseTeam) record(results[index++], 'Usta listesi yüklenemedi; diğer kayıtlar kullanılabilir.', setTechnicians); else setTechnicians([])
         record(results[index], 'Bakım hatırlatmaları yüklenemedi.', setFollowUps)
+        record(results[index + 1], 'Değerlendirmeler yüklenemedi.', setRatings)
       }
       if (view === 'orders') {
         const orderQuery = new URLSearchParams({ take: String(listLimits.orders) })
@@ -383,6 +386,13 @@ export function ShopPage({ view, refreshKey, act, session, onSession }: { view: 
           <small className="appointment-upsell-note">Başlangıç planında kapalı</small>
         </div>}</div>
     <MaintenancePanel rows={followUps} onOpenOrder={id => void openOrder(id)} />
+    <section className="panel ratings-panel">
+      <div className="panel-head"><div><h2>Müşteri değerlendirmeleri</h2><p>Son geri bildirimler · ortalama {dashboard?.ratingAverage != null ? `${dashboard.ratingAverage} / 5` : 'henüz yok'}{dashboard?.ratingCount ? ` (${dashboard.ratingCount})` : ''}</p></div><span className="count-pill">{ratings.length}</span></div>
+      {ratings.length ? <div className="ratings-list">{ratings.map(rating => <div className={`rating-row rating-${rating.score >= 4 ? 'good' : rating.score >= 3 ? 'mid' : 'low'}`} key={rating.id}>
+        <span className="rating-stars">{'★'.repeat(rating.score)}{'☆'.repeat(5 - rating.score)}</span>
+        <div className="rating-copy"><b>{rating.customerName || 'Müşteri'}{rating.plate ? ` · ${rating.plate}` : ''}</b><small>{rating.number} · {date(rating.createdAt)}</small>{rating.comment && <p>{rating.comment}</p>}</div>
+      </div>)}</div> : <div className="ratings-empty">Henüz değerlendirme yok. Araç sahibi teslim sonrası portalden puan verebilir.</div>}
+    </section>
     <div className="panel quick-panel"><div className="panel-head"><div><h2>Hızlı işlemler</h2><p>Sık kullanılan servis adımları</p></div></div><div className="quick-actions"><button onClick={() => setModal('instant-intake')}><span className="quick-icon quick-blue"><CarFront size={19} /></span><b>Plaka ile hızlı kabul</b><small>Tek alan: plaka. İş emri anında açılır</small></button><button onClick={() => setModal('new-customer')}><span className="quick-icon quick-green"><UserRound size={18} /></span><b>Müşteri ekle</b><small>Müşteri ve araç kartı oluşturun</small></button>{canUseInventory && canFinance && <button onClick={() => setModal('receipt')}><span className="quick-icon quick-purple"><Package size={18} /></span><b>Mal kabulü</b><small>Barkodla stok girişini hızlandırın</small></button>}{canUseAppointments && <button onClick={() => setModal('new-appointment')}><span className="quick-icon quick-orange"><CalendarDays size={18} /></span><b>Randevu planla</b><small>Servis takvimini düzenleyin</small></button>}</div></div>
     {modal === 'new-order' && <QuickIntakeModal close={() => setModal('')} customers={customers} vehicles={vehicles} parts={parts} technicians={technicians} canOverrideMileage={['Owner', 'Manager'].includes(session.membershipRole || '')} canUseInventory={canUseInventory} autoAssignee={session.maxUsers === 1 ? { userId: session.userId, displayName: session.displayName } : null} onSubmit={async (e, key) => { let succeeded = false; await act(async () => { await createOrder(e, key); succeeded = true }, 'Araç kabulü ve iş emri oluşturuldu.'); return succeeded }} />}
     {modal === 'instant-intake' && <InstantIntakeModal close={() => setModal('')} act={act} onCreated={() => void load()} vehicles={vehicles} customers={customers} />}

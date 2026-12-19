@@ -552,6 +552,15 @@ public sealed class ServicePlan
 /// In-app announcement shown to shops. TenantId null means every business;
 /// otherwise only that business sees it. Platform-level, so it is not tenant filtered.
 /// </summary>
+/// <summary>Post-delivery rating left by the vehicle owner in the portal.</summary>
+public sealed class ServiceRating : TenantEntity
+{
+    public Guid WorkOrderId { get; set; }
+    public Guid CustomerId { get; set; }
+    public int Score { get; set; }
+    public string? Comment { get; set; }
+}
+
 public sealed class Announcement
 {
     public Guid Id { get; set; } = Guid.NewGuid();
