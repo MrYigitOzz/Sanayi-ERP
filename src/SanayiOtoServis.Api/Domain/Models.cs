@@ -525,6 +525,19 @@ public sealed class PlatformSetting
     public Guid? UpdatedByUserId { get; set; }
 }
 
+/// <summary>A support request from a shop to the platform team. Priority comes from the plan.</summary>
+public sealed class SupportTicket : TenantEntity
+{
+    public string Subject { get; set; } = "";
+    public string Message { get; set; } = "";
+    public string Status { get; set; } = "Open";
+    public string Priority { get; set; } = "Normal";
+    public string? Response { get; set; }
+    public DateTimeOffset? RespondedAt { get; set; }
+    public Guid? RespondedByUserId { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
 public sealed class Subscription : TenantEntity
 {
     public string PlanCode { get; set; } = "starter";

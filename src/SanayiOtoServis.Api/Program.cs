@@ -496,6 +496,7 @@ api.MapReportsEndpoints();
 api.MapPlatformHealthEndpoints();
 api.MapPlatformControlsEndpoints();
 api.MapBranchEndpoints();
+api.MapSupportEndpoints();
 api.MapAnnouncementEndpoints();
 api.MapTeamEndpoints();
 api.MapPortalEndpoints();

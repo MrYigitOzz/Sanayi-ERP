@@ -2173,3 +2173,38 @@ button.maintenance-row:hover{background:#fbfcfd}
 :root[data-theme="dark"] .branch-card-head b{color:#e0e7eb}
 :root[data-theme="dark"] .branch-chip{background:#25314d;color:#9db2ea}
 :root[data-theme="dark"] .member-branch-list{border-color:#2b3742}
+
+/* Support tickets. */
+.support-card-live{border:0;width:100%;text-align:left;font:inherit;cursor:pointer}
+.support-card-live:hover{background:#eef5f1}
+.support-layout{display:grid;grid-template-columns:minmax(260px,.75fr) minmax(0,1.25fr);gap:16px;align-items:start}
+.support-form-panel .modal-form{padding-top:0}
+.support-form{padding:0 19px 18px}
+.support-ticket-list{display:flex;flex-direction:column;gap:9px;padding:0 19px 18px}
+.support-ticket{border:1px solid #e9edf0;border-radius:9px;padding:10px 12px;display:flex;flex-direction:column;gap:5px;background:#fcfdfd}
+.support-ticket.is-active{border-color:#8fc9a9;background:#f7fbf9}
+.support-ticket-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.support-ticket-head b{font-size:11px;color:#394651}
+.support-ticket>small{font-size:8px;color:#929da7}
+.support-ticket>p{margin:0;font-size:10px;line-height:1.5;color:#61707b;white-space:pre-wrap}
+.support-status{padding:3px 7px;border-radius:8px;font-size:8px;font-weight:700;background:#fff6e5;color:#b58127}
+.support-status.status-inprogress{background:#eef2ff;color:#5573cb}
+.support-status.status-resolved{background:#eaf7ef;color:#21895c}
+.support-priority{padding:3px 7px;border-radius:8px;font-size:8px;font-weight:700;background:#fff0f0;color:#be6565}
+.support-response{border-left:3px solid #9ed8ba;background:#f4faf6;border-radius:0 7px 7px 0;padding:7px 9px;display:flex;flex-direction:column;gap:3px}
+.support-response b{font-size:9px;color:#276b4b}
+.support-response p{margin:0;font-size:10px;line-height:1.5;color:#4a5d53;white-space:pre-wrap}
+.support-response small{font-size:8px;color:#8b96a0}
+.support-ticket-actions{display:flex;justify-content:flex-end}
+.support-reply{border-top:1px dashed #e6ece8;margin-top:5px;padding-top:9px;display:flex;flex-direction:column;gap:8px}
+.support-toolbar{display:flex;align-items:center;gap:8px}
+.support-toolbar select{height:32px;border:1px solid #e2e7eb;border-radius:7px;padding:0 8px;font-size:10px;color:#394751;background:#fff}
+@media(max-width:980px){.support-layout{grid-template-columns:1fr}}
+:root[data-theme="dark"] .support-card-live:hover{background:#203b31}
+:root[data-theme="dark"] .support-ticket{background:#1b2630;border-color:#2b3742}
+:root[data-theme="dark"] .support-ticket.is-active{background:#203b31;border-color:#315442}
+:root[data-theme="dark"] .support-ticket-head b{color:#e0e7eb}
+:root[data-theme="dark"] .support-ticket>p{color:#b0bdc5}
+:root[data-theme="dark"] .support-response{background:#1c3029;border-color:#315442}
+:root[data-theme="dark"] .support-response p{color:#c7d8ce}
+:root[data-theme="dark"] .support-toolbar select{background:#121a21;border-color:#394752;color:#e1e8ec}

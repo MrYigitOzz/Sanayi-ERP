@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useState, type FormEvent, type MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Activity, ClipboardList, CreditCard, Megaphone, Search, Users, Wrench } from 'lucide-react'
+import { Activity, ClipboardList, CreditCard, LifeBuoy, Megaphone, Search, Users, Wrench } from 'lucide-react'
 import { API, api, json } from '../lib/api'
 import { cycleUnit, date, dateOnly, money } from '../lib/format'
 import { jobTitleLabels, planFeatureLabels, roleLabels } from '../lib/labels'
 import type { Act, ConfirmRequest } from '../lib/feedback'
 import type { Session } from '../lib/types'
 import { ConfirmModal, CopyButton, Empty, LoadAlert, Modal, PageHeading, StatCard } from '../components/ui'
+import { SupportTicketsModal } from './support'
 
 export type PlatformPlan = { code: string; name: string; monthlyPrice: number; yearlyPrice: number; description: string; features?: string[]; maxUsers?: number | null }
 export const fallbackPlatformPlans: PlatformPlan[] = [
   { code: 'starter', name: 'Başlangıç', monthlyPrice: 1490, yearlyPrice: 14900, description: 'Tek servis, iş emri ve müşteri yönetimi.', features: ['workOrders', 'customers'], maxUsers: 1 },
   { code: 'professional', name: 'Profesyonel', monthlyPrice: 2990, yearlyPrice: 29900, description: 'Ekip, stok, randevu, finans ve araç sahibi portalı.', features: ['workOrders', 'customers', 'inventory', 'appointments', 'finance', 'team', 'portal'], maxUsers: 10 },
-  { code: 'enterprise', name: 'Kurumsal', monthlyPrice: 5990, yearlyPrice: 59900, description: 'Çoklu şube, gelişmiş raporlar; öncelikli destek yakında.', features: ['workOrders', 'customers', 'inventory', 'appointments', 'finance', 'team', 'portal', 'reports', 'multiBranch', 'prioritySupport'], maxUsers: null },
+  { code: 'enterprise', name: 'Kurumsal', monthlyPrice: 5990, yearlyPrice: 59900, description: 'Çoklu şube, gelişmiş raporlar ve öncelikli destek.', features: ['workOrders', 'customers', 'inventory', 'appointments', 'finance', 'team', 'portal', 'reports', 'multiBranch', 'prioritySupport'], maxUsers: null },
 ]
 
 export function CreateBusinessModal({ close, plans, onCreate }: { close: () => void; plans: PlatformPlan[]; onCreate: (payload: any) => Promise<boolean> }) {
@@ -781,7 +782,7 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
   const clearBusinessFilters = () => { setBusinessQuery(''); setFilterPlan(''); setFilterSubscription(''); setFilterPayment(''); setFilterUsers('') }
 
   return <>
-    <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="İşletme ve hesap yönetimi" description="Yeni işletmeleri siz açarsınız; geçici parolaları güvenli kanaldan iletebilir, gerektiğinde yeniden görüntüleyebilirsiniz." action={<div className="heading-actions"><button className="button button-light" onClick={() => setModal('maintenance')}><Wrench size={17} /> Bakım modu</button><button className="button button-light" onClick={() => setModal('announcements')}><Megaphone size={17} /> Duyurular</button><button className="button button-light" onClick={() => setModal('health')}><Activity size={17} /> Sistem sağlığı</button><button className="button button-light" onClick={() => setModal('plans')}><CreditCard size={17} /> Planlar</button><button className="button button-light" onClick={() => setAuditOpen(open => !open)}><ClipboardList size={17} /> Denetim kaydı</button><button className="button button-light" onClick={() => void loadBusinesses()} disabled={loading}>↻ Yenile</button><button className="button button-primary" onClick={() => { setCredential(null); setModal('business') }}>＋ İşletme oluştur</button></div>} />
+    <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="İşletme ve hesap yönetimi" description="Yeni işletmeleri siz açarsınız; geçici parolaları güvenli kanaldan iletebilir, gerektiğinde yeniden görüntüleyebilirsiniz." action={<div className="heading-actions"><button className="button button-light" onClick={() => setModal('support')}><LifeBuoy size={17} /> Destek talepleri</button><button className="button button-light" onClick={() => setModal('maintenance')}><Wrench size={17} /> Bakım modu</button><button className="button button-light" onClick={() => setModal('announcements')}><Megaphone size={17} /> Duyurular</button><button className="button button-light" onClick={() => setModal('health')}><Activity size={17} /> Sistem sağlığı</button><button className="button button-light" onClick={() => setModal('plans')}><CreditCard size={17} /> Planlar</button><button className="button button-light" onClick={() => setAuditOpen(open => !open)}><ClipboardList size={17} /> Denetim kaydı</button><button className="button button-light" onClick={() => void loadBusinesses()} disabled={loading}>↻ Yenile</button><button className="button button-primary" onClick={() => { setCredential(null); setModal('business') }}>＋ İşletme oluştur</button></div>} />
     {loadError && <div className="form-error" role="alert">{loadError}</div>}
     <div className="stats-grid stats-three">
       <StatCard label="İşletme" value={businesses.length} delta="Platforma bağlı servisler" icon="⌂" tone="blue" />
@@ -863,6 +864,7 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
     {modal === 'health' && <HealthPanelModal close={() => setModal('')} />}
     {modal === 'announcements' && <AnnouncementManagerModal close={() => setModal('')} act={act} businesses={businesses} />}
     {modal === 'maintenance' && <MaintenanceModal close={() => setModal('')} act={act} />}
+    {modal === 'support' && <SupportTicketsModal close={() => setModal('')} act={act} />}
     {menu && createPortal(<>
       <button type="button" className="row-menu-backdrop row-menu-backdrop-fixed" aria-label="Menüyü kapat" onClick={() => setMenu(null)} />
       <div className="row-menu row-menu-fixed" role="menu" style={{ right: menu.right, ...(menu.openUp ? { bottom: menu.bottom } : { top: menu.top }) }}>

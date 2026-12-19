@@ -189,6 +189,12 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 - **Özellik bayrakları:** İşletme bazında plan kapsamını geçersiz kılma (zorla açık/kapalı/plana dön). Plan kapısı, menü ve iç uçlar aynı kararı anında uygular; değişiklik denetim kaydına yazılır.
 - **Bakım modu:** Platform genelinde yazma işlemlerini geçici durdurma (okuma, çıkış, sağlık ve ödeme webhook'u açık; platform yöneticileri muaf). İşletme panosunda açıklama bandı gösterilir; durum `/me` yanıtıyla istemciye iletilir.
 
+## Destek talepleri
+
+- İşletme panelindeki **Destek** sayfasından platform ekibine talep gönderilir (konu + mesaj). Talepler işletmeye özeldir; yanıtlar aynı sayfada görünür.
+- Kurumsal plandaki (`prioritySupport`) talepler **yüksek öncelikli** işaretlenir ve platform konsolunda önce listelenir.
+- Platform sahibi “Destek talepleri” ekranından tüm talepleri durum filtresiyle görür, yanıt yazar ve durumu (Açık / İşlemde / Çözüldü) günceller; her güncelleme denetim kaydına yazılır.
+
 ## Çoklu şube
 
 - Her işletme “Merkez” şubesiyle başlar; Kurumsal planda ek şube açılabilir (platform bayrağıyla başka planlarda da geçici olarak açılabilir).
@@ -330,7 +336,7 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 
 Abonelik ücreti işletme oluşturulurken seçilen planın liste fiyatı ve varsa özel indirimle belirlenir. Plan kataloğu (ad, fiyat, açıklama, özellikler, kullanıcı limiti) platform konsolundan düzenlenebilir; değişiklik anında süreç genelindeki katalog anlık görüntüsüne yansır, ancak mevcut aboneliklerin saklanan dönem fiyatı korunur. Her plan aylık ve yıllık olmak üzere iki dönemde sunulur; yıllık fiyat 10 aylık tutara denk gelir ve tek faturada 12 aylık kullanımı kapsar. Plan yükseltmeleri modül ve kullanıcı erişimini hemen günceller. Plan düşürmeleri ve fatura dönemi değişiklikleri, dönem için satın alınan plan ve fiyatın faturasını değiştirmemek için sunucu tarafında mevcut dönemin sonuna ertelenir; dönem sonuna kadar mevcut plan ve fiyat korunur, yeni plan sonraki dönemden itibaren uygulanır. Planlanan değişiklik abonelik ekranında gösterilir ve dönem sonundan önce iptal edilebilir. İşletmeye tanımlı mutlak aylık indirim korunur, yalnızca plan liste fiyatı değişir. Dönem ücreti 0 olan kayıtlarda deneme sonrasında otomatik ücret üretilmez. Ödeme sağlayıcısı bağlı değilken checkout ucu 503 döner; fatura ve ödeme denemesi kayıtları oluşur.
 
-Plan kapsamı API ve arayüzde birlikte uygulanır: **Başlangıç** iş emri ve müşteri yönetimini, **Profesyonel** buna ek olarak stok, randevu, gelir/gider, ekip ve araç sahibi portalını, **Kurumsal** ise bunlara ek olarak çoklu şubeyi ve gelişmiş raporları içerir. Öncelikli destek henüz geliştirilmedi ve plan ekranlarında “yakında” olarak işaretlenir. Başlangıç en fazla 1, Profesyonel en fazla 10 kullanıcıya izin verir; Kurumsal kullanıcı sınırı yoktur. Planda olmayan bir uç çağrıldığında API `403` döner; menü ve hızlı işlemler de plana göre gizlenir. Platform konsolundaki özellik bayrakları tek işletme için bu kapsamı geçici olarak geçersiz kılabilir.
+Plan kapsamı API ve arayüzde birlikte uygulanır: **Başlangıç** iş emri ve müşteri yönetimini, **Profesyonel** buna ek olarak stok, randevu, gelir/gider, ekip ve araç sahibi portalını, **Kurumsal** ise bunlara ek olarak çoklu şubeyi, gelişmiş raporları ve öncelikli desteği içerir. Başlangıç en fazla 1, Profesyonel en fazla 10 kullanıcıya izin verir; Kurumsal kullanıcı sınırı yoktur. Planda olmayan bir uç çağrıldığında API `403` döner; menü ve hızlı işlemler de plana göre gizlenir. Platform konsolundaki özellik bayrakları tek işletme için bu kapsamı geçici olarak geçersiz kılabilir.
 
 ## Veritabanı ve ölçekleme notları
 

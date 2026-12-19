@@ -1,4 +1,4 @@
-import { Bell, CalendarDays, CarFront, ChartColumn, Check, ClipboardList, CreditCard, Gauge, Package, Settings, Upload, Users, Wallet } from 'lucide-react'
+import { Bell, CalendarDays, CarFront, ChartColumn, Check, ClipboardList, CreditCard, Gauge, LifeBuoy, Package, Settings, Upload, Users, Wallet } from 'lucide-react'
 import type { NavItem, Session } from './types'
 import { planAllows } from './format'
 
@@ -14,6 +14,7 @@ export const shopNav: NavItem[] = [
   { key: 'reports', label: 'Raporlar', icon: <ChartColumn /> },
   { key: 'billing', label: 'Abonelik', icon: <CreditCard />, group: 'HESAP' },
   { key: 'team', label: 'Ekip yönetimi', icon: <Users /> },
+  { key: 'support', label: 'Destek', icon: <LifeBuoy /> },
   { key: 'settings', label: 'Hesap & ayarlar', icon: <Settings /> },
 ]
 export const portalNav: NavItem[] = [

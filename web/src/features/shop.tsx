@@ -10,6 +10,7 @@ import { ConfirmModal, CopyButton, Empty, LoadAlert, Modal, PageHeading, StatCar
 import { ComingSoon, TeamRoleSelect } from '../components/forms'
 import { DataImportPage } from './DataImportPage'
 import { BranchModal, BranchesPanel, MemberBranchesModal } from './branches'
+import { SupportPage } from './support'
 import { printCashDayReport } from './cashDayReport'
 import MaintenancePanel from './MaintenancePanel'
 import GlobalSearch from './GlobalSearch'
@@ -669,6 +670,7 @@ export function ShopPage({ view, refreshKey, act, session, onSession }: { view: 
     {modal.startsWith('member-branches:') && <MemberBranchesModal member={team.find(member => member.userId === modal.slice('member-branches:'.length))} branches={branches} close={() => setModal('')} act={act} onSaved={() => void load()} />}
     {confirmRequest && <ConfirmModal request={confirmRequest} close={() => setConfirmRequest(null)} />}
   </>
+  if (view === 'support') return <>{globalSearch}<SupportPage act={act} /></>
   return <div />
 }
 
