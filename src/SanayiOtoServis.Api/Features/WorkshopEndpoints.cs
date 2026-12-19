@@ -179,7 +179,7 @@ public static class WorkshopEndpoints
         {
             var lines = request.Lines ?? [];
             var subscription = await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(ct);
-            var inventoryEnabled = SubscriptionPlans.HasFeature(subscription?.PlanCode, SubscriptionPlans.Inventory);
+            var inventoryEnabled = scope.HasFeature(subscription?.PlanCode, SubscriptionPlans.Inventory);
             var key = httpRequest.Headers["Idempotency-Key"].FirstOrDefault()?.Trim();
             if (key is { Length: > 120 } || key is { Length: 0 })
                 return Results.BadRequest(new { message = "Idempotency-Key boş olmamalı ve 120 karakteri aşmamalı." });
@@ -502,7 +502,7 @@ public static class WorkshopEndpoints
                 return Results.BadRequest(new { message = "Geçerli kalem türü, açıklama, sıfırdan büyük miktar ve negatif olmayan birim fiyat girin." });
 
             var subscription = await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
-            var inventoryEnabled = SubscriptionPlans.HasFeature(subscription?.PlanCode, SubscriptionPlans.Inventory);
+            var inventoryEnabled = scope.HasFeature(subscription?.PlanCode, SubscriptionPlans.Inventory);
             if (request.Type == WorkLineType.Part && request.PartId is null && inventoryEnabled)
                 return Results.BadRequest(new { message = "Stok takibi açıkken parça satırı için stok kartı seçin." });
             if (request.Type == WorkLineType.Part && request.PartId is not null && !inventoryEnabled)
@@ -584,7 +584,7 @@ public static class WorkshopEndpoints
                 return Results.BadRequest(new { message = "Geçerli kalem türü, açıklama, sıfırdan büyük miktar ve negatif olmayan birim fiyat girin." });
 
             var subscription = await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
-            var inventoryEnabled = SubscriptionPlans.HasFeature(subscription?.PlanCode, SubscriptionPlans.Inventory);
+            var inventoryEnabled = scope.HasFeature(subscription?.PlanCode, SubscriptionPlans.Inventory);
             if (request.Type == WorkLineType.Part && request.PartId is null && inventoryEnabled)
                 return Results.BadRequest(new { message = "Stok takibi açıkken parça satırı için stok kartı seçin." });
             if (request.Type == WorkLineType.Part && request.PartId is not null && !inventoryEnabled)
@@ -904,7 +904,7 @@ public static class WorkshopEndpoints
 
             string? claimToken = null;
             DateTimeOffset? claimExpiresAt = null;
-            if (request.CreateClaimLink != false && SubscriptionPlans.HasFeature(subscription?.PlanCode, SubscriptionPlans.Portal))
+            if (request.CreateClaimLink != false && scope.HasFeature(subscription?.PlanCode, SubscriptionPlans.Portal))
             {
                 claimToken = NewPortalToken();
                 claimExpiresAt = DateTimeOffset.UtcNow.AddDays(7);
@@ -1106,7 +1106,7 @@ public static class WorkshopEndpoints
             return Results.Created($"/api/v1/work-orders/{id}/diagnoses/{diagnosis.Id}", new { diagnosis.Id, diagnosis.VehicleArea, diagnosis.IssueType, diagnosis.Outcome, diagnosis.Note, diagnosis.ShareWithOwner, diagnosis.CreatedAt, diagnosis.CreatedByUserId });
         });
 
-        shop.MapPost("/work-orders/{id:guid}/activities", async (Guid id, WorkOrderActivityRequest request, AppDbContext db) =>
+        shop.MapPost("/work-orders/{id:guid}/activities", async (Guid id, WorkOrderActivityRequest request, AppDbContext db, TenantScope scope) =>
         {
             var order = await db.WorkOrders.SingleOrDefaultAsync(x => x.Id == id);
             if (order is null) return Results.NotFound();
@@ -1118,7 +1118,7 @@ public static class WorkshopEndpoints
             if (request.DueAtMileage < 0) return Results.BadRequest(new { message = "Sonraki bakım kilometresi sıfırdan küçük olamaz." });
             if (type != "PartReplaced" && request.PartId.HasValue) return Results.BadRequest(new { message = "Stok parçası yalnızca “Değişen parça” işlem türünde seçilebilir." });
             var subscription = await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
-            var inventoryEnabled = SubscriptionPlans.HasFeature(subscription?.PlanCode, SubscriptionPlans.Inventory);
+            var inventoryEnabled = scope.HasFeature(subscription?.PlanCode, SubscriptionPlans.Inventory);
             var quantity = type == "PartReplaced" ? request.Quantity ?? 1 : 1;
             if (type == "PartReplaced")
             {

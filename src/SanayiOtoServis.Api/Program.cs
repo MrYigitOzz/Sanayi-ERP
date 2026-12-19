@@ -31,6 +31,7 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<TenantScope>();
 builder.Services.AddSingleton<RequestMetrics>();
 builder.Services.AddSingleton<AnnouncementStream>();
+builder.Services.AddSingleton<MaintenanceState>();
 builder.Services.AddSingleton<IDocumentStorage, LocalPrivateDocumentStorage>();
 builder.Services.AddSingleton<PasswordVaultService>();
 builder.Services.AddSingleton<MfaSecretProtector>();
@@ -248,6 +249,15 @@ app.Use(async (context, next) =>
     tenant.TenantId = Guid.TryParse(tenantClaim, out var tenantId) ? tenantId : null;
     var userClaim = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
     tenant.UserId = Guid.TryParse(userClaim, out var userId) ? userId : null;
+    if (tenant.TenantId is Guid overrideTenant)
+    {
+        var overrideDb = context.RequestServices.GetRequiredService<AppDbContext>();
+        var overrideRows = await overrideDb.TenantFeatureOverrides.AsNoTracking()
+            .Where(x => x.TenantId == overrideTenant)
+            .Select(x => new { x.FeatureCode, x.IsEnabled })
+            .ToListAsync(context.RequestAborted);
+        tenant.FeatureOverrides = overrideRows.ToDictionary(x => x.FeatureCode, x => x.IsEnabled, StringComparer.OrdinalIgnoreCase);
+    }
 
     if (!IsSessionStampExempt(context.Request.Path) && tenant.UserId is Guid activeUser)
     {
@@ -298,6 +308,24 @@ app.Use(async (context, next) =>
     await next();
 });
 app.UseAuthorization();
+// Maintenance mode blocks writes for everyone except platform owners. Reads, auth
+// (so users can always sign out), health probes and the payment webhook stay open.
+app.Use(async (context, next) =>
+{
+    var maintenance = context.RequestServices.GetRequiredService<MaintenanceState>();
+    var isWrite = !HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method) && !HttpMethods.IsOptions(context.Request.Method);
+    if (maintenance.Enabled && isWrite && context.User.Identity?.IsAuthenticated == true
+        && !context.User.HasClaim("platform_owner", "true")
+        && !context.Request.Path.StartsWithSegments("/api/v1/auth")
+        && !context.Request.Path.StartsWithSegments("/api/v1/health")
+        && !context.Request.Path.StartsWithSegments("/api/v1/payments/webhook"))
+    {
+        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        await context.Response.WriteAsJsonAsync(new { message = maintenance.Message ?? "Sistem bakımda. Kısa süre içinde tekrar deneyin." }, context.RequestAborted);
+        return;
+    }
+    await next();
+});
 app.Use(async (context, next) =>
 {
     var path = context.Request.Path.Value ?? "";
@@ -317,11 +345,12 @@ app.Use(async (context, next) =>
         return;
     }
 
-    var tenantId = context.RequestServices.GetRequiredService<TenantScope>().TenantId;
+    var tenantScope = context.RequestServices.GetRequiredService<TenantScope>();
+    var tenantId = tenantScope.TenantId;
     var db = context.RequestServices.GetRequiredService<AppDbContext>();
     var subscription = await db.Subscriptions.IgnoreQueryFilters().Where(x => x.TenantId == tenantId).OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(context.RequestAborted);
 
-    if (requiredFeature is not null && !SubscriptionPlans.HasFeature(subscription?.PlanCode, requiredFeature))
+    if (requiredFeature is not null && !tenantScope.HasFeature(subscription?.PlanCode, requiredFeature))
     {
         var planName = SubscriptionPlans.NameOf(subscription?.PlanCode) ?? "Başlangıç";
         context.Response.StatusCode = StatusCodes.Status403Forbidden;
@@ -371,13 +400,21 @@ api.MapHealthChecks("/health/ready", new Microsoft.AspNetCore.Diagnostics.Health
         });
     }
 }).AllowAnonymous();
-api.MapGet("/me", async (HttpContext context, AppDbContext db) =>
+api.MapGet("/me", async (HttpContext context, AppDbContext db, TenantScope tenant, MaintenanceState maintenance) =>
 {
     var role = context.User.FindFirstValue("app_role");
     Subscription? subscription = null;
     if (role == "Shop" && Guid.TryParse(context.User.FindFirstValue("tenant_id"), out _))
         subscription = await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
     var planCode = role == "Shop" ? subscription?.PlanCode ?? SubscriptionPlans.All[0].Code : null;
+    var planFeatures = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    if (planCode is not null) foreach (var feature in SubscriptionPlans.FeaturesFor(planCode)) planFeatures.Add(feature);
+    if (role == "Shop")
+        foreach (var (feature, enabled) in tenant.FeatureOverrides)
+        {
+            if (enabled) planFeatures.Add(feature);
+            else planFeatures.Remove(feature);
+        }
     return Results.Ok(new
     {
         userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier),
@@ -391,8 +428,10 @@ api.MapGet("/me", async (HttpContext context, AppDbContext db) =>
         planCode,
         planName = SubscriptionPlans.NameOf(planCode),
         billingCycle = subscription?.BillingCycle,
-        planFeatures = planCode is null ? [] : SubscriptionPlans.FeaturesFor(planCode),
-        maxUsers = planCode is null ? null : SubscriptionPlans.MaxUsersFor(planCode)
+        planFeatures,
+        maxUsers = planCode is null ? null : SubscriptionPlans.MaxUsersFor(planCode),
+        maintenanceActive = maintenance.Enabled,
+        maintenanceMessage = maintenance.Message
     });
 }).RequireAuthorization();
 api.MapAuthEndpoints();
@@ -407,6 +446,7 @@ api.MapDataImportEndpoints();
 api.MapOperationsEndpoints();
 api.MapReportsEndpoints();
 api.MapPlatformHealthEndpoints();
+api.MapPlatformControlsEndpoints();
 api.MapAnnouncementEndpoints();
 api.MapTeamEndpoints();
 api.MapPortalEndpoints();
@@ -456,6 +496,10 @@ await using (var scope = app.Services.CreateAsyncScope())
     await PlatformOwnerSeeder.SeedAsync(scope.ServiceProvider, app.Configuration, app.Logger);
     await E2eSeed.SeedAsync(scope.ServiceProvider, app.Environment, app.Configuration, app.Logger);
     await PlanCatalog.SeedAndLoadAsync(db);
+    var maintenanceSettings = await db.PlatformSettings.AsNoTracking().ToDictionaryAsync(x => x.Key, x => x.Value);
+    app.Services.GetRequiredService<MaintenanceState>().Apply(
+        string.Equals(maintenanceSettings.GetValueOrDefault("maintenance.enabled"), "true", StringComparison.OrdinalIgnoreCase),
+        maintenanceSettings.GetValueOrDefault("maintenance.message"));
 }
 
 app.Run();

@@ -34,7 +34,10 @@ restore_api() {
 }
 trap restore_api EXIT
 
-CLIENT_ORIGIN="$client_origin" E2E_SEED=1 docker compose --env-file "$env_file" up -d --build api web
+# The suite drives the whole app from one IP; keep the general API limiter out of the way.
+test_rate_limit="${E2E_RATE_LIMIT_API_PER_MINUTE:-10000}"
+
+CLIENT_ORIGIN="$client_origin" E2E_SEED=1 RATE_LIMIT_API_PER_MINUTE="$test_rate_limit" docker compose --env-file "$env_file" up -d --build api web
 
 environment="$(docker compose --env-file "$env_file" exec -T api printenv ASPNETCORE_ENVIRONMENT | tr -d '\r')"
 if [ "$environment" != "Development" ]; then

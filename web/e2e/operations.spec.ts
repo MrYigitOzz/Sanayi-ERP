@@ -108,16 +108,19 @@ test('owner hatırlatma ayarlarını kaydeder ve geri alır', async ({ page }) =
 test('owner gün sonunu kapatır ve yeniden açar', async ({ page }) => {
   await page.goto('/#finance')
   await expect(page.getByRole('heading', { name: 'Gelir ve gider' })).toBeVisible()
+  const panel = page.locator('.day-close-panel')
+  await expect(panel).toBeVisible()
 
-  const reopen = page.getByRole('button', { name: 'Kapanışı aç' })
+  // A previous run may have left the day closed; wait for the panel before checking.
+  const reopen = panel.getByRole('button', { name: 'Kapanışı aç' })
   if (await reopen.isVisible().catch(() => false)) {
     await reopen.click()
-    await expect(page.getByLabel('Sayılan nakit (₺)')).toBeVisible()
+    await expect(panel.getByLabel('Sayılan nakit (₺)')).toBeVisible()
   }
-  await page.getByLabel('Sayılan nakit (₺)').fill('0')
-  await page.getByRole('button', { name: 'Günü kapat' }).click()
-  await expect(page.getByText('Gün kapatıldı')).toBeVisible()
+  await panel.getByLabel('Sayılan nakit (₺)').fill('0')
+  await panel.getByRole('button', { name: 'Günü kapat' }).click()
+  await expect(panel.getByText('Gün kapatıldı')).toBeVisible()
 
-  await page.getByRole('button', { name: 'Kapanışı aç' }).click()
-  await expect(page.getByLabel('Sayılan nakit (₺)')).toBeVisible()
+  await panel.getByRole('button', { name: 'Kapanışı aç' }).click()
+  await expect(panel.getByLabel('Sayılan nakit (₺)')).toBeVisible()
 })

@@ -11,7 +11,7 @@ public static class OperationsEndpoints
     {
         var shop = api.MapGroup("").RequireAuthorization("Shop");
 
-        shop.MapGet("/dashboard", async (AppDbContext db, System.Security.Claims.ClaimsPrincipal user) =>
+        shop.MapGet("/dashboard", async (AppDbContext db, System.Security.Claims.ClaimsPrincipal user, TenantScope scope) =>
         {
             var today = LocalDate(DateTimeOffset.UtcNow);
             var dayStart = LocalStart(today);
@@ -19,9 +19,9 @@ public static class OperationsEndpoints
             var monthStart = new DateOnly(today.Year, today.Month, 1);
             var subscription = await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
             var canViewFinanceRole = user.FindFirst("membership_role")?.Value is "Owner" or "Manager" or "Accountant";
-            var canViewFinance = canViewFinanceRole && SubscriptionPlans.HasFeature(subscription?.PlanCode, SubscriptionPlans.Finance);
-            var canViewInventory = SubscriptionPlans.HasFeature(subscription?.PlanCode, SubscriptionPlans.Inventory);
-            var canViewAppointments = SubscriptionPlans.HasFeature(subscription?.PlanCode, SubscriptionPlans.Appointments);
+            var canViewFinance = canViewFinanceRole && scope.HasFeature(subscription?.PlanCode, SubscriptionPlans.Finance);
+            var canViewInventory = scope.HasFeature(subscription?.PlanCode, SubscriptionPlans.Inventory);
+            var canViewAppointments = scope.HasFeature(subscription?.PlanCode, SubscriptionPlans.Appointments);
             var openOrders = await db.WorkOrders.CountAsync(x => x.Status != WorkOrderStatus.Delivered && x.Status != WorkOrderStatus.Cancelled);
             var awaiting = await db.WorkOrders.CountAsync(x => x.Status == WorkOrderStatus.AwaitingApproval);
             var completedToday = await db.WorkOrders.CountAsync(x => x.CompletedAt >= dayStart && x.CompletedAt < dayEnd);

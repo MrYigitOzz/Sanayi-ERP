@@ -2133,3 +2133,23 @@ button.maintenance-row:hover{background:#fbfcfd}
 .announcement-duration-chips{display:flex;flex-wrap:wrap;gap:5px}
 .announcement-duration-chips .preset-chip{height:29px;padding:0 9px;font-size:9px}
 .announcement-remaining{font-style:normal;font-weight:500;opacity:.8;font-size:9px}
+
+/* Maintenance mode and feature overrides. */
+.maintenance-banner{display:flex;align-items:flex-start;gap:11px;padding:11px 14px;margin:0 0 12px;border-radius:9px;border:1px solid #e8c9c5;background:#fff3f2;color:#7d3a36}
+.maintenance-banner-icon{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:#f7d9d6;color:#a34d45;font-weight:700;flex:none}
+.maintenance-banner b{font-size:11px}
+.maintenance-banner p{margin:3px 0 0;font-size:10px;line-height:1.5}
+.maintenance-toggle{font-size:11px}
+.business-features{display:flex;flex-direction:column;gap:10px}
+.business-feature-list{display:flex;flex-direction:column;border:1px solid #edf0f2;border-radius:9px;overflow:hidden}
+.business-feature-row{display:flex;align-items:center;gap:10px;padding:9px 11px;border-top:1px solid #f1f3f5;flex-wrap:wrap}
+.business-feature-row:first-child{border-top:0}
+.business-feature-copy{flex:1;min-width:160px;display:flex;flex-direction:column;gap:2px}
+.business-feature-copy b{font-size:10px;color:#394651}
+.business-feature-copy small{font-size:8px;color:#929da7}
+.business-feature-toggle .selected{background:#eaf7ef;color:#21895c}
+:root[data-theme="dark"] .maintenance-banner{background:#2b2020;border-color:#5a3a38;color:#f0b8b4}
+:root[data-theme="dark"] .business-feature-list{border-color:#2b3742}
+:root[data-theme="dark"] .business-feature-row{border-color:#2c3943}
+:root[data-theme="dark"] .business-feature-copy b{color:#e0e7eb}
+:root[data-theme="dark"] .business-feature-toggle .selected{background:#203b31;color:#74d3a0}

@@ -22,9 +22,9 @@ public static class TemplateEndpoints
             return Results.Ok(rows.Select(x => ToDto(x, partNames)).ToList());
         });
 
-        templates.MapPost("", async (WorkOrderTemplateRequest request, AppDbContext db) =>
+        templates.MapPost("", async (WorkOrderTemplateRequest request, AppDbContext db, TenantScope scope) =>
         {
-            var error = await ValidateAsync(request, db);
+            var error = await ValidateAsync(request, db, scope);
             if (error is not null) return Results.BadRequest(new { message = error });
             var name = request.Name.Trim();
             if (await db.WorkOrderTemplates.AnyAsync(x => x.Name == name))
@@ -39,11 +39,11 @@ public static class TemplateEndpoints
             return Results.Created($"/api/v1/work-order-templates/{template.Id}", ToDto(template, partNames));
         }).RequireAuthorization("Manager");
 
-        templates.MapPut("/{id:guid}", async (Guid id, WorkOrderTemplateRequest request, AppDbContext db) =>
+        templates.MapPut("/{id:guid}", async (Guid id, WorkOrderTemplateRequest request, AppDbContext db, TenantScope scope) =>
         {
             var template = await db.WorkOrderTemplates.Include(x => x.Lines).SingleOrDefaultAsync(x => x.Id == id);
             if (template is null) return Results.NotFound();
-            var error = await ValidateAsync(request, db);
+            var error = await ValidateAsync(request, db, scope);
             if (error is not null) return Results.BadRequest(new { message = error });
             var name = request.Name.Trim();
             if (await db.WorkOrderTemplates.AnyAsync(x => x.Id != id && x.Name == name))
@@ -92,7 +92,7 @@ public static class TemplateEndpoints
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
 
             var subscription = await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
-            var inventoryEnabled = SubscriptionPlans.HasFeature(subscription?.PlanCode, SubscriptionPlans.Inventory);
+            var inventoryEnabled = scope.HasFeature(subscription?.PlanCode, SubscriptionPlans.Inventory);
             var partIds = template.Lines.Where(x => x.PartId.HasValue).Select(x => x.PartId!.Value).Distinct().ToList();
             var parts = partIds.Count == 0
                 ? new Dictionary<Guid, InventoryPart>()
@@ -169,7 +169,7 @@ public static class TemplateEndpoints
         }).RequireAuthorization("Shop");
     }
 
-    private static async Task<string?> ValidateAsync(WorkOrderTemplateRequest request, AppDbContext db)
+    private static async Task<string?> ValidateAsync(WorkOrderTemplateRequest request, AppDbContext db, TenantScope scope)
     {
         if (string.IsNullOrWhiteSpace(request.Name) || request.Name.Trim().Length > 120)
             return "Şablon adı 1–120 karakter olmalıdır.";
@@ -181,7 +181,7 @@ public static class TemplateEndpoints
             return "Bir şablonda en fazla 50 kalem olabilir.";
 
         var subscription = await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
-        var inventoryEnabled = SubscriptionPlans.HasFeature(subscription?.PlanCode, SubscriptionPlans.Inventory);
+        var inventoryEnabled = scope.HasFeature(subscription?.PlanCode, SubscriptionPlans.Inventory);
         var partIds = new List<Guid>();
         foreach (var line in request.Lines)
         {

@@ -135,7 +135,7 @@ public static class DataImportEndpoints
             .OrderByDescending(x => x.CreatedAt)
             .Select(x => x.PlanCode)
             .FirstOrDefaultAsync(cancellationToken);
-        return SubscriptionPlans.HasFeature(planCode, SubscriptionPlans.Inventory);
+        return scope.HasFeature(planCode, SubscriptionPlans.Inventory);
     }
 
     private static string PlanMessage(string area) =>

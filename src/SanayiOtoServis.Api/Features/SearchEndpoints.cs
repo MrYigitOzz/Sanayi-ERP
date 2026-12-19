@@ -14,7 +14,7 @@ public static class SearchEndpoints
     {
         var shop = api.MapGroup("").RequireAuthorization("Shop");
 
-        shop.MapGet("/search", async (string? q, AppDbContext db) =>
+        shop.MapGet("/search", async (string? q, AppDbContext db, TenantScope scope) =>
         {
             var query = q?.Trim() ?? "";
             if (query.Length < 2)
@@ -57,7 +57,7 @@ public static class SearchEndpoints
 
             var subscription = await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
             var parts = new List<SearchPartHit>();
-            if (SubscriptionPlans.HasFeature(subscription?.PlanCode, SubscriptionPlans.Inventory))
+            if (scope.HasFeature(subscription?.PlanCode, SubscriptionPlans.Inventory))
                 parts = await db.InventoryParts.AsNoTracking()
                     .Where(x => x.Sku.ToLower().Contains(search) || x.Name.ToLower().Contains(search)
                         || (x.Barcode != null && x.Barcode.ToLower().Contains(search))

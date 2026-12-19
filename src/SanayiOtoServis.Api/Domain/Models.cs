@@ -482,6 +482,24 @@ public sealed class Announcement
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
+/// <summary>Platform override for one plan feature of a tenant; no row means "follow the plan".</summary>
+public sealed class TenantFeatureOverride : TenantEntity
+{
+    public string FeatureCode { get; set; } = "";
+    public bool IsEnabled { get; set; }
+    public string? Note { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>Key/value platform configuration (currently maintenance mode).</summary>
+public sealed class PlatformSetting
+{
+    public string Key { get; set; } = "";
+    public string Value { get; set; } = "";
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public Guid? UpdatedByUserId { get; set; }
+}
+
 public sealed class Subscription : TenantEntity
 {
     public string PlanCode { get; set; } = "starter";

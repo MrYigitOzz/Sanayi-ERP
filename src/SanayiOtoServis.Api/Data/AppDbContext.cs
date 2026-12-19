@@ -44,6 +44,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
     public DbSet<ServicePlan> ServicePlans => Set<ServicePlan>();
     public DbSet<Announcement> Announcements => Set<Announcement>();
+    public DbSet<TenantFeatureOverride> TenantFeatureOverrides => Set<TenantFeatureOverride>();
+    public DbSet<PlatformSetting> PlatformSettings => Set<PlatformSetting>();
     public DbSet<BillingPeriod> BillingPeriods => Set<BillingPeriod>();
     public DbSet<Invoice> Invoices => Set<Invoice>();
     public DbSet<Payment> Payments => Set<Payment>();
@@ -143,6 +145,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
         b.Entity<Subscription>().Property(x => x.BaseMonthlyPrice).HasPrecision(14, 2);
         b.Entity<Subscription>().Property(x => x.MonthlyPrice).HasPrecision(14, 2);
         b.Entity<ServicePlan>().HasIndex(x => x.Code).IsUnique();
+        b.Entity<TenantFeatureOverride>().HasIndex(x => new { x.TenantId, x.FeatureCode }).IsUnique();
+        b.Entity<PlatformSetting>().HasKey(x => x.Key);
         b.Entity<ServicePlan>().Property(x => x.MonthlyPrice).HasPrecision(14, 2);
         b.Entity<ServicePlan>().Property(x => x.YearlyPrice).HasPrecision(14, 2);
         b.Entity<Subscription>().Property(x => x.PendingBaseMonthlyPrice).HasPrecision(14, 2);
