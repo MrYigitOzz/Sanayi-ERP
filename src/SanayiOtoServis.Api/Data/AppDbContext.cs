@@ -43,6 +43,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
     public DbSet<CashDayClosing> CashDayClosings => Set<CashDayClosing>();
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
     public DbSet<ServicePlan> ServicePlans => Set<ServicePlan>();
+    public DbSet<Announcement> Announcements => Set<Announcement>();
     public DbSet<BillingPeriod> BillingPeriods => Set<BillingPeriod>();
     public DbSet<Invoice> Invoices => Set<Invoice>();
     public DbSet<Payment> Payments => Set<Payment>();

@@ -406,6 +406,7 @@ api.MapDataImportEndpoints();
 api.MapOperationsEndpoints();
 api.MapReportsEndpoints();
 api.MapPlatformHealthEndpoints();
+api.MapAnnouncementEndpoints();
 api.MapTeamEndpoints();
 api.MapPortalEndpoints();
 api.MapProfileEndpoints();

@@ -463,6 +463,25 @@ public sealed class ServicePlan
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
+/// <summary>
+/// In-app announcement shown to shops. TenantId null means every business;
+/// otherwise only that business sees it. Platform-level, so it is not tenant filtered.
+/// </summary>
+public sealed class Announcement
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Title { get; set; } = "";
+    public string Body { get; set; } = "";
+    public string Level { get; set; } = "Info";
+    public bool IsActive { get; set; } = true;
+    public DateTimeOffset StartsAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? EndsAt { get; set; }
+    public Guid? TenantId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public Guid? CreatedByUserId { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
 public sealed class Subscription : TenantEntity
 {
     public string PlanCode { get; set; } = "starter";

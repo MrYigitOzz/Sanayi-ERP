@@ -38,6 +38,10 @@ export default function App() {
   const [dashboardSummary, setDashboardSummary] = useState<any>(null)
   const [modalDepth, setModalDepth] = useState(0)
   const [invitePromptDismissed, setInvitePromptDismissed] = useState(false)
+  const [announcements, setAnnouncements] = useState<any[]>([])
+  const [dismissedAnnouncements, setDismissedAnnouncements] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem('servis360-dismissed-announcements') || '[]') } catch { return [] }
+  })
 
   useEffect(() => {
     let alive = true
@@ -78,6 +82,12 @@ export default function App() {
     void api('/dashboard').then(value => { if (alive) setDashboardSummary(value) }).catch(() => { if (alive) setDashboardSummary(null) })
     return () => { alive = false }
   }, [session, refreshKey])
+  useEffect(() => {
+    if (session?.role !== 'Shop') { setAnnouncements([]); return }
+    let alive = true
+    void api<any[]>('/announcements').then(rows => { if (alive) setAnnouncements(rows) }).catch(() => undefined)
+    return () => { alive = false }
+  }, [session, refreshKey])
   const refresh = useCallback(() => setRefreshKey(x => x + 1), [])
   const act = useCallback(async (work: () => Promise<any>, success?: string | ((result: any) => string | undefined)) => {
     setError(''); setNotice('')
@@ -95,6 +105,11 @@ export default function App() {
     setModalDepth(depth => depth + 1)
     return () => setModalDepth(depth => Math.max(0, depth - 1))
   }, [])
+  const dismissAnnouncement = (id: string) => setDismissedAnnouncements(current => {
+    const next = [...current, id].slice(-50)
+    localStorage.setItem('servis360-dismissed-announcements', JSON.stringify(next))
+    return next
+  })
   useEffect(() => {
     if (!notice) return
     const timer = window.setTimeout(() => setNotice(''), 6000)
@@ -143,6 +158,11 @@ export default function App() {
     <main className="main-area">
       <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setNavOpen(true)} aria-label="Menüyü aç"><Menu /></button><div className="breadcrumbs"><span>Servis360</span><i>›</i><strong>{current.label}</strong></div></div><div className="top-actions"><span className={`online-pill ${apiOnline ? 'connected' : ''}`}><i /> {apiOnline ? 'Bağlı' : 'Bağlantı yok'}</span><div className="top-popover-wrap"><button className="top-icon" title="Bildirimler" aria-label="Bildirimler" onClick={() => setNotificationsOpen(!notificationsOpen)}><Bell size={19} />{((dashboardSummary?.awaitingApproval || 0) + (dashboardSummary?.lowStock || 0)) > 0 && <i className="notification-dot" />}</button>{notificationsOpen && <NotificationPanel summary={dashboardSummary} close={() => setNotificationsOpen(false)} onNavigate={key => { setView(key); window.location.hash = key; setNotificationsOpen(false) }} />}</div><button className="top-icon theme-toggle" title={theme === 'light' ? 'Koyu tema' : 'Açık tema'} aria-label={theme === 'light' ? 'Koyu temaya geç' : 'Açık temaya geç'} onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>{theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}</button><button className="top-avatar" aria-label="Hesap ayarları" onClick={() => { setView('settings'); window.location.hash = 'settings' }}>{session.displayName.slice(0, 1).toUpperCase()}</button></div></header>
       <section className="page-content">
+        {announcements.filter(item => !dismissedAnnouncements.includes(item.id)).map(item => <div className={`announcement-banner announcement-${String(item.level).toLowerCase()}`} key={item.id}>
+          <span className="announcement-icon" aria-hidden="true">{item.level === 'Critical' ? '!' : item.level === 'Warning' ? '▲' : 'i'}</span>
+          <div className="announcement-copy"><b>{item.title}</b><p>{item.body}</p></div>
+          <button type="button" className="announcement-close" aria-label="Duyuruyu kapat" onClick={() => dismissAnnouncement(item.id)}>×</button>
+        </div>)}
         {session.supportSession && <div className="support-session-bar" role="status"><span className="support-session-icon">⌘</span><div><b>Destek oturumu açık</b><small>{session.displayName} hesabıyla işlem yapıyorsunuz. Çıkış yaptığınızda önceki hesabınıza döneceksiniz.</small></div><button type="button" className="button button-light button-small" onClick={() => void logout()}>Destek oturumunu kapat</button></div>}
         {session.role === 'PlatformOwner' ? (safeView === 'settings'
           ? <SettingsPage isPortal={false} session={session} onProfileSaved={displayName => setSession(old => old ? { ...old, displayName } : old)} />

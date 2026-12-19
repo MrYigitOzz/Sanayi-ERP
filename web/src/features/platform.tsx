@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Activity, ClipboardList, CreditCard, Search, Users } from 'lucide-react'
+import { Activity, ClipboardList, CreditCard, Megaphone, Search, Users } from 'lucide-react'
 import { API, api, json } from '../lib/api'
 import { cycleUnit, date, dateOnly, money } from '../lib/format'
 import { jobTitleLabels, planFeatureLabels, roleLabels } from '../lib/labels'
@@ -497,6 +497,79 @@ const formatUptime = (seconds?: number) => {
   return `${minutes} dk`
 }
 
+export function AnnouncementManagerModal({ close, act, businesses }: { close: () => void; act: Act; businesses: any[] }) {
+  const [rows, setRows] = useState<any[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [level, setLevel] = useState('Info')
+  const [tenantId, setTenantId] = useState('')
+  const [pendingDelete, setPendingDelete] = useState('')
+  const load = useCallback(async () => {
+    setLoading(true); setError('')
+    try { setRows(await api<any[]>('/platform/announcements')) }
+    catch (e) { setError(e instanceof Error ? e.message : 'Duyurular yüklenemedi.') }
+    finally { setLoading(false) }
+  }, [])
+  useEffect(() => { void load() }, [load])
+  const create = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const saved = await act(() => api('/platform/announcements', json({
+      title: form.get('title'),
+      body: form.get('body'),
+      level,
+      tenantId: tenantId || null,
+      startsAt: form.get('startsAt') ? new Date(`${form.get('startsAt')}T09:00:00`).toISOString() : null,
+      endsAt: form.get('endsAt') ? new Date(`${form.get('endsAt')}T23:59:59`).toISOString() : null,
+      isActive: true
+    })), 'Duyuru yayınlandı.')
+    if (saved) { event.currentTarget.reset(); setLevel('Info'); setTenantId(''); await load() }
+  }
+  const toggle = async (row: any) => {
+    if (await act(() => api(`/platform/announcements/${row.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ title: row.title, body: row.body, level: row.level, tenantId: row.tenantId, startsAt: row.startsAt, endsAt: row.endsAt, isActive: !row.isActive })
+    }), row.isActive ? 'Duyuru kapatıldı.' : 'Duyuru yeniden açıldı.')) await load()
+  }
+  const remove = async (row: any) => {
+    if (await act(() => api(`/platform/announcements/${row.id}`, { method: 'DELETE' }), 'Duyuru silindi.')) { setPendingDelete(''); await load() }
+  }
+  const levelLabel = (value: string) => value === 'Critical' ? 'Kritik' : value === 'Warning' ? 'Uyarı' : 'Bilgi'
+  return <Modal title="Duyurular" close={close} wide>
+    <div className="modal-form">
+      <div className="template-form-head"><b>Yayınlanan duyurular</b><small>İşletme panelinde üstte görünür. Kapatılan duyurular yeni oturumlarda da gizlenir.</small></div>
+      {loading ? <div className="empty">Duyurular yükleniyor…</div>
+        : error ? <div className="form-error" role="alert">{error}</div>
+        : rows.length ? <div className="announcement-admin-list">{rows.map(row => <div className={`announcement-admin-row announcement-admin-${String(row.level).toLowerCase()}${row.isActive ? '' : ' is-off'}`} key={row.id}>
+          <span className="announcement-admin-level">{levelLabel(row.level)}</span>
+          <div className="announcement-admin-copy">
+            <b>{row.title}</b>
+            <small>{row.body}</small>
+            <small>{row.tenantName || 'Tüm işletmeler'} · {dateOnly(row.startsAt)}{row.endsAt ? ` – ${dateOnly(row.endsAt)}` : ' – süresiz'} · {row.isActive ? 'yayında' : 'kapalı'}</small>
+          </div>
+          <div className="announcement-admin-actions">
+            <button type="button" className="button button-light button-small" onClick={() => void toggle(row)}>{row.isActive ? 'Kapat' : 'Yayınla'}</button>
+            {pendingDelete === row.id
+              ? <><button type="button" className="button button-danger-small" onClick={() => void remove(row)}>Evet, sil</button><button type="button" className="button button-light button-small" onClick={() => setPendingDelete('')}>Vazgeç</button></>
+              : <button type="button" className="button button-light button-small" onClick={() => setPendingDelete(row.id)}>Sil</button>}
+          </div>
+        </div>)}</div> : <div className="maintenance-empty"><span>◷</span><div><b>Henüz duyuru yok</b><small>Aşağıdaki formdan ilk duyuruyu yayınlayın.</small></div></div>}
+      <form className="announcement-form" onSubmit={e => void create(e)}>
+        <div className="template-form-head"><b>Yeni duyuru</b><small>Kısa bir başlık ve açıklama yazın; hedef işletme seçebilirsiniz.</small></div>
+        <div className="form-grid">
+          <label className="span-two">Başlık<input name="title" required maxLength={120} placeholder="Örn. Planlı bakım penceresi" /></label>
+          <label className="span-two">Duyuru metni<textarea name="body" rows={3} required maxLength={1000} placeholder="12 Aralık 02:00–04:00 arasında kısa kesintiler olabilir." /></label>
+          <label>Düzey<select value={level} onChange={e => setLevel(e.target.value)}><option value="Info">Bilgi</option><option value="Warning">Uyarı</option><option value="Critical">Kritik</option></select></label>
+          <label>Hedef<select value={tenantId} onChange={e => setTenantId(e.target.value)}><option value="">Tüm işletmeler</option>{businesses.map(business => <option key={business.id} value={business.id}>{business.name}</option>)}</select></label>
+          <label>Başlangıç<input name="startsAt" type="date" /></label>
+          <label>Bitiş<input name="endsAt" type="date" /></label>
+        </div>
+        <div className="template-form-actions"><small>Tarih boş bırakılırsa duyuru hemen başlar ve süresiz kalır.</small><button className="button button-primary">Duyuruyu yayınla</button></div>
+      </form>
+    </div>
+  </Modal>
+}
+
 export function PlatformPage({ act, session }: { act: Act; session: Session }) {
   const [businesses, setBusinesses] = useState<any[]>([])
   const [plans, setPlans] = useState<PlatformPlan[]>(fallbackPlatformPlans)
@@ -630,7 +703,7 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
   const clearBusinessFilters = () => { setBusinessQuery(''); setFilterPlan(''); setFilterSubscription(''); setFilterPayment(''); setFilterUsers('') }
 
   return <>
-    <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="İşletme ve hesap yönetimi" description="Yeni işletmeleri siz açarsınız; geçici parolaları güvenli kanaldan iletebilir, gerektiğinde yeniden görüntüleyebilirsiniz." action={<div className="heading-actions"><button className="button button-light" onClick={() => setModal('health')}><Activity size={17} /> Sistem sağlığı</button><button className="button button-light" onClick={() => setModal('plans')}><CreditCard size={17} /> Planlar</button><button className="button button-light" onClick={() => setAuditOpen(open => !open)}><ClipboardList size={17} /> Denetim kaydı</button><button className="button button-light" onClick={() => void loadBusinesses()} disabled={loading}>↻ Yenile</button><button className="button button-primary" onClick={() => { setCredential(null); setModal('business') }}>＋ İşletme oluştur</button></div>} />
+    <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="İşletme ve hesap yönetimi" description="Yeni işletmeleri siz açarsınız; geçici parolaları güvenli kanaldan iletebilir, gerektiğinde yeniden görüntüleyebilirsiniz." action={<div className="heading-actions"><button className="button button-light" onClick={() => setModal('announcements')}><Megaphone size={17} /> Duyurular</button><button className="button button-light" onClick={() => setModal('health')}><Activity size={17} /> Sistem sağlığı</button><button className="button button-light" onClick={() => setModal('plans')}><CreditCard size={17} /> Planlar</button><button className="button button-light" onClick={() => setAuditOpen(open => !open)}><ClipboardList size={17} /> Denetim kaydı</button><button className="button button-light" onClick={() => void loadBusinesses()} disabled={loading}>↻ Yenile</button><button className="button button-primary" onClick={() => { setCredential(null); setModal('business') }}>＋ İşletme oluştur</button></div>} />
     {loadError && <div className="form-error" role="alert">{loadError}</div>}
     <div className="stats-grid stats-three">
       <StatCard label="İşletme" value={businesses.length} delta="Platforma bağlı servisler" icon="⌂" tone="blue" />
@@ -710,6 +783,7 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
     {manageBusiness && <BusinessManageModal business={manageBusiness} plans={plans} close={() => setManageBusiness(null)} act={act} onSaved={async () => { await loadBusinesses() }} />}
     {modal === 'plans' && <PlanEditorModal close={() => setModal('')} act={act} />}
     {modal === 'health' && <HealthPanelModal close={() => setModal('')} />}
+    {modal === 'announcements' && <AnnouncementManagerModal close={() => setModal('')} act={act} businesses={businesses} />}
     {menu && createPortal(<>
       <button type="button" className="row-menu-backdrop row-menu-backdrop-fixed" aria-label="Menüyü kapat" onClick={() => setMenu(null)} />
       <div className="row-menu row-menu-fixed" role="menu" style={{ right: menu.right, ...(menu.openUp ? { bottom: menu.bottom } : { top: menu.top }) }}>
