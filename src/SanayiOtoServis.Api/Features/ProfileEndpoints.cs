@@ -22,6 +22,8 @@ public static class ProfileEndpoints
             var appRole = user.FindFirstValue("app_role");
             if (appRole == "Portal")
                 return Results.Ok(new AccountProfileDto(profile.Id, profile.FirstName, profile.LastName, displayName, profile.Email, "Portal", null, null, null, null, null, null, null, null, null, null));
+            if (appRole == "PlatformOwner")
+                return Results.Ok(new AccountProfileDto(profile.Id, profile.FirstName, profile.LastName, displayName, profile.Email, "PlatformOwner", null, null, null, null, null, null, null, null, null, null));
             if (appRole != "Shop" || scope.TenantId is not Guid tenantId) return Results.Forbid();
 
             var membershipRole = user.FindFirstValue("membership_role") ?? "Advisor";
@@ -40,7 +42,8 @@ public static class ProfileEndpoints
         {
             if (!Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var userId)) return Results.Unauthorized();
             var isPortal = user.FindFirstValue("app_role") == "Portal";
-            if (!isPortal && (user.FindFirstValue("app_role") != "Shop" || scope.TenantId is null)) return Results.Forbid();
+            var isPlatform = user.FindFirstValue("app_role") == "PlatformOwner";
+            if (!isPortal && !isPlatform && (user.FindFirstValue("app_role") != "Shop" || scope.TenantId is null)) return Results.Forbid();
             var firstName = request.FirstName?.Trim();
             var lastName = request.LastName?.Trim();
             if (string.IsNullOrWhiteSpace(firstName) || string.IsNullOrWhiteSpace(lastName) || firstName.Length > 80 || lastName.Length > 80)
@@ -58,6 +61,13 @@ public static class ProfileEndpoints
             {
                 if (request.BusinessName is not null || request.Phone is not null || request.BusinessCity is not null || request.BusinessDistrict is not null || request.BusinessAddress is not null || request.BusinessPostalCode is not null)
                     return Results.BadRequest(new { message = "Araç sahibi hesabında yalnızca ad ve soyad düzenlenebilir." });
+                await db.SaveChangesAsync(ct);
+                return Results.Ok(new { firstName = account.FirstName, lastName = account.LastName, displayName = account.DisplayName, email = account.Email });
+            }
+            if (isPlatform)
+            {
+                if (request.BusinessName is not null || request.Phone is not null || request.BusinessCity is not null || request.BusinessDistrict is not null || request.BusinessAddress is not null || request.BusinessPostalCode is not null)
+                    return Results.BadRequest(new { message = "Platform hesabında işletme bilgileri düzenlenemez." });
                 await db.SaveChangesAsync(ct);
                 return Results.Ok(new { firstName = account.FirstName, lastName = account.LastName, displayName = account.DisplayName, email = account.Email });
             }

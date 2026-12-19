@@ -185,6 +185,7 @@ export function AuditLogPanel({ businesses, initialTenantId, onClose }: { busine
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [exportBusy, setExportBusy] = useState(false)
+  const [detail, setDetail] = useState<any>(null)
   const limit = 50
   useEffect(() => { void api<string[]>('/platform/audit/entity-types').then(setEntityTypes).catch(() => undefined) }, [])
   const params = useCallback((skip: number) => {
@@ -244,7 +245,7 @@ export function AuditLogPanel({ businesses, initialTenantId, onClose }: { busine
     </div>
     <div className="audit-note"><span>i</span> Parola görüntüleme, destek girişi, plan değişikliği, iş emri durumu, iş emri bilgi ve kalem değişiklikleri ve müşteri/araç düzenlemeleri burada izlenir. Kayıtlar yalnızca platform sahibi tarafından görülebilir.</div>
     {error && <div className="form-error" role="alert">{error}</div>}
-    {loading ? <div className="platform-loading">Denetim kayıtları yükleniyor…</div> : events.length ? <div className="table-scroll"><table className="responsive-table audit-table"><thead><tr><th>ZAMAN</th><th>İŞLETME</th><th>KULLANICI</th><th>KAYIT</th><th>ALAN</th><th>DEĞİŞİM</th><th>AÇIKLAMA</th></tr></thead><tbody>{events.map(event => <tr key={event.id}>
+    {loading ? <div className="platform-loading">Denetim kayıtları yükleniyor…</div> : events.length ? <div className="table-scroll"><table className="responsive-table audit-table"><thead><tr><th>ZAMAN</th><th>İŞLETME</th><th>KULLANICI</th><th>KAYIT</th><th>ALAN</th><th>DEĞİŞİM</th><th>AÇIKLAMA</th></tr></thead><tbody>{events.map(event => <tr key={event.id} className="audit-row" onClick={() => setDetail(event)} title="Denetim kaydı detayını aç">
       <td data-label="Zaman">{date(event.changedAt)}</td>
       <td data-label="İşletme">{event.tenantName || 'Platform'}</td>
       <td data-label="Kullanıcı">{event.userName || 'Sistem'}</td>
@@ -258,6 +259,22 @@ export function AuditLogPanel({ businesses, initialTenantId, onClose }: { busine
       <span>{total === 0 ? '0 kayıt' : `${offset + 1}–${Math.min(offset + limit, total)} / ${total}`}</span>
       <button type="button" className="button button-light button-small" disabled={offset + limit >= total || loading} onClick={() => setOffset(offset + limit)}>Sonraki →</button>
     </div>
+    {detail && <Modal title="Denetim kaydı detayı" close={() => setDetail(null)}>
+      <div className="modal-form">
+        <div className="audit-detail-grid">
+          <div><small>Zaman</small><b>{date(detail.changedAt)}</b></div>
+          <div><small>İşletme</small><b>{detail.tenantName || 'Platform'}</b></div>
+          <div><small>Kullanıcı</small><b>{detail.userName || 'Sistem'}</b></div>
+          <div><small>Kayıt türü</small><b>{detail.entityType}</b></div>
+          <div><small>Kayıt kimliği</small><b className="mono">{detail.entityId}</b></div>
+          <div><small>Alan</small><b>{detail.fieldName || '—'}</b></div>
+        </div>
+        {detail.beforeValue && <div className="audit-detail-block"><small>Önce</small><pre>{detail.beforeValue}</pre></div>}
+        {detail.afterValue && <div className="audit-detail-block"><small>Sonra</small><pre>{detail.afterValue}</pre></div>}
+        <div className="audit-detail-reason"><small>Gerekçe</small><p>{detail.reason || 'Belirtilmedi'}</p></div>
+        <div className="modal-actions"><button type="button" className="button button-light" onClick={() => setDetail(null)}>Kapat</button></div>
+      </div>
+    </Modal>}
   </section>
 }
 
@@ -598,6 +615,9 @@ export function AnnouncementsPage({ act, businesses }: { act: Act; businesses: a
   const [tenantId, setTenantId] = useState('')
   const [duration, setDuration] = useState(0)
   const [pendingDelete, setPendingDelete] = useState('')
+  const [listLevel, setListLevel] = useState('')
+  const [listState, setListState] = useState('')
+  const [listSort, setListSort] = useState('newest')
   const load = useCallback(async () => {
     setLoading(true); setError('')
     try { setRows(await api<any[]>('/platform/announcements')) }
@@ -634,19 +654,41 @@ export function AnnouncementsPage({ act, businesses }: { act: Act; businesses: a
     if (await act(() => api(`/platform/announcements/${row.id}`, { method: 'DELETE' }), 'Duyuru silindi.')) { setPendingDelete(''); await load() }
   }
   const levelLabel = (value: string) => value === 'Critical' ? 'Kritik' : value === 'Warning' ? 'Uyarı' : 'Bilgi'
+  const now = Date.now()
+  const listedRows = rows
+    .filter(row => !listLevel || row.level === listLevel)
+    .filter(row => !listState
+      || (listState === 'active' && row.isActive)
+      || (listState === 'inactive' && !row.isActive)
+      || (listState === 'expired' && Boolean(row.endsAt) && new Date(row.endsAt).getTime() < now))
+    .sort((a, b) => {
+      if (listSort === 'level') {
+        const rank = (value: string) => value === 'Critical' ? 0 : value === 'Warning' ? 1 : 2
+        const levelDiff = rank(a.level) - rank(b.level)
+        if (levelDiff !== 0) return levelDiff
+      }
+      const diff = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      return listSort === 'oldest' ? -diff : diff
+    })
   return <>
     <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="Duyurular" description="İşletme paneline kısa süreli veya kalıcı duyurular yayınlayın." />
     <section className="panel">
     <div className="modal-form">
       <div className="template-form-head"><b>Yayınlanan duyurular</b><small>İşletme panelinde üstte görünür. Kapatılan duyurular yeni oturumlarda da gizlenir.</small></div>
+      <div className="announcement-list-toolbar">
+        <select value={listLevel} onChange={e => setListLevel(e.target.value)} aria-label="Düzeye göre filtrele"><option value="">Tüm düzeyler</option><option value="Info">Bilgi</option><option value="Warning">Uyarı</option><option value="Critical">Kritik</option></select>
+        <select value={listState} onChange={e => setListState(e.target.value)} aria-label="Duruma göre filtrele"><option value="">Tüm durumlar</option><option value="active">Yayında</option><option value="inactive">Kapalı</option><option value="expired">Süresi doldu</option></select>
+        <select value={listSort} onChange={e => setListSort(e.target.value)} aria-label="Sıralama"><option value="newest">Yeniden eskiye</option><option value="oldest">Eskiden yeniye</option><option value="level">Düzeye göre (kritik önce)</option></select>
+        <span className="count-pill">{listedRows.length}/{rows.length}</span>
+      </div>
       {loading ? <div className="empty">Duyurular yükleniyor…</div>
         : error ? <div className="form-error" role="alert">{error}</div>
-        : rows.length ? <div className="announcement-admin-list">{rows.map(row => <div className={`announcement-admin-row announcement-admin-${String(row.level).toLowerCase()}${row.isActive ? '' : ' is-off'}`} key={row.id}>
+        : rows.length ? <div className="announcement-admin-list">{listedRows.map(row => <div className={`announcement-admin-row announcement-admin-${String(row.level).toLowerCase()}${row.isActive ? '' : ' is-off'}`} key={row.id}>
           <span className="announcement-admin-level">{levelLabel(row.level)}</span>
           <div className="announcement-admin-copy">
             <b>{row.title}</b>
             <small>{row.body}</small>
-            <small>{row.tenantName || 'Tüm işletmeler'} · {date(row.startsAt)}{row.endsAt ? ` – ${date(row.endsAt)}` : ' – süresiz'} · {row.isActive ? 'yayında' : 'kapalı'}</small>
+            <small>{row.tenantName || 'Tüm işletmeler'} · {date(row.startsAt)}{row.endsAt ? ` – ${date(row.endsAt)}` : ' – süresiz'} · {row.isActive ? (row.endsAt && new Date(row.endsAt).getTime() < now ? 'süresi doldu' : 'yayında') : 'kapalı'}</small>
           </div>
           <div className="announcement-admin-actions">
             <button type="button" className="button button-light button-small" onClick={() => void toggle(row)}>{row.isActive ? 'Kapat' : 'Yayınla'}</button>
@@ -685,31 +727,43 @@ export function MaintenancePage({ act }: { act: Act }) {
   const [enabled, setEnabled] = useState(false)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    let alive = true
-    void api<any>('/platform/maintenance').then(value => { if (!alive) return; setData(value); setEnabled(Boolean(value.enabled)); setMessage(value.message || '') })
-      .catch(() => { if (alive) setData({ enabled: false }) })
-    return () => { alive = false }
+  const [history, setHistory] = useState<any[]>([])
+  const [historyLoading, setHistoryLoading] = useState(true)
+  const loadState = useCallback(async () => {
+    try {
+      const value: any = await api('/platform/maintenance')
+      setData(value); setEnabled(Boolean(value.enabled)); setMessage(value.message || '')
+    } catch { setData({ enabled: false }) }
   }, [])
+  const loadHistory = useCallback(async () => {
+    setHistoryLoading(true)
+    try { setHistory(await api<any[]>('/platform/maintenance/history')) } catch { setHistory([]) }
+    finally { setHistoryLoading(false) }
+  }, [])
+  useEffect(() => { void loadState(); void loadHistory() }, [loadState, loadHistory])
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (busy) return
     setBusy(true)
     const saved = await act(() => api('/platform/maintenance', { method: 'PUT', body: JSON.stringify({ enabled, message }) }), enabled ? 'Bakım modu açıldı.' : 'Bakım modu kapatıldı.')
     setBusy(false)
-    if (saved) close()
+    if (saved) { await loadState(); await loadHistory() }
   }
   return <>
     <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="Bakım modu" description="Platform genelinde yazma işlemlerini geçici olarak durdurun." />
     <section className="panel">
-    <form className="modal-form" onSubmit={e => void save(e)}>
-      <div className="inline-note"><span>i</span>Açıkken tüm işletme ve araç sahibi hesaplarında yazma işlemleri durdurulur; okuma, çıkış ve ödeme webhook'u açık kalır. Platform yöneticileri muaftır.</div>
-      <label className="checkbox-row maintenance-toggle"><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} /> Bakım modunu aç</label>
-      <label>Kullanıcılara gösterilecek mesaj<textarea rows={3} maxLength={300} value={message} onChange={e => setMessage(e.target.value)} placeholder="Örn. Veritabanı güncellemesi nedeniyle 21:00–21:30 arası kayıt yapılamayacak." disabled={!enabled} /></label>
-      {data && <small className="field-hint">Şu anki durum: {data.enabled ? 'açık' : 'kapalı'}{data.message ? ` · ${data.message}` : ''}</small>}
-      <div className="modal-actions"><button type="button" className="button button-light" onClick={close}>Vazgeç</button><button className="button button-primary" disabled={busy}>{busy ? 'Kaydediliyor…' : enabled ? 'Bakım modunu aç' : 'Bakım modunu kapat'}</button></div>
-    </form>
-  </section>
+      <form className="modal-form" onSubmit={e => void save(e)}>
+        <div className="inline-note"><span>i</span>Açıkken tüm işletme ve araç sahibi hesaplarında yazma işlemleri durdurulur; okuma, çıkış ve ödeme webhook'u açık kalır. Platform yöneticileri muaftır.</div>
+        <label className="checkbox-row maintenance-toggle"><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} /> Bakım modunu aç</label>
+        <label>Kullanıcılara gösterilecek mesaj<textarea rows={3} maxLength={300} value={message} onChange={e => setMessage(e.target.value)} placeholder="Örn. Veritabanı güncellemesi nedeniyle 21:00–21:30 arası kayıt yapılamayacak." disabled={!enabled} /></label>
+        {data && <small className="field-hint">Şu anki durum: {data.enabled ? 'açık' : 'kapalı'}{data.message ? ` · ${data.message}` : ''}</small>}
+        <div className="modal-actions"><button type="button" className="button button-light" onClick={() => { setEnabled(Boolean(data?.enabled)); setMessage(data?.message || '') }}>Geri al</button><button className="button button-primary" disabled={busy}>{busy ? 'Kaydediliyor…' : enabled ? 'Bakım modunu aç' : 'Bakım modunu kapat'}</button></div>
+      </form>
+    </section>
+    <section className="panel table-panel">
+      <div className="panel-head"><div><h2>Bakım geçmişi <span className="count-pill">{history.length}</span></h2><p>Açma/kapatma işlemleri, zamanı ve gerekçesi</p></div><button type="button" className="button button-light button-small" onClick={() => void loadHistory()} disabled={historyLoading}>↻ Yenile</button></div>
+      {historyLoading ? <div className="platform-loading">Geçmiş yükleniyor…</div> : history.length ? <div className="table-scroll"><table><thead><tr><th>ZAMAN</th><th>DURUM</th><th>KULLANICI</th><th>GEREKÇE</th></tr></thead><tbody>{history.map(row => <tr key={row.id}><td>{date(row.changedAt)}</td><td><span className={`stock-state ${row.enabled ? 'stock-low' : 'stock-ok'}`}><i />{row.enabled ? 'Açıldı' : 'Kapatıldı'}</span></td><td>{row.userName || 'Platform'}</td><td><span className="audit-reason">{row.reason || '—'}</span></td></tr>)}</tbody></table></div> : <Empty title="Bakım kaydı yok" body="Bakım modu açılıp kapatıldığında burada listelenir." />}
+    </section>
   </>
 }
 

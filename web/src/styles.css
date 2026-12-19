@@ -2227,3 +2227,29 @@ button.maintenance-row:hover{background:#fbfcfd}
 /* Audit reasons are shown in full instead of an ellipsis. */
 .audit-reason{display:inline-block;max-width:360px;white-space:normal;overflow-wrap:anywhere;line-height:1.45}
 .plan-editor-toolbar{display:flex;justify-content:flex-end}
+
+/* Announcement list filters, support sorting and audit detail. */
+.announcement-list-toolbar{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.announcement-list-toolbar select,.support-toolbar select{height:32px;border:1px solid #e2e7eb;border-radius:7px;padding:0 8px;font-size:10px;color:#394751;background:#fff}
+.support-toolbar{flex-wrap:wrap}
+.support-status-filter{flex-wrap:wrap}
+.support-reply-status{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.audit-row{cursor:pointer}
+.audit-row:hover td{background:#f7faf8}
+.audit-reason{font-weight:600;color:#3d5649;background:#f2f8f4;border-radius:6px;padding:3px 6px}
+.audit-detail-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.audit-detail-grid>div{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border:1px solid #e9edf0;border-radius:8px;background:#fafcfc;min-width:0}
+.audit-detail-grid small,.audit-detail-block small,.audit-detail-reason small{font-size:8px;color:#8b96a0;font-weight:700;text-transform:uppercase;letter-spacing:.4px}
+.audit-detail-grid b{font-size:11px;color:#394651;overflow-wrap:anywhere}
+.audit-detail-block{display:flex;flex-direction:column;gap:4px}
+.audit-detail-block pre{margin:0;padding:9px 11px;border:1px solid #e9edf0;border-radius:8px;background:#fafcfc;white-space:pre-wrap;overflow-wrap:anywhere;font:10px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:#46554e}
+.audit-detail-reason{display:flex;flex-direction:column;gap:4px;padding:10px 11px;border:1px solid #dcece2;border-radius:8px;background:#f7fbf8}
+.audit-detail-reason p{margin:0;font-size:11px;line-height:1.55;color:#35503f;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:590px){.audit-detail-grid{grid-template-columns:1fr}}
+:root[data-theme="dark"] .announcement-list-toolbar select,:root[data-theme="dark"] .support-toolbar select{background:#121a21;border-color:#394752;color:#e1e8ec}
+:root[data-theme="dark"] .audit-row:hover td{background:#202b34}
+:root[data-theme="dark"] .audit-reason{background:#203b31;color:#b5e4c6}
+:root[data-theme="dark"] .audit-detail-grid>div,:root[data-theme="dark"] .audit-detail-block pre{background:#18232c;border-color:#2c3943;color:#d5dfe5}
+:root[data-theme="dark"] .audit-detail-grid b{color:#e6edf1}
+:root[data-theme="dark"] .audit-detail-reason{background:#1c3029;border-color:#315442}
+:root[data-theme="dark"] .audit-detail-reason p{color:#b9dcc9}

@@ -52,6 +52,7 @@ export function SupportPage({ act }: { act: Act }) {
 export function SupportTicketsPage({ act }: { act: Act }) {
   const [rows, setRows] = useState<any[]>([])
   const [statusFilter, setStatusFilter] = useState('')
+  const [sort, setSort] = useState('newest')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [activeId, setActiveId] = useState('')
@@ -77,23 +78,34 @@ export function SupportTicketsPage({ act }: { act: Act }) {
     setBusy(false)
     if (saved) { setActiveId(''); setResponse(''); await load() }
   }
+  const sortedRows = [...rows].sort((a, b) => {
+    if (sort === 'priority') {
+      const rank = (b.priority === 'High' ? 1 : 0) - (a.priority === 'High' ? 1 : 0)
+      if (rank !== 0) return rank
+    }
+    const diff = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    return sort === 'oldest' ? -diff : diff
+  })
   return <>
     <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="Destek talepleri" description="İşletmelerden gelen talepleri yanıtlayın ve durumlarını güncelleyin." />
     <section className="panel">
     <div className="modal-form">
       <div className="support-toolbar">
-        <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} aria-label="Duruma göre filtrele"><option value="">Tüm durumlar</option><option value="Open">Açık</option><option value="InProgress">İşlemde</option><option value="Resolved">Çözüldü</option></select>
+        <div className="segmented support-status-filter">
+          {[['', 'Tümü'], ['Open', 'Açık'], ['InProgress', 'İşlemde'], ['Resolved', 'Çözüldü']].map(([value, label]) => <button key={value} type="button" className={statusFilter === value ? 'selected' : ''} onClick={() => setStatusFilter(value)}>{label}</button>)}
+        </div>
+        <select value={sort} onChange={e => setSort(e.target.value)} aria-label="Sıralama"><option value="newest">Yeniden eskiye</option><option value="oldest">Eskiden yeniye</option><option value="priority">Yüksek öncelikli</option></select>
         <span className="count-pill">{rows.length}</span>
       </div>
       {error && <div className="form-error" role="alert">{error}</div>}
-      {loading ? <div className="empty">Talepler yükleniyor…</div> : rows.length ? <div className="support-ticket-list">{rows.map(ticket => <article className={`support-ticket${ticket.id === activeId ? ' is-active' : ''}`} key={ticket.id}>
+      {loading ? <div className="empty">Talepler yükleniyor…</div> : rows.length ? <div className="support-ticket-list">{sortedRows.map(ticket => <article className={`support-ticket${ticket.id === activeId ? ' is-active' : ''}`} key={ticket.id}>
         <div className="support-ticket-head"><b>{ticket.subject}</b><span className={`support-status status-${String(ticket.status).toLowerCase()}`}>{statusLabel(ticket.status)}</span>{ticket.priority === 'High' && <span className="support-priority">Yüksek öncelik</span>}</div>
         <small>{ticket.tenantName || 'İşletme'} · {date(ticket.createdAt)}{ticket.createdByName ? ` · ${ticket.createdByName}` : ''}</small>
         <p>{ticket.message}</p>
         {ticket.response && <div className="support-response"><b>Yanıt{ticket.respondedByName ? ` · ${ticket.respondedByName}` : ''}</b><p>{ticket.response}</p></div>}
         <div className="support-ticket-actions"><button type="button" className="button button-light button-small" onClick={() => openTicket(ticket)}>{ticket.id === activeId ? 'Formu kapat' : 'Yanıtla / durum'}</button></div>
         {ticket.id === activeId && <form className="support-reply" onSubmit={e => void save(e)}>
-          <div className="form-grid"><label>Durum<select value={status} onChange={e => setStatus(e.target.value)}><option value="Open">Açık</option><option value="InProgress">İşlemde</option><option value="Resolved">Çözüldü</option></select></label></div>
+          <div className="support-reply-status"><span className="field-label">Durum</span><div className="segmented">{['Open', 'InProgress', 'Resolved'].map(value => <button key={value} type="button" className={status === value ? 'selected' : ''} onClick={() => setStatus(value)}>{statusLabel(value)}</button>)}</div></div>
           <label>Yanıt<textarea rows={3} maxLength={4000} value={response} onChange={e => setResponse(e.target.value)} placeholder="Kullanıcıya gösterilecek yanıt" /></label>
           <div className="modal-actions"><button type="button" className="button button-light button-small" onClick={() => setActiveId('')}>Vazgeç</button><button className="button button-primary button-small" disabled={busy}>{busy ? 'Kaydediliyor…' : 'Kaydet'}</button></div>
         </form>}

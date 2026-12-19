@@ -99,6 +99,22 @@ public static class PlatformControlsEndpoints
 
         platform.MapGet("/maintenance", (MaintenanceState state) => Results.Ok(new { enabled = state.Enabled, message = state.Message }));
 
+        platform.MapGet("/maintenance/history", async (AppDbContext db) =>
+        {
+            var rows = await db.AuditEvents.AsNoTracking().Where(x => x.FieldName == "MaintenanceMode")
+                .OrderByDescending(x => x.ChangedAt).Take(50).ToListAsync();
+            var userIds = rows.Where(x => x.UserId.HasValue).Select(x => x.UserId!.Value).Distinct().ToList();
+            var names = await db.Users.AsNoTracking().Where(x => userIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.DisplayName);
+            return Results.Ok(rows.Select(x => new
+            {
+                x.Id,
+                enabled = string.Equals(x.AfterValue, "açık", StringComparison.OrdinalIgnoreCase),
+                x.Reason,
+                x.ChangedAt,
+                userName = x.UserId is Guid id ? names.GetValueOrDefault(id) : null
+            }));
+        });
+
         platform.MapPut("/maintenance", async (MaintenanceRequest request, AppDbContext db, MaintenanceState state, ClaimsPrincipal actor) =>
         {
             var message = request.Message?.Trim();
