@@ -88,14 +88,21 @@ export default function App() {
     let alive = true
     const fetchAnnouncements = () => { void api<any[]>('/announcements').then(rows => { if (alive) setAnnouncements(rows) }).catch(() => undefined) }
     fetchAnnouncements()
-    // SSE delivers announcement changes instantly; the slow poll only covers
-    // reconnects and events missed while the connection was down.
-    const source = typeof EventSource === 'undefined' ? null : new EventSource(`${API}/announcements/stream`, { withCredentials: true })
-    source?.addEventListener('announcement', fetchAnnouncements)
+    // The shared SSE connection refreshes this list on changes; the slow poll
+    // only covers reconnects and missed events.
     const timer = window.setInterval(fetchAnnouncements, 60000)
-    return () => { alive = false; source?.close(); window.clearInterval(timer) }
+    return () => { alive = false; window.clearInterval(timer) }
   }, [session, refreshKey])
   const refresh = useCallback(() => setRefreshKey(x => x + 1), [])
+  // One SSE connection per session: any relevant change refreshes the current page
+  // (announcements, support, work orders, appointments, branches).
+  useEffect(() => {
+    if (!session || typeof EventSource === 'undefined') return
+    const source = new EventSource(`${API}/events/stream`, { withCredentials: true })
+    const onChange = () => refresh()
+    source.addEventListener('change', onChange)
+    return () => { source.removeEventListener('change', onChange); source.close() }
+  }, [session, refresh])
   const changeBranch = (value: string) => {
     setActiveBranchState(value)
     try { localStorage.setItem('servis360-branch', value) } catch { /* storage may be unavailable */ }

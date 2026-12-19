@@ -248,7 +248,7 @@ public static class PortalEndpoints
             return Results.Ok(await AppointmentAvailability.GetDayAsync(db, business.Id, business, date, vehicleId));
         });
 
-        portal.MapPost("/appointments", async (PortalAppointmentRequest request, ClaimsPrincipal user, AppDbContext db) =>
+        portal.MapPost("/appointments", async (PortalAppointmentRequest request, ClaimsPrincipal user, AppDbContext db, RealtimeStream stream) =>
         {
             var userId = UserId(user);
             var email = user.FindFirstValue(ClaimTypes.Email)!;
@@ -265,6 +265,7 @@ public static class PortalEndpoints
             var appointment = new Appointment { TenantId = business.Id, CustomerId = customer.Id, VehicleId = request.VehicleId, StartsAt = check.Slot!.StartsAt, Reason = request.Reason.Trim(), Status = "Scheduled" };
             db.Appointments.Add(appointment);
             await db.SaveChangesAsync();
+            stream.Publish(new RealtimeEvent("appointment", business.Id, request.VehicleId));
             return Results.Created($"/api/v1/appointments/{appointment.Id}", new { appointment.Id, appointment.StartsAt, appointment.Status, accepted = true, message = "Randevunuz servis müsaitliğine göre onaylandı." });
         });
 
@@ -366,7 +367,7 @@ public static class PortalEndpoints
             return Results.Ok(items);
         });
 
-        portal.MapPost("/work-orders/{id:guid}/approval", async (Guid id, WorkOrderApprovalRequest request, ClaimsPrincipal user, AppDbContext db) =>
+        portal.MapPost("/work-orders/{id:guid}/approval", async (Guid id, WorkOrderApprovalRequest request, ClaimsPrincipal user, AppDbContext db, RealtimeStream stream) =>
         {
             var userId = UserId(user);
             var email = user.FindFirstValue(ClaimTypes.Email)!;
@@ -382,6 +383,7 @@ public static class PortalEndpoints
             db.WorkOrderStatusChanges.Add(new WorkOrderStatusChange { TenantId = order.TenantId, WorkOrderId = id, FromStatus = WorkOrderStatus.AwaitingApproval, ToStatus = next, Note = request.Note?.Trim() ?? "Araç sahibi portalından yanıtlandı." });
             db.AuditEvents.Add(new AuditEvent { TenantId = order.TenantId, UserId = userId, EntityType = "WorkOrder", EntityId = id, FieldName = "Status", BeforeValue = WorkOrderStatus.AwaitingApproval.ToString(), AfterValue = next.ToString(), Reason = "Araç sahibi portal onayı." });
             await db.SaveChangesAsync();
+            stream.Publish(new RealtimeEvent("work-order", order.TenantId, order.VehicleId));
             return Results.Ok(new { order.Id, status = order.Status.ToString() });
         });
     }

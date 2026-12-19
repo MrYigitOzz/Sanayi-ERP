@@ -1155,7 +1155,7 @@ public static class WorkshopEndpoints
             return Results.Created($"/api/v1/work-orders/{id}/activities/{activity.Id}", new { activity.Id, activity.Type, activity.Summary, activity.Note, activity.ShareWithOwner, activity.DueAtMileage, activity.DueAt, activity.CreatedAt, activity.CreatedByUserId, activity.PartId, partName, activity.Quantity });
         });
 
-        shop.MapPost("/work-orders/{id:guid}/status", async (Guid id, StatusChangeRequest request, AppDbContext db, TenantScope scope) =>
+        shop.MapPost("/work-orders/{id:guid}/status", async (Guid id, StatusChangeRequest request, AppDbContext db, TenantScope scope, RealtimeStream stream) =>
         {
             if (!Enum.TryParse<WorkOrderStatus>(request.Status, true, out var target)) return Results.BadRequest(new { message = "İş emri durumu geçersiz." });
             if (request.PaymentMethod is not null && !PaymentMethods.IsValid(request.PaymentMethod)) return Results.BadRequest(new { message = "Geçerli bir ödeme yöntemi seçin." });
@@ -1265,6 +1265,7 @@ public static class WorkshopEndpoints
             db.AuditEvents.Add(new AuditEvent { TenantId = scope.TenantId, UserId = scope.UserId, EntityType = "WorkOrder", EntityId = order.Id, FieldName = "Status", BeforeValue = previous.ToString(), AfterValue = target.ToString(), Reason = request.Note?.Trim() ?? "Durum güncellendi." });
             await db.SaveChangesAsync();
             await tx.CommitAsync();
+            stream.Publish(new RealtimeEvent("work-order", order.TenantId, order.VehicleId));
             return Results.Ok(new { order.Id, status = order.Status.ToString(), order.CompletedAt, order.DeliveredAt, incomeCreated, incomeAmount });
         });
 

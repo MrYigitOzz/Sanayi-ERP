@@ -24,7 +24,7 @@ public static class SupportEndpoints
             return Results.Ok(rows.Select(x => ToDto(x, names, null)));
         });
 
-        shop.MapPost("/tickets", async (SupportTicketRequest request, AppDbContext db, TenantScope scope) =>
+        shop.MapPost("/tickets", async (SupportTicketRequest request, AppDbContext db, TenantScope scope, RealtimeStream stream) =>
         {
             var subject = request.Subject?.Trim();
             var message = request.Message?.Trim();
@@ -40,6 +40,7 @@ public static class SupportEndpoints
                 FieldName = "Created", AfterValue = $"{subject} · {priority}", Reason = "Destek talebi oluşturuldu."
             });
             await db.SaveChangesAsync();
+            stream.Publish(new RealtimeEvent("support", TenantId: scope.TenantId, Platform: true));
             var names = await UserNamesAsync(db, [ticket.CreatedByUserId]);
             return Results.Created($"/api/v1/support/tickets/{ticket.Id}", ToDto(ticket, names, null));
         });
@@ -58,7 +59,7 @@ public static class SupportEndpoints
             return Results.Ok(rows.Select(x => ToDto(x, names, tenants.GetValueOrDefault(x.TenantId))));
         });
 
-        platform.MapPut("/{id:guid}", async (Guid id, SupportTicketUpdateRequest request, AppDbContext db, ClaimsPrincipal actor) =>
+        platform.MapPut("/{id:guid}", async (Guid id, SupportTicketUpdateRequest request, AppDbContext db, ClaimsPrincipal actor, RealtimeStream stream) =>
         {
             var ticket = await db.SupportTickets.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.Id == id);
             if (ticket is null) return Results.NotFound();
@@ -85,6 +86,7 @@ public static class SupportEndpoints
                 Reason = "Platform destek talebini güncelledi."
             });
             await db.SaveChangesAsync();
+            stream.Publish(new RealtimeEvent("support", TenantId: ticket.TenantId, Platform: true));
             return Results.Ok(new { ticket.Id, ticket.Status, ticket.Response, ticket.RespondedAt, ticket.ResolvedAt });
         });
     }

@@ -124,3 +124,37 @@ test('owner gün sonunu kapatır ve yeniden açar', async ({ page }) => {
   await panel.getByRole('button', { name: 'Kapanışı aç' }).click()
   await expect(panel.getByLabel('Sayılan nakit (₺)')).toBeVisible()
 })
+
+test('owner destek talebi oluşturur ve listede görür', async ({ page }) => {
+  const subject = `E2E destek ${uniqueSuffix()}`
+  await page.goto('/#support')
+  await expect(page.getByRole('heading', { name: 'Destek talepleri' })).toBeVisible()
+  await page.getByLabel('Konu').fill(subject)
+  await page.getByLabel('Mesaj').fill('Otomatik test talebi.')
+  await page.getByRole('button', { name: 'Talebi gönder' }).click()
+  const ticket = page.locator('.support-ticket').filter({ hasText: subject })
+  await expect(ticket).toBeVisible()
+  await expect(ticket).toContainText('Açık')
+})
+
+test('owner firma müşteri kartını düzenler', async ({ page }) => {
+  const suffix = uniqueSuffix()
+  const companyName = `E2E Düzenleme ${suffix}`
+  const created = await page.request.post('/api/v1/customers', {
+    data: { companyName, kind: 'Company', firstName: '', lastName: '', taxNumber: String(Date.now()).slice(-10), contactName: 'İlk Yetkili' },
+    headers: await csrfHeaders(page),
+  })
+  expect(created.status()).toBe(201)
+
+  await page.goto('/#customers')
+  await page.getByPlaceholder('İsim, telefon veya plaka ara').fill(companyName)
+  const row = page.locator('.table-panel').first().locator('tbody tr').filter({ hasText: companyName })
+  await expect(row).toBeVisible()
+  await row.getByRole('button', { name: 'Düzenle' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Yetkili kişi').fill('Yeni Yetkili')
+  await dialog.getByLabel('Değişiklik gerekçesi').fill('E2E müşteri kartı düzenleme testi.')
+  await dialog.getByRole('button', { name: 'Değişiklikleri kaydet' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.locator('.table-panel').first().locator('tbody tr').filter({ hasText: 'Yeni Yetkili' })).toBeVisible()
+})

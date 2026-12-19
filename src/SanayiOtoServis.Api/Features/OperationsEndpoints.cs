@@ -312,7 +312,7 @@ public static class OperationsEndpoints
             return Results.Ok(new AppointmentSettingsDto(business.AppointmentOpenTime, business.AppointmentCloseTime, business.AppointmentSlotMinutes, business.AppointmentCapacityPerSlot, business.AppointmentWorkingDays));
         }).RequireAuthorization("Manager");
 
-        shop.MapPost("/appointments", async (AppointmentRequest request, AppDbContext db, TenantScope scope) =>
+        shop.MapPost("/appointments", async (AppointmentRequest request, AppDbContext db, TenantScope scope, RealtimeStream stream) =>
         {
             if (request.StartsAt <= DateTimeOffset.UtcNow || string.IsNullOrWhiteSpace(request.Reason)) return Results.BadRequest(new { message = "Gelecekte bir randevu zamanı ve açıklama gerekli." });
             if (!await db.CustomerVehicles.AnyAsync(x => x.CustomerId == request.CustomerId && x.VehicleId == request.VehicleId)) return Results.BadRequest(new { message = "Müşteri ile araç eşleşmiyor." });
@@ -324,6 +324,7 @@ public static class OperationsEndpoints
             var appointment = new Appointment { CustomerId = request.CustomerId, VehicleId = request.VehicleId, StartsAt = check.Slot!.StartsAt, Reason = request.Reason.Trim() };
             db.Appointments.Add(appointment);
             await db.SaveChangesAsync();
+            stream.Publish(new RealtimeEvent("appointment", appointment.TenantId, appointment.VehicleId));
             return Results.Created($"/api/v1/appointments/{appointment.Id}", new { appointment.Id, appointment.StartsAt, appointment.Status });
         });
 
