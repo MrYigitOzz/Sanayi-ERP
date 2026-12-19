@@ -38,8 +38,8 @@ public static class WorkshopEndpoints
             var pageSize = Math.Clamp(take ?? 100, 1, 500);
             var rows = await query.OrderBy(x => x.CompanyName).ThenBy(x => x.FirstName).ThenBy(x => x.LastName)
                 .Skip(Math.Max(0, skip ?? 0)).Take(pageSize)
-                .Select(x => new { x.Id, x.FirstName, x.LastName, x.CompanyName, x.Phone, x.Email, x.Notes, x.AnonymizedAt }).ToListAsync();
-            return Results.Ok(rows.Select(x => new CustomerDto(x.Id, x.FirstName, x.LastName, x.CompanyName, CustomerDisplayName(x.FirstName, x.LastName, x.CompanyName), x.Phone, x.Email, x.Notes, x.AnonymizedAt)).ToList());
+                .Select(x => new { x.Id, x.FirstName, x.LastName, x.CompanyName, x.Kind, x.TaxNumber, x.TaxOffice, x.ContactName, x.Phone, x.Email, x.Notes, x.AnonymizedAt }).ToListAsync();
+            return Results.Ok(rows.Select(x => new CustomerDto(x.Id, x.FirstName, x.LastName, x.CompanyName, CustomerDisplayName(x.FirstName, x.LastName, x.CompanyName), x.Phone, x.Email, x.Notes, x.AnonymizedAt, x.Kind, x.TaxNumber, x.TaxOffice, x.ContactName)).ToList());
         });
 
         shop.MapPost("/customers", async (CustomerRequest request, AppDbContext db, TenantScope scope) =>
@@ -49,12 +49,20 @@ public static class WorkshopEndpoints
             var companyName = string.IsNullOrWhiteSpace(request.CompanyName) ? null : request.CompanyName.Trim();
             if (companyName is null && string.IsNullOrWhiteSpace(firstName)) return Results.BadRequest(new { message = "Müşteri adı veya firma adı gerekli." });
             if (firstName.Length > 80 || lastName.Length > 80 || (companyName?.Length ?? 0) > 160) return Results.BadRequest(new { message = "Ad ve soyad en fazla 80, firma adı 160 karakter olabilir." });
+            var kind = NormalizeCustomerKind(request.Kind, companyName);
+            if (kind == "Company" && companyName is null) return Results.BadRequest(new { message = "Firma kartı için firma adı gerekli." });
+            var taxNumber = kind == "Company" ? NormalizeTaxNumber(request.TaxNumber) : null;
+            if (taxNumber is not null && taxNumber.Length is not (10 or 11)) return Results.BadRequest(new { message = "Vergi numarası 10 veya 11 haneli olmalı." });
+            var taxOffice = kind == "Company" ? NullIfEmpty(request.TaxOffice) : null;
+            var contactName = kind == "Company" ? NullIfEmpty(request.ContactName) : null;
+            if ((taxOffice?.Length ?? 0) > 100 || (contactName?.Length ?? 0) > 160) return Results.BadRequest(new { message = "Vergi dairesi en fazla 100, yetkili kişi 160 karakter olabilir." });
+            if (taxNumber is not null && await db.Customers.AnyAsync(x => x.TaxNumber == taxNumber)) return Results.Conflict(new { message = "Bu vergi numarasıyla kayıtlı bir müşteri var." });
             var plate = string.IsNullOrWhiteSpace(request.Plate) ? null : NormalizePlate(request.Plate);
             if (plate is { Length: < 4 or > 20 }) return Results.BadRequest(new { message = "Plaka geçersiz." });
             if (request.ModelYear is int modelYear && (modelYear < 1950 || modelYear > DateTime.UtcNow.Year + 1))
                 return Results.BadRequest(new { message = "Model yılı geçersiz." });
 
-            var customer = new Customer { FirstName = firstName, LastName = lastName, CompanyName = companyName, Phone = request.Phone?.Trim(), Email = request.Email?.Trim().ToLowerInvariant(), Notes = request.Notes?.Trim() };
+            var customer = new Customer { FirstName = firstName, LastName = lastName, CompanyName = companyName, Kind = kind, TaxNumber = taxNumber, TaxOffice = taxOffice, ContactName = contactName, Phone = request.Phone?.Trim(), Email = request.Email?.Trim().ToLowerInvariant(), Notes = request.Notes?.Trim() };
             db.Customers.Add(customer);
 
             if (plate is not null)
@@ -78,7 +86,7 @@ public static class WorkshopEndpoints
             }
 
             await db.SaveChangesAsync();
-            return Results.Created($"/api/v1/customers/{customer.Id}", new CustomerDto(customer.Id, customer.FirstName, customer.LastName, customer.CompanyName, customer.Name, customer.Phone, customer.Email, customer.Notes, customer.AnonymizedAt));
+            return Results.Created($"/api/v1/customers/{customer.Id}", new CustomerDto(customer.Id, customer.FirstName, customer.LastName, customer.CompanyName, customer.Name, customer.Phone, customer.Email, customer.Notes, customer.AnonymizedAt, customer.Kind, customer.TaxNumber, customer.TaxOffice, customer.ContactName));
         });
 
         shop.MapPut("/customers/{id:guid}", async (Guid id, CustomerUpdateRequest request, AppDbContext db, TenantScope scope) =>
@@ -91,8 +99,17 @@ public static class WorkshopEndpoints
             var companyName = string.IsNullOrWhiteSpace(request.CompanyName) ? null : request.CompanyName.Trim();
             if (companyName is null && string.IsNullOrWhiteSpace(firstName)) return Results.BadRequest(new { message = "Müşteri adı veya firma adı gerekli." });
             if (firstName.Length > 80 || lastName.Length > 80 || (companyName?.Length ?? 0) > 160) return Results.BadRequest(new { message = "Ad ve soyad en fazla 80, firma adı 160 karakter olabilir." });
+            var kind = NormalizeCustomerKind(request.Kind, companyName);
+            if (kind == "Company" && companyName is null) return Results.BadRequest(new { message = "Firma kartı için firma adı gerekli." });
+            var taxNumber = kind == "Company" ? NormalizeTaxNumber(request.TaxNumber) : null;
+            if (taxNumber is not null && taxNumber.Length is not (10 or 11)) return Results.BadRequest(new { message = "Vergi numarası 10 veya 11 haneli olmalı." });
+            var taxOffice = kind == "Company" ? NullIfEmpty(request.TaxOffice) : null;
+            var contactName = kind == "Company" ? NullIfEmpty(request.ContactName) : null;
+            if ((taxOffice?.Length ?? 0) > 100 || (contactName?.Length ?? 0) > 160) return Results.BadRequest(new { message = "Vergi dairesi en fazla 100, yetkili kişi 160 karakter olabilir." });
+            if (taxNumber is not null && await db.Customers.AnyAsync(x => x.TaxNumber == taxNumber && x.Id != id)) return Results.Conflict(new { message = "Bu vergi numarasıyla kayıtlı başka bir müşteri var." });
             var before = $"{customer.Name}|{customer.Phone}|{customer.Email}";
             customer.FirstName = firstName; customer.LastName = lastName; customer.CompanyName = companyName;
+            customer.Kind = kind; customer.TaxNumber = taxNumber; customer.TaxOffice = taxOffice; customer.ContactName = contactName;
             customer.Phone = request.Phone?.Trim(); customer.Email = request.Email?.Trim().ToLowerInvariant();
             db.AuditEvents.Add(new AuditEvent { TenantId = scope.TenantId, UserId = scope.UserId, EntityType = "Customer", EntityId = id, FieldName = "Contact", BeforeValue = before, AfterValue = $"{customer.Name}|{customer.Phone}|{customer.Email}", Reason = request.Reason.Trim() });
             await db.SaveChangesAsync();
@@ -1409,6 +1426,10 @@ public static class WorkshopEndpoints
     private static string CustomerDisplayName(string firstName, string lastName, string? companyName) =>
         string.IsNullOrWhiteSpace(companyName) ? $"{firstName} {lastName}".Trim() : companyName;
     private static string? NullIfEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    private static string NormalizeCustomerKind(string? kind, string? companyName) =>
+        string.Equals(kind, "Company", StringComparison.OrdinalIgnoreCase) || (kind is null && companyName is not null) ? "Company" : "Individual";
+    private static string? NormalizeTaxNumber(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : new string(value.Where(char.IsDigit).ToArray());
 
     private static string BuildDeliveryIncomeDescription(WorkOrder order, Customer customer, Vehicle vehicle)
     {
@@ -1422,9 +1443,9 @@ public static class WorkshopEndpoints
         DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(value, TimeZoneInfo.FindSystemTimeZoneById("Europe/Istanbul")).DateTime);
 }
 
-public sealed record CustomerRequest(string? FirstName, string? LastName, string? CompanyName, string? Phone, string? Email, string? Notes, string? Plate = null, string? Vin = null, string? Make = null, string? Model = null, int? ModelYear = null);
-public sealed record CustomerUpdateRequest(string? FirstName, string? LastName, string? CompanyName, string? Phone, string? Email, string Reason);
-public sealed record CustomerDto(Guid Id, string FirstName, string LastName, string? CompanyName, string Name, string? Phone, string? Email, string? Notes, DateTimeOffset? AnonymizedAt = null);
+public sealed record CustomerRequest(string? FirstName, string? LastName, string? CompanyName, string? Phone, string? Email, string? Notes, string? Plate = null, string? Vin = null, string? Make = null, string? Model = null, int? ModelYear = null, string? Kind = null, string? TaxNumber = null, string? TaxOffice = null, string? ContactName = null);
+public sealed record CustomerUpdateRequest(string? FirstName, string? LastName, string? CompanyName, string? Phone, string? Email, string Reason, string? Kind = null, string? TaxNumber = null, string? TaxOffice = null, string? ContactName = null);
+public sealed record CustomerDto(Guid Id, string FirstName, string LastName, string? CompanyName, string Name, string? Phone, string? Email, string? Notes, DateTimeOffset? AnonymizedAt = null, string Kind = "Individual", string? TaxNumber = null, string? TaxOffice = null, string? ContactName = null);
 public sealed record VehicleRequest(Guid CustomerId, string Plate, string? Vin, string? Make, string? Model, int? ModelYear);
 public sealed record PlateChangeRequest(string Plate, string Reason);
 public sealed record VehicleDto(Guid Id, string Plate, string? Vin, string? Make, string? Model, int? ModelYear);

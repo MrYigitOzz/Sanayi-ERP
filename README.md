@@ -5,6 +5,7 @@ Bağımsız sanayi oto servisleri için tenant izolasyonlu, çevrim içi SaaS. S
 ## Öne çıkanlar
 
 - İşletme, ekip/rol, müşteri ve araç kayıtları; plaka geçmişi ve VIN zorunluluğu olmadan kalıcı araç kimliği.
+- Bireysel ve firma/filo müşteri kartları: vergi no/dairesi, yetkili kişi, gerekçeli düzenleme (denetim kaydı) ve KVKK dışa aktarma/anonimleştirme kapsamı.
 - İş emri, eklenebilir/düzenlenebilir/silinabilir işçilik ve parça satırları, sonradan düzeltilebilen kilometre/şikâyet/not/usta bilgileri, onay, kalite kontrolü, teslim ve otomatik gelir kaydı.
 - Randevu müsaitliği, kapasite kontrollü portal randevusu ve dolu saatlerde alternatif öneriler; haftalık takvim görünümü ve randevudan tek adımda iş emri açma.
 - Stok kartı (boyut/varyant ve kutu-paket içi adet dahil), depo hareketi, mal kabul ve iş emrinde parça kullanımında atomik stok düşümü; kalem düzenleme/silmede stok iadesi ve yeniden düşüm.

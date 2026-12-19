@@ -103,6 +103,12 @@ public sealed class Customer : TenantEntity
     public string FirstName { get; set; } = "";
     public string LastName { get; set; } = "";
     public string? CompanyName { get; set; }
+    /// <summary>Individual or Company (fleet/corporate customer).</summary>
+    public string Kind { get; set; } = "Individual";
+    public string? TaxNumber { get; set; }
+    public string? TaxOffice { get; set; }
+    /// <summary>Authorised person at a company customer.</summary>
+    public string? ContactName { get; set; }
     public string? Phone { get; set; }
     public string? Email { get; set; }
     public string? Notes { get; set; }

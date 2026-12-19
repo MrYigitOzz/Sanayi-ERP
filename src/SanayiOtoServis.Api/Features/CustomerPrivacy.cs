@@ -110,7 +110,8 @@ public static class CustomerPrivacy
             DateTimeOffset.UtcNow,
             new BusinessInfo(business?.Name ?? "", business?.Slug ?? ""),
             new CustomerInfo(customer.Id, customer.FirstName, customer.LastName, customer.CompanyName, DisplayName(customer),
-                customer.Phone, customer.Email, customer.Notes, customer.CreatedAt, customer.AnonymizedAt),
+                customer.Phone, customer.Email, customer.Notes, customer.CreatedAt, customer.AnonymizedAt,
+                customer.Kind, customer.TaxNumber, customer.TaxOffice, customer.ContactName),
             vehicles.Select(x => new VehicleInfo(x.Id, x.Plate, x.Vin, x.Make, x.Model, x.ModelYear, x.CreatedAt)).ToList(),
             orders.Select(order => new WorkOrderInfo(
                 order.Id,
@@ -293,6 +294,10 @@ public static class CustomerPrivacy
         customer.FirstName = "Anonim";
         customer.LastName = "Müşteri";
         customer.CompanyName = null;
+        customer.Kind = "Individual";
+        customer.TaxNumber = null;
+        customer.TaxOffice = null;
+        customer.ContactName = null;
         customer.Phone = null;
         customer.Email = null;
         customer.Notes = null;
@@ -327,6 +332,8 @@ public static class CustomerPrivacy
         Add(customer.FirstName);
         Add(customer.LastName);
         Add(customer.CompanyName);
+        Add(customer.TaxNumber);
+        Add(customer.ContactName);
         Add(customer.Phone);
         Add(customer.Email);
         var fullName = $"{customer.FirstName} {customer.LastName}".Trim();
@@ -412,7 +419,8 @@ public sealed record PrivacyExport(
 
 public sealed record BusinessInfo(string Name, string Slug);
 public sealed record CustomerInfo(Guid Id, string FirstName, string LastName, string? CompanyName, string Name,
-    string? Phone, string? Email, string? Notes, DateTimeOffset CreatedAt, DateTimeOffset? AnonymizedAt);
+    string? Phone, string? Email, string? Notes, DateTimeOffset CreatedAt, DateTimeOffset? AnonymizedAt,
+    string Kind = "Individual", string? TaxNumber = null, string? TaxOffice = null, string? ContactName = null);
 public sealed record VehicleInfo(Guid Id, string Plate, string? Vin, string? Make, string? Model, int? ModelYear, DateTimeOffset CreatedAt);
 public sealed record WorkOrderInfo(Guid Id, string Number, string Status, DateTimeOffset OpenedAt, DateTimeOffset? CompletedAt,
     DateTimeOffset? DeliveredAt, int? Mileage, string? CustomerComplaint, string? DamageNotes, string? InternalNotes,

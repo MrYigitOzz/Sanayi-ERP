@@ -3,7 +3,7 @@ import { api, downloadJsonFile, json } from '../lib/api'
 import { date, dateOnly } from '../lib/format'
 import type { Act } from '../lib/feedback'
 import { ComingSoon } from '../components/forms'
-import { Empty, Modal } from '../components/ui'
+import { Empty, FieldLabel, Modal } from '../components/ui'
 
 export function VehicleListPanel({ vehicles, onHistory }: { vehicles: any[]; onHistory: (id: string) => void }) {
   return <div className="panel table-panel"><div className="panel-head"><div><h2>Araçlar <span className="count-pill">{vehicles.length}</span></h2><p>İzin verilmiş geçmişi açıp araç sahibi portal daveti oluşturun</p></div></div>{vehicles.length ? <div className="table-scroll"><table><thead><tr><th>ARAÇ</th><th>PLAKA</th><th>VIN</th><th></th></tr></thead><tbody>{vehicles.map(v => <tr key={`${v.id}:${v.customerId}`}><td><b>{v.make} {v.model} {v.modelYear}</b></td><td className="mono">{v.plate}{v.warranty?.active && <span className="warranty-badge" title={v.warranty.endsAt ? `Garanti: ${dateOnly(v.warranty.endsAt)} tarihine kadar` : 'Garanti: kilometre limiti geçerli'}>◈ Garanti</span>}</td><td>{v.vin || '—'}</td><td><button className="button button-light button-small" onClick={() => onHistory(v.id)}>İzinli servis geçmişi</button></td></tr>)}</tbody></table></div> : <Empty title="Kayıtlı araç yok" body="Bir müşteri adına araç kabul ettiğinizde burada listelenir." />}</div>
@@ -37,37 +37,65 @@ export function SharedHistoryModal({ vehicle, close }: { vehicle: any | undefine
   return <Modal title={vehicle ? `${vehicle.plate} · paylaşılan servis geçmişi` : 'Paylaşılan servis geçmişi'} close={close} wide><div className="shared-history-modal">{loading ? <div className="empty">İzinli kayıtlar yükleniyor…</div> : error ? <div className="permission-error"><span>◈</span><div><b>{vehicle ? 'Araç geçmişi açılamadı' : 'Araç kaydı bulunamadı'}</b><p>{error}</p></div></div> : records.length ? records.map(r => <div className="shared-history-row" key={r.id}><div className="timeline-point" /><div><div className="timeline-meta"><b>{r.shop}</b><span>{date(r.servicedAt)}</span></div><p>{r.summary}</p><small>{r.mileage ? `${r.mileage.toLocaleString('tr-TR')} km` : 'Kilometre belirtilmedi'}</small>{r.documents?.map((d: any) => <a className="portal-doc-link" key={d.id} href={`/api/v1/vehicles/${vehicleId}/shared-history/${r.id}/documents/${d.id}`} target="_blank">▤ {d.fileName} · Aç</a>)}</div></div>) : <Empty title="Paylaşılan kayıt yok" body="Bu araç için servisler arası geçmiş paylaşılmamış." />}<div className="modal-actions"><button className="button button-light" onClick={close}>Kapat</button></div></div></Modal>
 }
 
-export function CustomerModal({ close, onSubmit }: { close: () => void; onSubmit: (payload: any) => void }) {
-  return <Modal title="Yeni müşteri" close={close}><form className="modal-form" onSubmit={e => {
+export function CustomerModal({ close, onSubmit, customer }: { close: () => void; onSubmit: (payload: any) => void; customer?: any }) {
+  const editing = Boolean(customer)
+  const [kind, setKind] = useState<'Individual' | 'Company'>(customer?.kind === 'Company' || Boolean(customer?.companyName) ? 'Company' : 'Individual')
+  const company = kind === 'Company'
+  return <Modal title={editing ? 'Müşteri kartını düzenle' : 'Yeni müşteri'} close={close}><form className="modal-form" onSubmit={e => {
     e.preventDefault()
     const f = new FormData(e.currentTarget)
     onSubmit({
-      firstName: f.get('firstName'), lastName: f.get('lastName'), companyName: null, phone: f.get('phone'), email: f.get('email'), notes: f.get('notes'),
-      plate: f.get('plate') || null, vin: f.get('vin') || null, make: f.get('make') || null, model: f.get('model') || null,
-      modelYear: f.get('modelYear') ? Number(f.get('modelYear')) : null,
+      kind,
+      firstName: f.get('firstName'),
+      lastName: f.get('lastName'),
+      companyName: company ? f.get('companyName') : null,
+      taxNumber: company ? f.get('taxNumber') : null,
+      taxOffice: company ? f.get('taxOffice') : null,
+      contactName: company ? f.get('contactName') : null,
+      phone: f.get('phone'), email: f.get('email'), notes: f.get('notes'),
+      ...(editing ? { reason: f.get('reason') } : {
+        plate: f.get('plate') || null, vin: f.get('vin') || null, make: f.get('make') || null, model: f.get('model') || null,
+        modelYear: f.get('modelYear') ? Number(f.get('modelYear')) : null,
+      })
     })
   }}>
     <div className="customer-kind-row">
-      <div className="segmented"><button type="button" className="selected">Bireysel müşteri</button><ComingSoon className="segmented-coming"><button type="button" disabled>Firma</button></ComingSoon></div>
+      <div className="segmented">
+        <button type="button" className={kind === 'Individual' ? 'selected' : ''} onClick={() => setKind('Individual')}>Bireysel müşteri</button>
+        <button type="button" className={kind === 'Company' ? 'selected' : ''} onClick={() => setKind('Company')}>Firma / filo</button>
+      </div>
     </div>
-    <div className="inline-note customer-kind-note"><span>i</span> Firma/filo müşteri kartları; kurumsal yetkili kişi, vergi bilgileri ve e-fatura akışıyla birlikte yakında açılacak. Şimdilik bireysel müşteri kartı oluşturabilirsiniz.</div>
-    <div className="form-section-title"><span>01</span><div><b>Müşteri bilgisi</b><small>İletişim bilgileri ve servis notu</small></div></div>
-    <div className="form-grid"><label>Ad<input name="firstName" required maxLength={80} placeholder="Müşteri adı" /></label><label>Soyad<input name="lastName" maxLength={80} placeholder="Soyadı" /></label></div>
-    <label>Telefon<input name="phone" maxLength={32} placeholder="05xx xxx xx xx" /></label>
-    <label>E-posta<input name="email" type="email" placeholder="ornek@eposta.com" /></label>
-    <label>Not<textarea name="notes" rows={3} placeholder="İsteğe bağlı müşteri notu" /></label>
-    <div className="form-section-title section-gap"><span>02</span><div><b>Araç bilgisi</b><small>Plaka girerseniz araç kartı müşteriye bağlanır</small></div></div>
+    <div className="inline-note customer-kind-note"><span>i</span> {company ? 'Firma kartında araçlar ve iş emirleri aynı müşteri altında toplanır; vergi bilgileri ve yetkili kişi kartta saklanır.' : 'Bireysel müşteri kartı; iletişim bilgileri ve araca bağlı servis geçmişiyle birlikte tutulur.'}</div>
+    <div className="form-section-title"><span>01</span><div><b>Müşteri bilgisi</b><small>{company ? 'Firma, vergi ve yetkili bilgileri' : 'İletişim bilgileri ve servis notu'}</small></div></div>
+    {company ? <div className="form-grid">
+      <label className="span-two"><FieldLabel required>Firma adı</FieldLabel><input name="companyName" required maxLength={160} defaultValue={customer?.companyName || ''} placeholder="Örn. ABC Lojistik A.Ş." /></label>
+      <label>Vergi / TC kimlik no<input name="taxNumber" inputMode="numeric" maxLength={11} defaultValue={customer?.taxNumber || ''} placeholder="10 veya 11 hane" /></label>
+      <label>Vergi dairesi<input name="taxOffice" maxLength={100} defaultValue={customer?.taxOffice || ''} placeholder="Örn. Esenyurt" /></label>
+      <label className="span-two">Yetkili kişi<input name="contactName" maxLength={160} defaultValue={customer?.contactName || ''} placeholder="Filo sorumlusu / satın alma" /></label>
+    </div> : <div className="form-grid">
+      <label><FieldLabel required>Ad</FieldLabel><input name="firstName" required maxLength={80} defaultValue={customer?.firstName || ''} placeholder="Müşteri adı" /></label>
+      <label>Soyad<input name="lastName" maxLength={80} defaultValue={customer?.lastName || ''} placeholder="Soyadı" /></label>
+    </div>}
     <div className="form-grid">
-      <label><span className="field-label-line">Plaka <span className="optional">İsteğe bağlı</span></span><input name="plate" maxLength={20} placeholder="34 ABC 123" autoComplete="off" /></label>
-      <label>Şasi no (VIN)<input name="vin" maxLength={32} placeholder="İsteğe bağlı" /></label>
-      <label>Marka<input name="make" maxLength={80} placeholder="Örn. Renault" /></label>
-      <label>Model<input name="model" maxLength={80} placeholder="Örn. Clio" /></label>
-      <label>Model yılı<input name="modelYear" type="number" min="1950" max={new Date().getFullYear() + 1} placeholder="2022" /></label>
+      <label>Telefon<input name="phone" maxLength={32} defaultValue={customer?.phone || ''} placeholder="05xx xxx xx xx" /></label>
+      <label>E-posta<input name="email" type="email" defaultValue={customer?.email || ''} placeholder="ornek@eposta.com" /></label>
     </div>
-    <div className="inline-note"><span>i</span> Plaka boş bırakılırsa yalnızca müşteri kartı oluşturulur. Plaka girildiğinde araç, aynı plaka daha önce kaydedilmişse mevcut kayıtla eşleştirilir.</div>
-    <div className="modal-actions"><button type="button" className="button button-light" onClick={close}>Vazgeç</button><button className="button button-primary">Müşteriyi kaydet</button></div>
+    <label>Not<textarea name="notes" rows={3} defaultValue={customer?.notes || ''} placeholder="İsteğe bağlı müşteri notu" /></label>
+    {editing ? <label><FieldLabel required>Değişiklik gerekçesi</FieldLabel><input name="reason" required minLength={3} maxLength={500} placeholder="Örn. firma unvanı ve vergi bilgisi güncellendi" /><small className="field-hint">Gerekçe denetim kaydına yazılır.</small></label> : <>
+      <div className="form-section-title section-gap"><span>02</span><div><b>Araç bilgisi</b><small>Plaka girerseniz araç kartı müşteriye bağlanır</small></div></div>
+      <div className="form-grid">
+        <label><span className="field-label-line">Plaka <span className="optional">İsteğe bağlı</span></span><input name="plate" maxLength={20} placeholder="34 ABC 123" autoComplete="off" /></label>
+        <label>Şasi no (VIN)<input name="vin" maxLength={32} placeholder="İsteğe bağlı" /></label>
+        <label>Marka<input name="make" maxLength={80} placeholder="Örn. Renault" /></label>
+        <label>Model<input name="model" maxLength={80} placeholder="Örn. Clio" /></label>
+        <label>Model yılı<input name="modelYear" type="number" min="1950" max={new Date().getFullYear() + 1} placeholder="2022" /></label>
+      </div>
+      <div className="inline-note"><span>i</span> Plaka boş bırakılırsa yalnızca müşteri kartı oluşturulur. Plaka girildiğinde araç, aynı plaka daha önce kaydedilmişse mevcut kayıtla eşleştirilir.</div>
+    </>}
+    <div className="modal-actions"><button type="button" className="button button-light" onClick={close}>Vazgeç</button><button className="button button-primary">{editing ? 'Değişiklikleri kaydet' : 'Müşteriyi kaydet'}</button></div>
   </form></Modal>
 }
+
 export function CustomerPrivacyModal({ customer, close, act }: { customer: any; close: () => void; act: Act }) {
   const [reason, setReason] = useState('')
   const [confirmed, setConfirmed] = useState(false)

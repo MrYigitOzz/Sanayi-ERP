@@ -1911,3 +1911,7 @@ button.maintenance-row:hover{background:#fbfcfd}
 :root[data-theme="dark"] .po-receive{background:#1c3029;border-color:#315442}
 :root[data-theme="dark"] .po-receive input,:root[data-theme="dark"] .po-draft-line select,:root[data-theme="dark"] .po-draft-line input{background:#121a21;border-color:#42515d;color:#eef3f6}
 :root[data-theme="dark"] .po-form{border-color:#2d3a44}
+
+/* Corporate customer chip. */
+.customer-kind-chip{display:inline-flex;align-items:center;padding:3px 6px;border-radius:8px;background:#eef2ff;color:#5573cb;font-size:8px;font-weight:700;flex:none;margin-left:4px}
+:root[data-theme="dark"] .customer-kind-chip{background:#25314d;color:#9db2ea}

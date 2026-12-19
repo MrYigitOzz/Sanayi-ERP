@@ -59,6 +59,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
         b.Entity<MfaRecoveryCode>().HasIndex(x => new { x.UserId, x.CodeHash }).IsUnique();
         b.Entity<Business>().HasIndex(x => x.Slug).IsUnique();
         b.Entity<Membership>().HasIndex(x => new { x.TenantId, x.UserId }).IsUnique();
+        b.Entity<Customer>().HasIndex(x => new { x.TenantId, x.TaxNumber }).IsUnique().HasFilter("\"TaxNumber\" IS NOT NULL");
         b.Entity<TeamInvite>().HasIndex(x => x.TokenHash).IsUnique();
         b.Entity<Vehicle>().HasIndex(x => x.Vin);
         b.Entity<VehiclePlateHistory>().HasIndex(x => new { x.Plate, x.ValidTo }).IsUnique().HasFilter("\"ValidTo\" IS NULL");
