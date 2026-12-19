@@ -216,7 +216,7 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 - Giriş e-postası değişikliği yeni adrese gönderilen onay koduyla tamamlanır (`/auth/email-change`): kod 2 saat geçerlidir, onay sonrası oturum kapatılır ve yeni adresle giriş yapılır.
 - Platform sahibi başka bir platform sahibinin parolasını göremez/sıfırlayamaz.
 - Parolalar hiçbir zaman log'a, tarayıcı `localStorage`'ına veya API yanıtı dışındaki bir yere yazılmaz. Geçici parolayı kopyaladıktan sonra güvenli kanaldan iletin.
-- **İki adımlı doğrulama (TOTP):** platform sahibi, işletme sahibi (Owner) ve yönetici (Manager) hesaplarında zorunludur; ilk girişte authenticator kurulumu istenir. 10 adet tek kullanımlık kurtarma kodu üretilir. Kayıp cihazda platform panelinden **MFA sıfırla** kullanılır; işlem denetim kaydına yazılır ve açık oturumları kapatır.
+- **İki adımlı doğrulama (TOTP):** platform sahibi hesaplarında zorunludur. İşletme hesapları (sahip, yönetici, çalışan) için isteğe bağlıdır: kullanıcı Hesap ayarlarından istediğinde etkinleştirir; etkinleştirdikten sonra her girişte kod istenir ve 10 adet kurtarma kodu üretilir. Kayıp cihazda platform panelinden **MFA sıfırla** kullanılır; işlem denetim kaydına yazılır ve açık oturumları kapatır.
 - Girişte 5 başarısız denemeden sonra hesap 15 dakika kilitlenir; MFA kodu denemeleri de aynı sayaca dahildir. Kilit, platform panelinden MFA sıfırlama ile kaldırılabilir.
 
 ## Toplu veri aktarımı
@@ -326,8 +326,7 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 | `PLATFORM_LOGIN_LOCAL_ONLY` | `true` iken platform yöneticisi girişi yalnızca loopback/özel ağdan kabul edilir. Varsayılan `true`; yalnızca ek bir erişim kapısı varsa kapatın. |
 | `ALLOW_PASSWORD_REVEAL` | `true` iken platform sahibi kasada saklanan parolayı görüntüleyebilir. Üretimde varsayılan `false`; parola sıfırlama akışını kullanın. |
 | `LOG_FORMAT` | `json` iken API logları JSON olarak yazılır; merkezi toplayıcılar için önerilir. Boşsa okunabilir metin. |
-| `RATE_LIMIT_API_PER_MINUTE` | IP başına genel API istek sınırı (varsayılan 300/dk, 10–10.000). Health uçları muaftır. |
-| `RATE_LIMIT_AUTH_PER_MINUTE`, `RATE_LIMIT_IMPORT_PER_MINUTE`, `RATE_LIMIT_PRIVACY_PER_MINUTE` | Uca özel sınırlar: giriş/MFA (varsayılan 10/dk), toplu içe aktarma (20/dk) ve KVKK işlemleri (10/dk). Üretim varsayılanlarını koruyun; yalnızca E2E için yükseltin. |
+| `RATE_LIMIT_API_PER_MINUTE` | IP başına genel API istek sınırı (varsayılan 300/dk, 10–10.000). Giriş/MFA için ayrı 10/dk sınırı vardır; health uçları muaftır. |
 | `DOCKER_SUBNET` | Compose ağının sabit alt ağı (varsayılan `172.28.0.0/24`). Değiştirirken `FORWARDED_TRUSTED_NETWORKS` de aynı CIDR olmalı; ağ yeniden oluşturulduğu için `docker compose down && docker compose up -d` gerekir. |
 | `FORWARDED_TRUSTED_NETWORKS` | `X-Forwarded-For/Proto` başlıklarına güvenilecek proxy CIDR'leri (virgülle ayrılmış). Varsayılan yalnızca Compose ağıdır; istemci IP spoofing'ini engeller. |
 | `VITE_SHOW_PLATFORM_LOGIN` | Web derlemesinde platform giriş bağlantısını zorla gösterir (`true`) veya gizler (`false`). Boş bırakılırsa yalnızca localhost/özel IP üzerinde görünür. |

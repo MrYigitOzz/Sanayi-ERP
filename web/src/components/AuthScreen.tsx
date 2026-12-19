@@ -94,7 +94,7 @@ export function AuthScreen({ onSession }: { onSession: (session: Session) => voi
         <div className="auth-bottom"><button type="button" onClick={() => { setMfa(null); setError(''); setMfaCode('') }}>← Giriş ekranına dön</button></div>
       </>}
       {mfa.kind === 'setup' && <>
-        <p>Bu hesap yönetici yetkisine sahip olduğu için iki adımlı doğrulama zorunludur. Google Authenticator, Microsoft Authenticator veya 1Password gibi bir uygulamaya aşağıdaki anahtarı ekleyin.</p>
+        <p>Bu platform yöneticisi hesabı için iki adımlı doğrulama zorunludur. Google Authenticator, Microsoft Authenticator veya 1Password gibi bir uygulamaya aşağıdaki anahtarı ekleyin.</p>
         <div className="mfa-secret"><code>{mfa.secret}</code><CopyButton value={mfa.secret} label="Kopyala" className="button button-light button-small" /></div>
         <a className="mfa-uri" href={mfa.uri}>Authenticator uygulamasında aç</a>
         <form className="form-stack" onSubmit={enableMfa}>

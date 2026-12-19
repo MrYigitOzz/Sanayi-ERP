@@ -207,8 +207,12 @@ public static class MfaService
     public const int MaxFailedAttempts = 5;
     public static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
 
+    /// <summary>
+    /// MFA is mandatory for platform owners only. Business accounts may enable it
+    /// voluntarily from settings (once enabled, every login verifies a code).
+    /// </summary>
     public static bool IsRequired(UserAccount user, string? membershipRole) =>
-        user.IsPlatformOwner || membershipRole is "Owner" or "Manager";
+        user.IsPlatformOwner;
 
     public static bool IsLocked(UserAccount user, out DateTimeOffset lockedUntil)
     {
