@@ -201,7 +201,9 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 - Her işletme “Merkez” şubesiyle başlar; Kurumsal planda ek şube açılabilir (platform bayrağıyla başka planlarda da geçici olarak açılabilir).
 - İş emirleri, randevular ve kasa hareketleri (gün sonu kapanışı dahil) şubeye bağlıdır. Üst çubuktaki şube seçici listeleri ve panelleri filtreler; “Tüm şubeler” görünümü sahip/yönetici/muhasebe içindir ve yazma işlemleri varsayılan şubeye gider.
 - Ekip sayfasından şube oluşturma/düzenleme ve çalışanlara şube erişimi atama yapılır; atama yoksa çalışan tüm şubeleri görür. İşletme sahibi ve yöneticiler her zaman tüm şubelere erişir.
-- Stok, tedarikçi ve satın alma kayıtları şube ortaktır; şube bazlı stok ve transferler sonraki fazdadır.
+- Şube bazlı stok bakiyesi tutulur: mal kabul, düzeltme, satın alma teslimi, iş emri parça tüketimi ve içe aktarma seçili şubeye işlenir; parça toplamı tüm şubelerin toplamı olarak senkron kalır. Listeler, kritik stok ve satın alma önerileri seçili şubeye göre hesaplanır.
+- Şubeler arası **stok transferi**: gönderimde kaynak şubeden düşer, teslim alınınca hedef şubeye eklenir, iptal edilirse kaynağa döner; tüm hareketler stok geçmişine yazılır.
+- Tedarikçi ve satın alma siparişi kayıtları şube ortaktır; şube bazlı satın alma sonraki adımdır.
 
 ## Hesap ve parola modeli
 

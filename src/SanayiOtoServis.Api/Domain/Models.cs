@@ -405,6 +405,36 @@ public sealed class PurchaseOrderLine : TenantEntity
     public decimal UnitCost { get; set; }
 }
 
+/// <summary>
+/// Per-branch stock of a catalog part. InventoryPart.QuantityOnHand stays as the
+/// tenant-wide total so existing availability checks keep working.
+/// </summary>
+public sealed class BranchStock : TenantEntity
+{
+    public Guid BranchId { get; set; }
+    public Guid PartId { get; set; }
+    public decimal QuantityOnHand { get; set; }
+}
+
+/// <summary>Stock moved between branches; source is deducted on send, target added on receive.</summary>
+public sealed class StockTransfer : TenantEntity
+{
+    public string Number { get; set; } = "";
+    public Guid FromBranchId { get; set; }
+    public Guid ToBranchId { get; set; }
+    public string Status { get; set; } = "Sent";
+    public string? Note { get; set; }
+    public DateTimeOffset? ReceivedAt { get; set; }
+    public List<StockTransferLine> Lines { get; set; } = [];
+}
+
+public sealed class StockTransferLine : TenantEntity
+{
+    public Guid TransferId { get; set; }
+    public Guid PartId { get; set; }
+    public decimal Quantity { get; set; }
+}
+
 public sealed class StockMovement : TenantEntity
 {
     public Guid PartId { get; set; }

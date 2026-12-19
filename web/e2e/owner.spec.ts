@@ -161,7 +161,7 @@ test('owner KVKK veri özetini indirir ve müşteriyi anonimleştirir', async ({
   })
   expect(blockedInvite.status()).toBe(409)
 
-  await page.getByPlaceholder('İsim, telefon veya plaka ara').fill('')
+  await page.getByPlaceholder('İsim, telefon veya plaka ara').fill(normalizedPlate)
   const anonymized = page.locator('.table-panel').first().locator('tbody tr').filter({ hasText: normalizedPlate })
   await expect(anonymized).toContainText('Anonim Müşteri')
   await expect(anonymized.getByText('Anonimleştirildi')).toBeVisible()

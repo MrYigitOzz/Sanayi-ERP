@@ -40,6 +40,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
     public DbSet<PurchaseOrder> PurchaseOrders => Set<PurchaseOrder>();
     public DbSet<PurchaseOrderLine> PurchaseOrderLines => Set<PurchaseOrderLine>();
     public DbSet<StockMovement> StockMovements => Set<StockMovement>();
+    public DbSet<BranchStock> BranchStocks => Set<BranchStock>();
+    public DbSet<StockTransfer> StockTransfers => Set<StockTransfer>();
+    public DbSet<StockTransferLine> StockTransferLines => Set<StockTransferLine>();
     public DbSet<StockReceipt> StockReceipts => Set<StockReceipt>();
     public DbSet<StockReceiptLine> StockReceiptLines => Set<StockReceiptLine>();
     public DbSet<CashEntry> CashEntries => Set<CashEntry>();
@@ -95,6 +98,12 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
         b.Entity<PurchaseOrderLine>().Property(x => x.UnitCost).HasPrecision(14, 2);
         b.Entity<StockMovement>().HasIndex(x => new { x.TenantId, x.WorkOrderLineId }).IsUnique();
         b.Entity<StockMovement>().HasIndex(x => new { x.TenantId, x.IdempotencyKey }).IsUnique();
+        b.Entity<BranchStock>().HasIndex(x => new { x.TenantId, x.BranchId, x.PartId }).IsUnique();
+        b.Entity<BranchStock>().Property(x => x.QuantityOnHand).HasPrecision(14, 3);
+        b.Entity<StockTransfer>().HasIndex(x => new { x.TenantId, x.Number }).IsUnique();
+        b.Entity<StockTransferLine>().HasIndex(x => new { x.TenantId, x.TransferId });
+        b.Entity<StockTransferLine>().HasOne<StockTransfer>().WithMany(x => x.Lines).HasForeignKey(x => x.TransferId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<StockTransferLine>().Property(x => x.Quantity).HasPrecision(14, 3);
         b.Entity<StockReceipt>().HasIndex(x => new { x.TenantId, x.IdempotencyKey }).IsUnique();
         b.Entity<StockReceiptLine>().HasIndex(x => new { x.TenantId, x.ReceiptId, x.PartId }).IsUnique();
         b.Entity<StockReceiptLine>().HasOne<StockReceipt>().WithMany().HasForeignKey(x => x.ReceiptId).OnDelete(DeleteBehavior.Cascade);

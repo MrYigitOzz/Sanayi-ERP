@@ -28,7 +28,15 @@ public static class OperationsEndpoints
             var monthIncome = canViewFinance
                 ? await db.CashEntries.Where(x => x.Type == "Income" && x.EntryDate >= monthStart).SumAsync(x => (decimal?)x.Amount) ?? 0
                 : (decimal?)null;
-            var lowStock = canViewInventory ? await db.InventoryParts.CountAsync(x => x.QuantityOnHand <= x.ReorderLevel) : (int?)null;
+            var lowStock = canViewInventory
+                ? scope.BranchId is Guid stockBranch
+                    ? await (from part in db.InventoryParts
+                             join stock in db.BranchStocks.Where(s => s.BranchId == stockBranch) on part.Id equals stock.PartId into stocks
+                             from stock in stocks.DefaultIfEmpty()
+                             where (stock == null ? 0m : stock.QuantityOnHand) <= part.ReorderLevel
+                             select part.Id).CountAsync()
+                    : await db.InventoryParts.CountAsync(x => x.QuantityOnHand <= x.ReorderLevel)
+                : (int?)null;
             var nextAppointments = await db.Appointments.Where(x => x.StartsAt >= DateTimeOffset.UtcNow && x.Status == "Scheduled").OrderBy(x => x.StartsAt).Take(5)
                 .Join(db.Customers, a => a.CustomerId, c => c.Id, (a, c) => new { a.Id, a.VehicleId, Name = c.CompanyName ?? (c.LastName == "" ? c.FirstName : c.FirstName + " " + c.LastName), a.StartsAt, a.Reason })
                 .Join(db.Vehicles, a => a.VehicleId, v => v.Id, (a, v) => new { a.Id, a.Name, a.StartsAt, a.Reason, v.Plate }).ToListAsync();
@@ -36,7 +44,7 @@ public static class OperationsEndpoints
             return Results.Ok(new { today, openOrders, awaitingApproval = awaiting, completedToday, monthIncome, lowStock, nextAppointments });
         });
 
-        shop.MapGet("/inventory", async (string? q, int? skip, int? take, AppDbContext db) =>
+        shop.MapGet("/inventory", async (string? q, int? skip, int? take, AppDbContext db, TenantScope scope) =>
         {
             var parts = db.InventoryParts.AsNoTracking();
             if (!string.IsNullOrWhiteSpace(q))
@@ -48,10 +56,15 @@ public static class OperationsEndpoints
             var rows = await parts.OrderBy(x => x.Name).ThenBy(x => x.Size).Skip(Math.Max(0, skip ?? 0)).Take(pageSize).ToListAsync();
             var supplierIds = rows.Where(x => x.SupplierId.HasValue).Select(x => x.SupplierId!.Value).Distinct().ToList();
             var supplierNames = supplierIds.Count == 0 ? new Dictionary<Guid, string>() : await db.Suppliers.AsNoTracking().Where(x => supplierIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name);
-            return Results.Ok(rows.Select(x => ToInventoryPartDto(x, x.SupplierId is Guid id && supplierNames.TryGetValue(id, out var name) ? name : null)));
+            var branchQuantities = await BranchQuantitiesAsync(db, scope.BranchId, rows.Select(x => x.Id));
+            return Results.Ok(rows.Select(x =>
+            {
+                var dto = ToInventoryPartDto(x, x.SupplierId is Guid id && supplierNames.TryGetValue(id, out var name) ? name : null);
+                return scope.BranchId is null ? dto : dto with { QuantityOnHand = branchQuantities.GetValueOrDefault(x.Id) };
+            }));
         }).RequireAuthorization("Finance");
 
-        shop.MapGet("/inventory/catalog", async (string? q, int? skip, int? take, AppDbContext db) =>
+        shop.MapGet("/inventory/catalog", async (string? q, int? skip, int? take, AppDbContext db, TenantScope scope) =>
         {
             var parts = db.InventoryParts.AsNoTracking();
             if (!string.IsNullOrWhiteSpace(q))
@@ -60,10 +73,13 @@ public static class OperationsEndpoints
                 parts = parts.Where(x => x.Sku.ToLower().Contains(value) || x.Name.ToLower().Contains(value) || (x.Size != null && x.Size.ToLower().Contains(value)) || (x.Barcode != null && x.Barcode.ToLower().Contains(value)));
             }
             var pageSize = Math.Clamp(take ?? 100, 1, 500);
-            return Results.Ok(await parts.OrderBy(x => x.Name).ThenBy(x => x.Size).Skip(Math.Max(0, skip ?? 0)).Take(pageSize).Select(x => new InventoryCatalogDto(x.Id, x.Sku, x.Barcode, x.Name, x.Size, x.Unit, x.UnitsPerPackage, x.QuantityOnHand, x.SalePrice)).ToListAsync());
+            var rows = await parts.OrderBy(x => x.Name).ThenBy(x => x.Size).Skip(Math.Max(0, skip ?? 0)).Take(pageSize).Select(x => new InventoryCatalogDto(x.Id, x.Sku, x.Barcode, x.Name, x.Size, x.Unit, x.UnitsPerPackage, x.QuantityOnHand, x.SalePrice)).ToListAsync();
+            if (scope.BranchId is null) return Results.Ok(rows);
+            var branchQuantities = await BranchQuantitiesAsync(db, scope.BranchId, rows.Select(x => x.Id));
+            return Results.Ok(rows.Select(x => x with { QuantityOnHand = branchQuantities.GetValueOrDefault(x.Id) }));
         });
 
-        shop.MapGet("/inventory/lookup", async (string? code, AppDbContext db) =>
+        shop.MapGet("/inventory/lookup", async (string? code, AppDbContext db, TenantScope scope) =>
         {
             var value = code?.Trim();
             if (string.IsNullOrWhiteSpace(value)) return Results.BadRequest(new { message = "Barkod veya stok kodu gerekli." });
@@ -71,10 +87,12 @@ public static class OperationsEndpoints
                 .Select(x => new InventoryPartDto(x.Id, x.Sku, x.Barcode, x.Name, x.Size, x.Unit, x.UnitsPerPackage, x.QuantityOnHand, x.ReorderLevel, x.CostPrice, x.SalePrice)).FirstOrDefaultAsync();
             part ??= await db.InventoryParts.AsNoTracking().Where(x => x.Sku == value.ToUpperInvariant())
                 .Select(x => new InventoryPartDto(x.Id, x.Sku, x.Barcode, x.Name, x.Size, x.Unit, x.UnitsPerPackage, x.QuantityOnHand, x.ReorderLevel, x.CostPrice, x.SalePrice)).SingleOrDefaultAsync();
+            if (part is not null && scope.BranchId is Guid lookupBranch)
+                part = part with { QuantityOnHand = await BranchStockLedger.AvailableAsync(db, lookupBranch, part.Id) };
             return part is null ? Results.NotFound(new { message = "Bu kodla eşleşen parça yok. Yeni parça kartı oluşturabilir veya kodu eşleştirebilirsiniz." }) : Results.Ok(part);
         }).RequireAuthorization("Finance");
 
-        shop.MapPost("/inventory", async (InventoryPartRequest request, AppDbContext db) =>
+        shop.MapPost("/inventory", async (InventoryPartRequest request, AppDbContext db, TenantScope scope) =>
         {
             if (!TryNormalizePartFields(request.Sku, request.Name, request.Size, request.Unit, request.UnitsPerPackage, out var sku, out var name, out var size, out var unit, out var unitsPerPackage, out var fieldError))
                 return Results.BadRequest(new { message = fieldError });
@@ -85,10 +103,15 @@ public static class OperationsEndpoints
             if (barcode is { Length: > 120 }) return Results.BadRequest(new { message = "Barkod en fazla 120 karakter olabilir." });
             if (barcode is not null && await db.InventoryParts.AnyAsync(x => x.Barcode == barcode)) return Results.Conflict(new { message = "Bu barkod başka bir parça kartında kayıtlı." });
             if (request.SupplierId is Guid supplierId && !await db.Suppliers.AnyAsync(x => x.Id == supplierId)) return Results.BadRequest(new { message = "Seçilen tedarikçi bu işletmede bulunamadı." });
+            if (scope.OperationBranchId is not Guid openingBranch) return Results.BadRequest(new { message = "Stok girişi için bir şube seçin." });
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-            var part = new InventoryPart { Sku = sku, Barcode = barcode, Name = name, Size = size, Unit = unit, UnitsPerPackage = unitsPerPackage, ReorderLevel = request.ReorderLevel, CostPrice = request.CostPrice, SalePrice = request.SalePrice, QuantityOnHand = request.InitialQuantity, SupplierId = request.SupplierId };
+            var part = new InventoryPart { Sku = sku, Barcode = barcode, Name = name, Size = size, Unit = unit, UnitsPerPackage = unitsPerPackage, ReorderLevel = request.ReorderLevel, CostPrice = request.CostPrice, SalePrice = request.SalePrice, QuantityOnHand = 0, SupplierId = request.SupplierId };
             db.InventoryParts.Add(part);
-            if (request.InitialQuantity > 0) db.StockMovements.Add(new StockMovement { PartId = part.Id, QuantityDelta = request.InitialQuantity, Reason = "Açılış stoku", IdempotencyKey = $"opening:{part.Id}" });
+            if (request.InitialQuantity > 0)
+            {
+                db.StockMovements.Add(new StockMovement { PartId = part.Id, QuantityDelta = request.InitialQuantity, Reason = "Açılış stoku", IdempotencyKey = $"opening:{part.Id}" });
+                await BranchStockLedger.ApplyAsync(db, openingBranch, part, request.InitialQuantity);
+            }
             await db.SaveChangesAsync();
             await tx.CommitAsync();
             var supplierName = request.SupplierId is Guid createdSupplierId ? await db.Suppliers.Where(x => x.Id == createdSupplierId).Select(x => x.Name).SingleAsync() : null;
@@ -123,8 +146,9 @@ public static class OperationsEndpoints
             return Results.Ok(ToInventoryPartDto(part, supplierName));
         }).RequireAuthorization("Finance");
 
-        shop.MapPost("/inventory/receipts", async (StockReceiptRequest request, AppDbContext db, CancellationToken ct) =>
+        shop.MapPost("/inventory/receipts", async (StockReceiptRequest request, AppDbContext db, TenantScope scope, CancellationToken ct) =>
         {
+            if (scope.OperationBranchId is not Guid receiptBranch) return Results.BadRequest(new { message = "Mal kabulü için bir şube seçin." });
             if (string.IsNullOrWhiteSpace(request.IdempotencyKey) || request.IdempotencyKey.Length > 120 || request.Lines.Count is < 1 or > 100 || request.Lines.Any(x => x.Quantity <= 0))
                 return Results.BadRequest(new { message = "Mal kabulü için anahtar ve 1–100 arası pozitif miktarlı satır gerekli." });
             if (request.Lines.GroupBy(x => x.PartId).Any(g => g.Count() > 1))
@@ -155,7 +179,7 @@ public static class OperationsEndpoints
             foreach (var line in request.Lines)
             {
                 var part = parts.Single(x => x.Id == line.PartId);
-                part.QuantityOnHand += line.Quantity;
+                await BranchStockLedger.ApplyAsync(db, receiptBranch, part, line.Quantity, ct);
                 db.StockReceiptLines.Add(new StockReceiptLine { ReceiptId = receipt.Id, PartId = part.Id, Quantity = line.Quantity });
                 var detail = string.Join(" · ", new[] { "Mal kabulü", receipt.SupplierName, receipt.Reference }.Where(x => !string.IsNullOrWhiteSpace(x)));
                 db.StockMovements.Add(new StockMovement { PartId = part.Id, QuantityDelta = line.Quantity, Reason = detail, IdempotencyKey = $"receipt:{key}:{part.Id:N}" });
@@ -175,20 +199,22 @@ public static class OperationsEndpoints
             return Results.Ok(new { receiptId = receipt.Id, duplicate = false });
         }).RequireAuthorization("Finance");
 
-        shop.MapPost("/inventory/{id:guid}/adjustments", async (Guid id, StockAdjustmentRequest request, AppDbContext db) =>
+        shop.MapPost("/inventory/{id:guid}/adjustments", async (Guid id, StockAdjustmentRequest request, AppDbContext db, TenantScope scope) =>
         {
             if (request.QuantityDelta == 0 || string.IsNullOrWhiteSpace(request.Reason) || string.IsNullOrWhiteSpace(request.IdempotencyKey))
                 return Results.BadRequest(new { message = "Sıfır olmayan miktar, gerekçe ve yinelenmeye karşı koruma anahtarı gerekli." });
+            if (scope.OperationBranchId is not Guid adjustmentBranch) return Results.BadRequest(new { message = "Stok düzeltmesi için bir şube seçin." });
             if (await db.StockMovements.AnyAsync(x => x.IdempotencyKey == request.IdempotencyKey)) return Results.Ok(new { duplicate = true });
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
             var part = await db.InventoryParts.SingleOrDefaultAsync(x => x.Id == id);
             if (part is null) return Results.NotFound();
-            if (part.QuantityOnHand + request.QuantityDelta < 0) return Results.Conflict(new { message = "Stok miktarı sıfırın altına inemez." });
-            part.QuantityOnHand += request.QuantityDelta;
+            var branchQuantity = await BranchStockLedger.AvailableAsync(db, adjustmentBranch, id);
+            if (branchQuantity + request.QuantityDelta < 0) return Results.Conflict(new { message = "Şube stok miktarı sıfırın altına inemez." });
+            await BranchStockLedger.ApplyAsync(db, adjustmentBranch, part, request.QuantityDelta);
             db.StockMovements.Add(new StockMovement { PartId = id, QuantityDelta = request.QuantityDelta, Reason = request.Reason.Trim(), IdempotencyKey = request.IdempotencyKey.Trim() });
             await db.SaveChangesAsync();
             await tx.CommitAsync();
-            return Results.Ok(new { part.Id, part.QuantityOnHand });
+            return Results.Ok(new { part.Id, quantityOnHand = branchQuantity + request.QuantityDelta });
         }).RequireAuthorization("Finance");
 
         shop.MapGet("/stock-movements", async (Guid? partId, AppDbContext db) =>
@@ -249,11 +275,15 @@ public static class OperationsEndpoints
         }).RequireAuthorization("Finance");
 
         // Low-stock parts turned into a shopping list with quantities and estimated cost.
-        shop.MapGet("/inventory/purchase-suggestions", async (AppDbContext db) =>
+        shop.MapGet("/inventory/purchase-suggestions", async (AppDbContext db, TenantScope scope) =>
         {
-            var low = await db.InventoryParts.AsNoTracking().Where(x => x.QuantityOnHand <= x.ReorderLevel)
+            var parts = await db.InventoryParts.AsNoTracking()
                 .OrderBy(x => x.Name)
                 .Select(x => new { x.Id, x.Sku, x.Name, x.Size, x.Unit, x.QuantityOnHand, x.ReorderLevel, x.CostPrice, x.SupplierId }).ToListAsync();
+            var branchQuantities = await BranchQuantitiesAsync(db, scope.BranchId, parts.Select(x => x.Id));
+            var low = parts
+                .Select(x => new { x.Id, x.Sku, x.Name, x.Size, x.Unit, QuantityOnHand = scope.BranchId is null ? x.QuantityOnHand : branchQuantities.GetValueOrDefault(x.Id), x.ReorderLevel, x.CostPrice, x.SupplierId })
+                .Where(x => x.QuantityOnHand <= x.ReorderLevel).ToList();
             var supplierIds = low.Where(x => x.SupplierId.HasValue).Select(x => x.SupplierId!.Value).Distinct().ToList();
             var supplierNames = await db.Suppliers.AsNoTracking().Where(x => supplierIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name);
             var items = low.Select(x =>
@@ -497,7 +527,7 @@ public static class OperationsEndpoints
             return Results.NoContent();
         }).RequireAuthorization("Owner");
 
-        shop.MapGet("/reports/operations", async (DateOnly? from, DateOnly? to, AppDbContext db) =>
+        shop.MapGet("/reports/operations", async (DateOnly? from, DateOnly? to, AppDbContext db, TenantScope scope) =>
         {
             var today = LocalDate(DateTimeOffset.UtcNow);
             var start = from ?? new DateOnly(today.Year, today.Month, 1);
@@ -506,7 +536,14 @@ public static class OperationsEndpoints
                 .Select(g => new { type = g.Key, total = g.Sum(x => x.Amount), count = g.Count() }).ToListAsync();
             var orders = await db.WorkOrders.Where(x => x.OpenedAt >= LocalStart(start) && x.OpenedAt < LocalStart(end.AddDays(1)))
                 .GroupBy(x => x.Status).Select(g => new { status = g.Key.ToString(), count = g.Count() }).ToListAsync();
-            var lowStock = await db.InventoryParts.Where(x => x.QuantityOnHand <= x.ReorderLevel).Select(x => new { x.Sku, x.Name, x.QuantityOnHand, x.ReorderLevel }).ToListAsync();
+            var lowStock = scope.BranchId is Guid reportBranch
+                ? await (from part in db.InventoryParts
+                         join stock in db.BranchStocks.Where(s => s.BranchId == reportBranch) on part.Id equals stock.PartId into stocks
+                         from stock in stocks.DefaultIfEmpty()
+                         where (stock == null ? 0m : stock.QuantityOnHand) <= part.ReorderLevel
+                         orderby part.Name
+                         select new { part.Sku, part.Name, QuantityOnHand = stock == null ? 0m : stock.QuantityOnHand, part.ReorderLevel }).ToListAsync()
+                : await db.InventoryParts.Where(x => x.QuantityOnHand <= x.ReorderLevel).Select(x => new { x.Sku, x.Name, x.QuantityOnHand, x.ReorderLevel }).ToListAsync();
             return Results.Ok(new { from = start, to = end, cash = entries, workOrders = orders, lowStock });
         }).RequireAuthorization("Finance");
 
@@ -868,6 +905,16 @@ public static class OperationsEndpoints
             packageCount = unitsPerPackage;
         }
         return true;
+    }
+
+    private static async Task<Dictionary<Guid, decimal>> BranchQuantitiesAsync(AppDbContext db, Guid? branchId, IEnumerable<Guid> partIds)
+    {
+        if (branchId is not Guid branch) return [];
+        var ids = partIds.Distinct().ToList();
+        if (ids.Count == 0) return [];
+        return await db.BranchStocks.AsNoTracking()
+            .Where(x => x.BranchId == branch && ids.Contains(x.PartId))
+            .ToDictionaryAsync(x => x.PartId, x => x.QuantityOnHand);
     }
 
     private static InventoryPartDto ToInventoryPartDto(InventoryPart part, string? supplierName = null) =>

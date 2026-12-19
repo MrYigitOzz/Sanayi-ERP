@@ -509,6 +509,7 @@ api.MapPlatformHealthEndpoints();
 api.MapPlatformControlsEndpoints();
 api.MapBranchEndpoints();
 api.MapSupportEndpoints();
+api.MapStockTransferEndpoints();
 api.MapAnnouncementEndpoints();
 api.MapRealtimeEndpoints();
 api.MapTeamEndpoints();
@@ -560,6 +561,7 @@ await using (var scope = app.Services.CreateAsyncScope())
     await E2eSeed.SeedAsync(scope.ServiceProvider, app.Environment, app.Configuration, app.Logger);
     await PlanCatalog.SeedAndLoadAsync(db);
     await BranchEndpoints.EnsureDefaultBranchesAsync(db);
+    await BranchStockLedger.EnsureBackfillAsync(db);
     var maintenanceSettings = await db.PlatformSettings.AsNoTracking().ToDictionaryAsync(x => x.Key, x => x.Value);
     app.Services.GetRequiredService<MaintenanceState>().Apply(
         string.Equals(maintenanceSettings.GetValueOrDefault("maintenance.enabled"), "true", StringComparison.OrdinalIgnoreCase),

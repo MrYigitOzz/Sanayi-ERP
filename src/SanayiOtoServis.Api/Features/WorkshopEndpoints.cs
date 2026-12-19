@@ -31,9 +31,14 @@ public static class WorkshopEndpoints
             if (!string.IsNullOrWhiteSpace(q))
             {
                 var search = q.Trim().ToLower();
+                var plateSearch = NormalizePlate(q);
+                var plateCustomerIds = plateSearch.Length < 4
+                    ? db.CustomerVehicles.Where(_ => false).Select(x => x.CustomerId)
+                    : db.CustomerVehicles.Where(link => db.Vehicles.Any(vehicle => vehicle.Id == link.VehicleId && vehicle.Plate.Replace(" ", "").ToUpper().Contains(plateSearch))).Select(x => x.CustomerId);
                 query = query.Where(x => x.FirstName.ToLower().Contains(search) || x.LastName.ToLower().Contains(search)
                     || (x.CompanyName != null && x.CompanyName.ToLower().Contains(search))
-                    || (x.Phone != null && x.Phone.Contains(search)) || (x.Email != null && x.Email.ToLower().Contains(search)));
+                    || (x.Phone != null && x.Phone.Contains(search)) || (x.Email != null && x.Email.ToLower().Contains(search))
+                    || plateCustomerIds.Contains(x.Id));
             }
             var pageSize = Math.Clamp(take ?? 100, 1, 500);
             var rows = await query.OrderBy(x => x.CompanyName).ThenBy(x => x.FirstName).ThenBy(x => x.LastName)
@@ -516,12 +521,13 @@ public static class WorkshopEndpoints
             }
 
             var deductNow = part is not null && order.Status is WorkOrderStatus.InProgress or WorkOrderStatus.QualityCheck;
-            if (deductNow && part!.QuantityOnHand < request.Quantity)
+            var branchAvailable = part is null ? 0m : await BranchStockLedger.AvailableAsync(db, order.BranchId, part.Id);
+            if (deductNow && branchAvailable < request.Quantity)
                 return Results.Conflict(new
                 {
                     code = "insufficient_stock",
-                    message = $"{part.Name} için yeterli stok yok. Mevcut: {part.QuantityOnHand:0.###}, gerekli: {request.Quantity:0.###}.",
-                    stockShortages = new[] { new StockShortageDto(part.Id, part.Name, request.Quantity, part.QuantityOnHand, Math.Max(0, request.Quantity - part.QuantityOnHand), order.Id) }
+                    message = $"{part!.Name} için bu şubede yeterli stok yok. Mevcut: {branchAvailable:0.###}, gerekli: {request.Quantity:0.###}.",
+                    stockShortages = new[] { new StockShortageDto(part.Id, part.Name, request.Quantity, branchAvailable, Math.Max(0, request.Quantity - branchAvailable), order.Id) }
                 });
 
             var line = new WorkOrderLine
@@ -537,7 +543,7 @@ public static class WorkshopEndpoints
             db.WorkOrderLines.Add(line);
             if (deductNow)
             {
-                part!.QuantityOnHand -= request.Quantity;
+                await BranchStockLedger.ApplyAsync(db, order.BranchId, part!, -request.Quantity);
                 db.StockMovements.Add(new StockMovement
                 {
                     PartId = part.Id,
@@ -610,15 +616,16 @@ public static class WorkshopEndpoints
 
             var movement = await db.StockMovements.SingleOrDefaultAsync(x => x.WorkOrderLineId == line.Id);
             if (line.StockDeducted && oldPart is not null)
-                oldPart.QuantityOnHand += oldQuantity;
+                await BranchStockLedger.ApplyAsync(db, order.BranchId, oldPart, oldQuantity);
 
             var deductNow = newPart is not null && order.Status is WorkOrderStatus.InProgress or WorkOrderStatus.QualityCheck;
-            if (deductNow && newPart!.QuantityOnHand < request.Quantity)
+            var branchAvailable = newPart is null ? 0m : await BranchStockLedger.AvailableAsync(db, order.BranchId, newPart.Id);
+            if (deductNow && branchAvailable < request.Quantity)
                 return Results.Conflict(new
                 {
                     code = "insufficient_stock",
-                    message = $"{newPart.Name} için yeterli stok yok. Mevcut: {newPart.QuantityOnHand:0.###}, gerekli: {request.Quantity:0.###}.",
-                    stockShortages = new[] { new StockShortageDto(newPart.Id, newPart.Name, request.Quantity, newPart.QuantityOnHand, Math.Max(0, request.Quantity - newPart.QuantityOnHand), order.Id) }
+                    message = $"{newPart!.Name} için bu şubede yeterli stok yok. Mevcut: {branchAvailable:0.###}, gerekli: {request.Quantity:0.###}.",
+                    stockShortages = new[] { new StockShortageDto(newPart.Id, newPart.Name, request.Quantity, branchAvailable, Math.Max(0, request.Quantity - branchAvailable), order.Id) }
                 });
 
             var stockNotes = new List<string>();
@@ -627,8 +634,8 @@ public static class WorkshopEndpoints
 
             if (deductNow)
             {
-                newPart!.QuantityOnHand -= request.Quantity;
-                stockNotes.Add($"{newPart.Name} stoğundan {request.Quantity.ToString("0.###", TurkishCulture)} düşüldü.");
+                await BranchStockLedger.ApplyAsync(db, order.BranchId, newPart!, -request.Quantity);
+                stockNotes.Add($"{newPart!.Name} stoğundan {request.Quantity.ToString("0.###", TurkishCulture)} düşüldü.");
                 if (movement is null)
                 {
                     movement = new StockMovement { WorkOrderId = order.Id, WorkOrderLineId = line.Id, IdempotencyKey = $"order-line:{line.Id}" };
@@ -684,7 +691,7 @@ public static class WorkshopEndpoints
             var beforeValue = DescribeLine(line, part);
             var stockRestored = line.StockDeducted && part is not null;
             if (stockRestored)
-                part!.QuantityOnHand += line.Quantity;
+                await BranchStockLedger.ApplyAsync(db, order.BranchId, part!, line.Quantity);
             var movement = await db.StockMovements.SingleOrDefaultAsync(x => x.WorkOrderLineId == line.Id);
             if (movement is not null) db.StockMovements.Remove(movement);
             db.WorkOrderLines.Remove(line);
@@ -999,9 +1006,13 @@ public static class WorkshopEndpoints
                 .Skip(Math.Max(0, skip ?? 0)).Take(pageSize).ToListAsync();
             var orderIds = rows.Where(x => x.Status == WorkOrderStatus.Approved.ToString()).Select(x => x.Id).ToList();
             var shortageRows = await (from line in db.WorkOrderLines.AsNoTracking()
+                                      join order in db.WorkOrders.AsNoTracking() on line.WorkOrderId equals order.Id
                                       join part in db.InventoryParts.AsNoTracking() on line.PartId equals (Guid?)part.Id
-                                      where orderIds.Contains(line.WorkOrderId) && line.Type == WorkLineType.Part && !line.StockDeducted && line.Quantity > part.QuantityOnHand
-                                      select new StockShortageDto(line.PartId, part.Name, line.Quantity, part.QuantityOnHand, line.Quantity - part.QuantityOnHand, line.WorkOrderId)).ToListAsync();
+                                      join stock in db.BranchStocks.AsNoTracking() on new { order.BranchId, PartId = part.Id } equals new { stock.BranchId, stock.PartId } into stocks
+                                      from stock in stocks.DefaultIfEmpty()
+                                      where orderIds.Contains(line.WorkOrderId) && line.Type == WorkLineType.Part && !line.StockDeducted
+                                            && line.Quantity > (stock == null ? 0m : stock.QuantityOnHand)
+                                      select new StockShortageDto(line.PartId, part.Name, line.Quantity, stock == null ? 0m : stock.QuantityOnHand, line.Quantity - (stock == null ? 0m : stock.QuantityOnHand), line.WorkOrderId)).ToListAsync();
             return Results.Ok(rows.Select(row => row with { StockShortages = shortageRows.Where(x => x.WorkOrderId == row.Id).Select(x => x with { WorkOrderId = null }).ToList() }));
         });
 
@@ -1133,8 +1144,9 @@ public static class WorkshopEndpoints
             {
                 part = await db.InventoryParts.SingleOrDefaultAsync(x => x.Id == partId);
                 if (part is null) return Results.BadRequest(new { message = "Seçilen stok parçası bu işletmede bulunamadı." });
-                if (part.QuantityOnHand < quantity)
-                    return Results.Conflict(new { code = "insufficient_stock", message = $"{part.Name} için yeterli stok yok. Mevcut: {part.QuantityOnHand:0.###}, gerekli: {quantity:0.###}.", stockShortages = new[] { new StockShortageDto(part.Id, part.Name, quantity, part.QuantityOnHand, Math.Max(0, quantity - part.QuantityOnHand), order.Id) } });
+                var activityAvailable = await BranchStockLedger.AvailableAsync(db, order.BranchId, part.Id);
+                if (activityAvailable < quantity)
+                    return Results.Conflict(new { code = "insufficient_stock", message = $"{part.Name} için bu şubede yeterli stok yok. Mevcut: {activityAvailable:0.###}, gerekli: {quantity:0.###}.", stockShortages = new[] { new StockShortageDto(part.Id, part.Name, quantity, activityAvailable, Math.Max(0, quantity - activityAvailable), order.Id) } });
                 partName = part.Name;
             }
 
@@ -1147,7 +1159,7 @@ public static class WorkshopEndpoints
             db.WorkOrderActivities.Add(activity);
             if (part is not null)
             {
-                part.QuantityOnHand -= quantity;
+                await BranchStockLedger.ApplyAsync(db, order.BranchId, part, -quantity);
                 db.StockMovements.Add(new StockMovement { PartId = part.Id, WorkOrderId = order.Id, QuantityDelta = -quantity, Reason = $"İş emri {order.Number} değişen parça", IdempotencyKey = $"activity:{activity.Id}" });
             }
             await db.SaveChangesAsync();
@@ -1187,16 +1199,28 @@ public static class WorkshopEndpoints
                 var pendingParts = order.Lines.Where(x => x.Type == WorkLineType.Part && x.PartId != null && !x.StockDeducted).ToList();
                 var neededIds = pendingParts.Select(x => x.PartId!.Value).Distinct().ToList();
                 var partLookup = await db.InventoryParts.Where(x => neededIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id);
-                var shortages = pendingParts.Where(line => !partLookup.TryGetValue(line.PartId!.Value, out var part) || part.QuantityOnHand < line.Quantity)
-                    .Select(line => partLookup.TryGetValue(line.PartId!.Value, out var part)
-                        ? new StockShortageDto(part.Id, part.Name, line.Quantity, part.QuantityOnHand, Math.Max(0, line.Quantity - part.QuantityOnHand), order.Id)
-                        : new StockShortageDto(line.PartId, line.Description, line.Quantity, 0, line.Quantity, order.Id)).ToList();
+                var branchAvailable = new Dictionary<Guid, decimal>();
+                foreach (var partId in neededIds)
+                    branchAvailable[partId] = await BranchStockLedger.AvailableAsync(db, order.BranchId, partId);
+                // Compare the aggregated need per part, otherwise several lines of the same
+                // part could each pass while the branch does not have enough in total.
+                var shortages = pendingParts
+                    .GroupBy(line => line.PartId!.Value)
+                    .Where(group => !partLookup.ContainsKey(group.Key) || branchAvailable.GetValueOrDefault(group.Key) < group.Sum(line => line.Quantity))
+                    .Select(group =>
+                    {
+                        var required = group.Sum(line => line.Quantity);
+                        var available = branchAvailable.GetValueOrDefault(group.Key);
+                        return partLookup.TryGetValue(group.Key, out var part)
+                            ? new StockShortageDto(part.Id, part.Name, required, available, Math.Max(0, required - available), order.Id)
+                            : new StockShortageDto(group.Key, group.First().Description, required, 0, required, order.Id);
+                    }).ToList();
                 if (shortages.Count > 0)
-                    return Results.Conflict(new { code = "insufficient_stock", message = "İşlem başlatılamadı. Gerekli parçalar tamamlanınca tekrar deneyin.", stockShortages = shortages });
+                    return Results.Conflict(new { code = "insufficient_stock", message = "İşlem başlatılamadı. Gerekli parçalar bu şubede tamamlanınca tekrar deneyin.", stockShortages = shortages });
                 foreach (var line in pendingParts)
                 {
                     var part = partLookup[line.PartId!.Value];
-                    part.QuantityOnHand -= line.Quantity;
+                    await BranchStockLedger.ApplyAsync(db, order.BranchId, part, -line.Quantity);
                     line.StockDeducted = true;
                     db.StockMovements.Add(new StockMovement { PartId = part.Id, WorkOrderId = order.Id, WorkOrderLineId = line.Id, QuantityDelta = -line.Quantity, Reason = $"İş emri {order.Number} tüketimi", IdempotencyKey = $"order-line:{line.Id}" });
                 }
@@ -1396,10 +1420,14 @@ public static class WorkshopEndpoints
         var pending = order.Lines.Where(x => x.Type == WorkLineType.Part && x.PartId is not null && !x.StockDeducted).ToList();
         var ids = pending.Select(x => x.PartId!.Value).Distinct().ToList();
         var parts = ids.Count == 0 ? new Dictionary<Guid, InventoryPart>() : await db.InventoryParts.AsNoTracking().Where(x => ids.Contains(x.Id)).ToDictionaryAsync(x => x.Id);
-        return pending.Where(x => !parts.TryGetValue(x.PartId!.Value, out var part) || x.Quantity > part.QuantityOnHand).Select(x =>
+        var branchStocks = ids.Count == 0 ? new Dictionary<Guid, decimal>() : await db.BranchStocks.AsNoTracking()
+            .Where(x => x.BranchId == order.BranchId && ids.Contains(x.PartId))
+            .ToDictionaryAsync(x => x.PartId, x => x.QuantityOnHand);
+        return pending.Where(x => !parts.TryGetValue(x.PartId!.Value, out var part) || x.Quantity > branchStocks.GetValueOrDefault(x.PartId!.Value)).Select(x =>
         {
+            var available = branchStocks.GetValueOrDefault(x.PartId!.Value);
             if (!parts.TryGetValue(x.PartId!.Value, out var part)) return new StockShortageDto(x.PartId, x.Description, x.Quantity, 0, x.Quantity, order.Id);
-            return new StockShortageDto(x.PartId, part.Name, x.Quantity, part.QuantityOnHand, Math.Max(0, x.Quantity - part.QuantityOnHand), order.Id);
+            return new StockShortageDto(x.PartId, part.Name, x.Quantity, available, Math.Max(0, x.Quantity - available), order.Id);
         }).ToList();
     }
 

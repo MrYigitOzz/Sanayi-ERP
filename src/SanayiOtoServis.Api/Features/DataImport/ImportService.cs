@@ -151,7 +151,8 @@ public static class ImportService
         IReadOnlyList<ImportCommitRow>? submittedRows,
         Guid? tenantId,
         Guid? userId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Guid? branchId = null)
     {
         if (!ImportKinds.IsValid(kind)) throw new ImportException("Geçersiz içe aktarma türü.");
         if (tenantId is not Guid tenant) throw new ImportException("İşletme kapsamı bulunamadı. Lütfen yeniden giriş yapın.");
@@ -181,7 +182,7 @@ public static class ImportService
             : null;
         try
         {
-            var state = await LoadCommitStateAsync(db, kind, validations.Select(x => x.Validation.Values).ToList(), tenant, cancellationToken);
+            var state = await LoadCommitStateAsync(db, kind, validations.Select(x => x.Validation.Values).ToList(), tenant, cancellationToken, branchId);
             var batch = new DataImportBatch
             {
                 Id = batchId,
@@ -260,9 +261,9 @@ public static class ImportService
             batch.CreatedCount, batch.LinkedCount, batch.SkippedCount, batch.FailedCount, rows);
     }
 
-    private static async Task<CommitState> LoadCommitStateAsync(AppDbContext db, string kind, List<Dictionary<string, string?>> rows, Guid tenantId, CancellationToken cancellationToken)
+    private static async Task<CommitState> LoadCommitStateAsync(AppDbContext db, string kind, List<Dictionary<string, string?>> rows, Guid tenantId, CancellationToken cancellationToken, Guid? branchId = null)
     {
-        var state = new CommitState(tenantId);
+        var state = new CommitState(tenantId, branchId);
         if (kind is ImportKinds.Customers or ImportKinds.Vehicles)
         {
             var customers = await db.Customers.ToListAsync(cancellationToken);
@@ -444,6 +445,8 @@ public static class ImportService
 
         if (part.QuantityOnHand != 0)
         {
+            if (state.BranchId is Guid importBranch)
+                db.BranchStocks.Add(new BranchStock { TenantId = state.TenantId, BranchId = importBranch, PartId = part.Id, QuantityOnHand = part.QuantityOnHand });
             db.StockMovements.Add(new StockMovement
             {
                 TenantId = state.TenantId,
@@ -530,9 +533,10 @@ public static class ImportService
         public bool Conflict { get; init; }
     }
 
-    private sealed class CommitState(Guid tenantId)
+    private sealed class CommitState(Guid tenantId, Guid? branchId = null)
     {
         public Guid TenantId { get; } = tenantId;
+        public Guid? BranchId { get; } = branchId;
         public Dictionary<string, Customer> ByPhone { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, Customer> ByEmail { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, List<Customer>> ByName { get; } = new(StringComparer.Ordinal);

@@ -2304,3 +2304,23 @@ button.maintenance-row:hover{background:#fbfcfd}
 :root[data-theme="dark"] .payment-help{background:#18232c;border-color:#2c3943}
 :root[data-theme="dark"] .payment-help b{color:#b5e4c6}
 :root[data-theme="dark"] .payment-help p{color:#9ba8b3}
+
+/* Inter-branch stock transfers. */
+.transfer-list{display:flex;flex-direction:column;border:1px solid #edf0f2;border-radius:9px;overflow:hidden}
+.transfer-row{display:flex;align-items:center;gap:10px;padding:10px 12px;border-top:1px solid #f1f3f5;flex-wrap:wrap}
+.transfer-row:first-child{border-top:0}
+.transfer-copy{flex:1;min-width:200px;display:flex;flex-direction:column;gap:2px}
+.transfer-copy b{font-size:10px;color:#394651}
+.transfer-copy small{font-size:8px;color:#929da7}
+.transfer-status{padding:3px 7px;border-radius:8px;font-size:8px;font-weight:700;background:#fff6e5;color:#b58127}
+.transfer-status-received{background:#eaf7ef;color:#21895c}
+.transfer-status-cancelled{background:#f0f2f5;color:#7f8993}
+.transfer-actions{display:flex;gap:5px;flex-wrap:wrap}
+.transfer-form{border-top:1px solid #edf0f2;padding-top:13px;display:flex;flex-direction:column;gap:10px}
+.transfer-lines{display:flex;flex-direction:column;gap:8px}
+.transfer-line{display:grid;grid-template-columns:minmax(160px,1fr) 110px 30px;gap:8px;align-items:center}
+.transfer-line select,.transfer-line input{height:34px;border:1px solid #e2e7eb;border-radius:7px;padding:0 8px;font-size:10px;color:#394751;background:#fff;min-width:0}
+:root[data-theme="dark"] .transfer-list{border-color:#2b3742}
+:root[data-theme="dark"] .transfer-row{border-color:#2c3943}
+:root[data-theme="dark"] .transfer-copy b{color:#e0e7eb}
+:root[data-theme="dark"] .transfer-line select,:root[data-theme="dark"] .transfer-line input{background:#121a21;border-color:#42515d;color:#eef3f6}

@@ -113,7 +113,7 @@ public static class DataImportEndpoints
             try
             {
                 var result = await ImportService.CommitAsync(db, request.Kind, request.FileName, request.IdempotencyKey,
-                    request.Rows, scope.TenantId, scope.UserId, cancellationToken);
+                    request.Rows, scope.TenantId, scope.UserId, cancellationToken, scope.OperationBranchId);
                 return Results.Ok(result);
             }
             catch (ImportValidationException error)

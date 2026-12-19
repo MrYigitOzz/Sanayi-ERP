@@ -114,12 +114,13 @@ public static class TemplateEndpoints
                 {
                     var part = parts[group.Key];
                     var required = group.Sum(x => x.Quantity);
-                    if (part.QuantityOnHand < required)
+                    var available = await BranchStockLedger.AvailableAsync(db, order.BranchId, part.Id);
+                    if (available < required)
                         return Results.Conflict(new
                         {
                             code = "insufficient_stock",
-                            message = $"{part.Name} için yeterli stok yok. Mevcut: {part.QuantityOnHand:0.###}, gerekli: {required:0.###}.",
-                            stockShortages = new[] { new StockShortageDto(part.Id, part.Name, required, part.QuantityOnHand, Math.Max(0, required - part.QuantityOnHand), order.Id) }
+                            message = $"{part.Name} için bu şubede yeterli stok yok. Mevcut: {available:0.###}, gerekli: {required:0.###}.",
+                            stockShortages = new[] { new StockShortageDto(part.Id, part.Name, required, available, Math.Max(0, required - available), order.Id) }
                         });
                 }
             }
@@ -140,7 +141,7 @@ public static class TemplateEndpoints
                 db.WorkOrderLines.Add(line);
                 if (deductNow && part is not null)
                 {
-                    part.QuantityOnHand -= templateLine.Quantity;
+                    await BranchStockLedger.ApplyAsync(db, order.BranchId, part, -templateLine.Quantity);
                     db.StockMovements.Add(new StockMovement
                     {
                         PartId = part.Id,

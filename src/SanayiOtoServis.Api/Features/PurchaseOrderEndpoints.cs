@@ -135,7 +135,7 @@ public static class PurchaseOrderEndpoints
             {
                 var line = order.Lines.Single(x => x.Id == item.LineId);
                 var part = parts[line.PartId];
-                part.QuantityOnHand += item.Quantity;
+                await BranchStockLedger.ApplyAsync(db, scope.OperationBranchId!.Value, part, item.Quantity);
                 line.ReceivedQuantity += item.Quantity;
                 db.StockReceiptLines.Add(new StockReceiptLine { ReceiptId = receipt.Id, PartId = part.Id, Quantity = item.Quantity });
                 db.StockMovements.Add(new StockMovement
