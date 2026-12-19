@@ -38,8 +38,8 @@ public static class WorkshopEndpoints
             var pageSize = Math.Clamp(take ?? 100, 1, 500);
             var rows = await query.OrderBy(x => x.CompanyName).ThenBy(x => x.FirstName).ThenBy(x => x.LastName)
                 .Skip(Math.Max(0, skip ?? 0)).Take(pageSize)
-                .Select(x => new { x.Id, x.FirstName, x.LastName, x.CompanyName, x.Kind, x.TaxNumber, x.TaxOffice, x.ContactName, x.Phone, x.Email, x.Notes, x.AnonymizedAt }).ToListAsync();
-            return Results.Ok(rows.Select(x => new CustomerDto(x.Id, x.FirstName, x.LastName, x.CompanyName, CustomerDisplayName(x.FirstName, x.LastName, x.CompanyName), x.Phone, x.Email, x.Notes, x.AnonymizedAt, x.Kind, x.TaxNumber, x.TaxOffice, x.ContactName)).ToList());
+                .Select(x => new { x.Id, x.FirstName, x.LastName, x.CompanyName, x.Kind, x.TaxNumber, x.TaxOffice, x.ContactName, x.Phone, x.Email, x.Notes, x.AnonymizedAt, x.NotifyEmail, x.NotifySms }).ToListAsync();
+            return Results.Ok(rows.Select(x => new CustomerDto(x.Id, x.FirstName, x.LastName, x.CompanyName, CustomerDisplayName(x.FirstName, x.LastName, x.CompanyName), x.Phone, x.Email, x.Notes, x.AnonymizedAt, x.Kind, x.TaxNumber, x.TaxOffice, x.ContactName, x.NotifyEmail, x.NotifySms)).ToList());
         });
 
         shop.MapPost("/customers", async (CustomerRequest request, AppDbContext db, TenantScope scope) =>
@@ -62,7 +62,7 @@ public static class WorkshopEndpoints
             if (request.ModelYear is int modelYear && (modelYear < 1950 || modelYear > DateTime.UtcNow.Year + 1))
                 return Results.BadRequest(new { message = "Model yılı geçersiz." });
 
-            var customer = new Customer { FirstName = firstName, LastName = lastName, CompanyName = companyName, Kind = kind, TaxNumber = taxNumber, TaxOffice = taxOffice, ContactName = contactName, Phone = request.Phone?.Trim(), Email = request.Email?.Trim().ToLowerInvariant(), Notes = request.Notes?.Trim() };
+            var customer = new Customer { FirstName = firstName, LastName = lastName, CompanyName = companyName, Kind = kind, TaxNumber = taxNumber, TaxOffice = taxOffice, ContactName = contactName, Phone = request.Phone?.Trim(), Email = request.Email?.Trim().ToLowerInvariant(), Notes = request.Notes?.Trim(), NotifyEmail = request.NotifyEmail ?? true, NotifySms = request.NotifySms ?? true };
             db.Customers.Add(customer);
 
             if (plate is not null)
@@ -86,7 +86,7 @@ public static class WorkshopEndpoints
             }
 
             await db.SaveChangesAsync();
-            return Results.Created($"/api/v1/customers/{customer.Id}", new CustomerDto(customer.Id, customer.FirstName, customer.LastName, customer.CompanyName, customer.Name, customer.Phone, customer.Email, customer.Notes, customer.AnonymizedAt, customer.Kind, customer.TaxNumber, customer.TaxOffice, customer.ContactName));
+            return Results.Created($"/api/v1/customers/{customer.Id}", new CustomerDto(customer.Id, customer.FirstName, customer.LastName, customer.CompanyName, customer.Name, customer.Phone, customer.Email, customer.Notes, customer.AnonymizedAt, customer.Kind, customer.TaxNumber, customer.TaxOffice, customer.ContactName, customer.NotifyEmail, customer.NotifySms));
         });
 
         shop.MapPut("/customers/{id:guid}", async (Guid id, CustomerUpdateRequest request, AppDbContext db, TenantScope scope) =>
@@ -110,6 +110,8 @@ public static class WorkshopEndpoints
             var before = $"{customer.Name}|{customer.Phone}|{customer.Email}";
             customer.FirstName = firstName; customer.LastName = lastName; customer.CompanyName = companyName;
             customer.Kind = kind; customer.TaxNumber = taxNumber; customer.TaxOffice = taxOffice; customer.ContactName = contactName;
+            if (request.NotifyEmail is bool notifyEmail) customer.NotifyEmail = notifyEmail;
+            if (request.NotifySms is bool notifySms) customer.NotifySms = notifySms;
             customer.Phone = request.Phone?.Trim(); customer.Email = request.Email?.Trim().ToLowerInvariant();
             db.AuditEvents.Add(new AuditEvent { TenantId = scope.TenantId, UserId = scope.UserId, EntityType = "Customer", EntityId = id, FieldName = "Contact", BeforeValue = before, AfterValue = $"{customer.Name}|{customer.Phone}|{customer.Email}", Reason = request.Reason.Trim() });
             await db.SaveChangesAsync();
@@ -1443,9 +1445,9 @@ public static class WorkshopEndpoints
         DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(value, TimeZoneInfo.FindSystemTimeZoneById("Europe/Istanbul")).DateTime);
 }
 
-public sealed record CustomerRequest(string? FirstName, string? LastName, string? CompanyName, string? Phone, string? Email, string? Notes, string? Plate = null, string? Vin = null, string? Make = null, string? Model = null, int? ModelYear = null, string? Kind = null, string? TaxNumber = null, string? TaxOffice = null, string? ContactName = null);
-public sealed record CustomerUpdateRequest(string? FirstName, string? LastName, string? CompanyName, string? Phone, string? Email, string Reason, string? Kind = null, string? TaxNumber = null, string? TaxOffice = null, string? ContactName = null);
-public sealed record CustomerDto(Guid Id, string FirstName, string LastName, string? CompanyName, string Name, string? Phone, string? Email, string? Notes, DateTimeOffset? AnonymizedAt = null, string Kind = "Individual", string? TaxNumber = null, string? TaxOffice = null, string? ContactName = null);
+public sealed record CustomerRequest(string? FirstName, string? LastName, string? CompanyName, string? Phone, string? Email, string? Notes, string? Plate = null, string? Vin = null, string? Make = null, string? Model = null, int? ModelYear = null, string? Kind = null, string? TaxNumber = null, string? TaxOffice = null, string? ContactName = null, bool? NotifyEmail = null, bool? NotifySms = null);
+public sealed record CustomerUpdateRequest(string? FirstName, string? LastName, string? CompanyName, string? Phone, string? Email, string Reason, string? Kind = null, string? TaxNumber = null, string? TaxOffice = null, string? ContactName = null, bool? NotifyEmail = null, bool? NotifySms = null);
+public sealed record CustomerDto(Guid Id, string FirstName, string LastName, string? CompanyName, string Name, string? Phone, string? Email, string? Notes, DateTimeOffset? AnonymizedAt = null, string Kind = "Individual", string? TaxNumber = null, string? TaxOffice = null, string? ContactName = null, bool NotifyEmail = true, bool NotifySms = true);
 public sealed record VehicleRequest(Guid CustomerId, string Plate, string? Vin, string? Make, string? Model, int? ModelYear);
 public sealed record PlateChangeRequest(string Plate, string Reason);
 public sealed record VehicleDto(Guid Id, string Plate, string? Vin, string? Make, string? Model, int? ModelYear);

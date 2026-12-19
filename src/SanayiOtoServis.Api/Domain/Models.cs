@@ -116,6 +116,9 @@ public sealed class Customer : TenantEntity
     public string? Phone { get; set; }
     public string? Email { get; set; }
     public string? Notes { get; set; }
+    /// <summary>Owner opt-in for maintenance/appointment reminders. The shop can also edit this.</summary>
+    public bool NotifyEmail { get; set; } = true;
+    public bool NotifySms { get; set; } = true;
     public DateTimeOffset? AnonymizedAt { get; set; }
 
     [NotMapped]

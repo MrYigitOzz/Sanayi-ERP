@@ -107,6 +107,7 @@ export function SettingsPage({ isPortal, session, onProfileSaved }: { isPortal: 
       <aside className="panel settings-side"><span className="subtle-label">HESAP ERİŞİMİ</span><h2>{isPortal ? 'Araç sahibi hesabı' : roleLabels[profile?.membershipRole || session.membershipRole || ''] || profile?.membershipRole || session.membershipRole}</h2><p>{profile?.email || session.email}</p>{!isPortal && <><div className="settings-divider" /><span className="subtle-label">ABONELİK</span><h3>{profile?.subscription?.planName || (profile?.subscription?.status === 'Trial' ? 'Deneme sürüyor' : profile?.subscription?.status === 'Active' ? 'Aktif abonelik' : profile?.subscription?.status || 'Abonelik bilgisi yok')}</h3><p>{profile?.subscription ? `${profile.subscription.planName ? `${profile.subscription.planName} · ` : ''}${money(profile.subscription.monthlyPrice)} / ${cycleUnit(profile.subscription.billingCycle)} · ${profile.subscription.billingCycle === 'Yearly' ? 'yıllık yenileme' : 'yenileme her ayın 5’i'}` : 'Paket bilgisi bulunamadı.'}</p>{profile?.subscription?.status === 'Trial' && <small>Deneme bitişi: {date(profile.subscription.trialEndsAt)}</small>}</>}
         <MfaSettingsCard required={session.role === 'PlatformOwner' || ['Owner', 'Manager'].includes(session.membershipRole || '')} />
       </aside>
+      {isPortal && <PortalNotificationPreferences />}
       <section className="panel settings-card settings-email-card">
         <div className="panel-head"><div><h2>Giriş e-postası</h2><p>Şu an: {profile?.email || session.email} · Değişiklik yeni adresten onaylanır.</p></div></div>
         {emailPending ? <form onSubmit={e => void confirmEmailChange(e)}>
@@ -134,6 +135,45 @@ export function SettingsPage({ isPortal, session, onProfileSaved }: { isPortal: 
       </section>
     </div>}
   </>
+}
+
+export function PortalNotificationPreferences() {
+  const [prefs, setPrefs] = useState<any>(null)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [email, setEmail] = useState(true)
+  const [sms, setSms] = useState(true)
+  useEffect(() => {
+    let alive = true
+    void api('/portal/notification-preferences')
+      .then((data: any) => { if (!alive) return; setPrefs(data); setEmail(Boolean(data.notifyEmail)); setSms(Boolean(data.notifySms)) })
+      .catch((e: unknown) => { if (alive) setError(e instanceof Error ? e.message : 'Bildirim tercihleri yüklenemedi.') })
+    return () => { alive = false }
+  }, [])
+  const save = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true); setError(''); setNotice('')
+    try {
+      const result: any = await api('/portal/notification-preferences', { method: 'PUT', body: JSON.stringify({ notifyEmail: email, notifySms: sms }) })
+      setPrefs(result); setNotice(result.message || 'Tercihler kaydedildi.')
+    } catch (e) { setError(e instanceof Error ? e.message : 'Tercihler kaydedilemedi.') }
+    finally { setBusy(false) }
+  }
+  return <section className="panel settings-card settings-email-card">
+    <div className="panel-head"><div><h2>Bildirim tercihleri</h2><p>Bakım ve randevu hatırlatmalarının hangi kanallardan gelmesini istediğinizi seçin.</p></div></div>
+    {error && !prefs ? <div className="form-error">{error}</div> : <form onSubmit={e => void save(e)}>
+      <div className="notification-channel-row">
+        <label className="checkbox-row"><input type="checkbox" checked={email} onChange={e => setEmail(e.target.checked)} /> E-posta ile hatırlat</label>
+        <label className="checkbox-row"><input type="checkbox" checked={sms} onChange={e => setSms(e.target.checked)} /> SMS ile hatırlat</label>
+      </div>
+      <small className="settings-hint">{prefs?.customerCount ? `${prefs.customerCount} müşteri kaydınız için geçerlidir; servisinizin işletme ayarları ayrıca uygulanır.` : 'Hesabınıza bağlı bir müşteri kaydı bulunmuyor.'}</small>
+      {error && <div className="form-error">{error}</div>}
+      {notice && <div className="settings-saved"><Check size={16} /> {notice}</div>}
+      <div className="modal-actions"><button className="button button-primary" disabled={busy}>{busy ? 'Kaydediliyor…' : 'Tercihleri kaydet'}</button></div>
+    </form>}
+  </section>
 }
 
 export function MfaSettingsCard({ required }: { required: boolean }) {

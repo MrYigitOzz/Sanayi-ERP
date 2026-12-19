@@ -283,6 +283,7 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 - Hesap açıldığında plaka ile hızlı kabulde "Araç Sahibi" olarak oluşturulan müşteri kaydı, hesabın ad soyad ve e-posta bilgileriyle güncellenir; gerçek ad ve firma kayıtları korunur. Daha önce sahiplenilmiş placeholder kayıtlar için veri göçü uygulanır.
 - Sahiplenme sonrası araç, portalda görünür; servis geçmişi için 1/7/30/90 gün veya süresiz paylaşım izni verilebilir, belge paylaşımı ayrıca seçilir.
 - Araç sahibi portalda araçlarına takma ad verebilir, onaylı randevusunu iptal edebilir veya müsait bir saate erteleyebilir.
+- Araç sahibi e-posta/SMS hatırlatma tercihlerini portal ayarlarından yönetebilir; tercih, hesabıyla eşleşen müşteri kayıtlarına uygulanır ve hatırlatıcı işleri bu tercihe saygı gösterir. Servis tarafındaki işletme kanal ayarları ayrıca uygulanır; aynı tercihler müşteri kartından servis tarafından da düzenlenebilir.
 - Servis içi notlar, maliyetler ve diğer müşterilerin bilgileri portal DTO'larına dahil edilmez.
 
 ## Yapılandırma

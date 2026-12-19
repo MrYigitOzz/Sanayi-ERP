@@ -40,6 +40,31 @@ public static class PortalEndpoints
             return Results.Ok(new { vehicleId, nickname });
         });
 
+        portal.MapGet("/notification-preferences", async (ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var records = await LinkedCustomerRecordsAsync(user, db);
+            return Results.Ok(new
+            {
+                customerCount = records.Count,
+                notifyEmail = records.Count == 0 || records.All(x => x.NotifyEmail),
+                notifySms = records.Count == 0 || records.All(x => x.NotifySms)
+            });
+        });
+
+        portal.MapPut("/notification-preferences", async (PortalNotificationPreferencesRequest request, ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var records = await LinkedCustomerRecordsAsync(user, db);
+            foreach (var customer in records) { customer.NotifyEmail = request.NotifyEmail; customer.NotifySms = request.NotifySms; }
+            await db.SaveChangesAsync();
+            return Results.Ok(new
+            {
+                customerCount = records.Count,
+                notifyEmail = request.NotifyEmail,
+                notifySms = request.NotifySms,
+                message = records.Count == 0 ? "Hesabınıza bağlı müşteri kaydı bulunmadı; tercih kaydedilmedi." : "Bildirim tercihleriniz güncellendi."
+            });
+        });
+
         portal.MapGet("/work-orders", async (ClaimsPrincipal user, AppDbContext db) =>
         {
             var userId = UserId(user);
@@ -323,6 +348,23 @@ public static class PortalEndpoints
             return (null, Results.NotFound());
         return (appointment, null);
     }
+
+    /// <summary>
+    /// Customer cards that belong to this owner: the vehicle is owned and the card e-mail
+    /// matches the account. Used for notification preferences across shops.
+    /// </summary>
+    private static async Task<List<Customer>> LinkedCustomerRecordsAsync(ClaimsPrincipal user, AppDbContext db)
+    {
+        var userId = UserId(user);
+        var email = (user.FindFirstValue(ClaimTypes.Email) ?? "").ToLowerInvariant();
+        var vehicleIds = await db.VehicleOwnerships.Where(x => x.UserId == userId && x.ValidTo == null).Select(x => x.VehicleId).ToListAsync();
+        if (vehicleIds.Count == 0 || email.Length == 0) return [];
+        var links = db.CustomerVehicles.IgnoreQueryFilters().Where(x => vehicleIds.Contains(x.VehicleId));
+        return await db.Customers.IgnoreQueryFilters()
+            .Where(customer => customer.Email != null && customer.Email.ToLower() == email
+                && links.Any(link => link.TenantId == customer.TenantId && link.CustomerId == customer.Id))
+            .ToListAsync();
+    }
 }
 
 public sealed record PortalClaimRequest(string Token);
@@ -331,3 +373,4 @@ public sealed record PortalAppointmentRequest(Guid VehicleId, string ShopSlug, D
 public sealed record WorkOrderApprovalRequest(bool Approved, string? Note);
 public sealed record VehicleNicknameRequest(string? Nickname);
 public sealed record PortalRescheduleRequest(DateTimeOffset StartsAt);
+public sealed record PortalNotificationPreferencesRequest(bool NotifyEmail, bool NotifySms);

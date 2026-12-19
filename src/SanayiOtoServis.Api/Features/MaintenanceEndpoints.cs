@@ -187,8 +187,8 @@ public sealed class MaintenanceReminderWorker(IServiceScopeFactory scopes, IConf
             var leadKm = business?.MaintenanceReminderLeadKm ?? MaintenanceReminderRules.MileageLeadKm;
             var latest = MaintenanceReminderRules.LatestMileage(readings, row.vehicle.Id, row.order.Mileage);
             if (!MaintenanceReminderRules.IsDue(row.activity.DueAt, row.activity.DueAtMileage, latest, now, leadDays, leadKm)) continue;
-            var emailEnabled = business?.MaintenanceReminderEmail != false;
-            var smsEnabled = business?.MaintenanceReminderSms != false && !string.IsNullOrWhiteSpace(row.customer.Phone);
+            var emailEnabled = business?.MaintenanceReminderEmail != false && row.customer.NotifyEmail;
+            var smsEnabled = business?.MaintenanceReminderSms != false && row.customer.NotifySms && !string.IsNullOrWhiteSpace(row.customer.Phone);
             if (!emailEnabled && !smsEnabled) continue;
 
             var key = $"maintenance-reminder:{row.activity.Id}";

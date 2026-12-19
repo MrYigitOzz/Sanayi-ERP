@@ -65,7 +65,7 @@ public sealed class AppointmentReminderWorker(IServiceScopeFactory scopes, ILogg
                 ["phoneLine"] = string.IsNullOrWhiteSpace(phone) ? "" : $" Telefon: {phone}"
             };
             var keyBase = $"appointment-reminder:{row.appointment.Id}:{row.appointment.StartsAt.UtcDateTime:yyyyMMddHHmm}";
-            if (business?.AppointmentReminderEmail != false && !string.IsNullOrWhiteSpace(row.customer.Email))
+            if (business?.AppointmentReminderEmail != false && row.customer.NotifyEmail && !string.IsNullOrWhiteSpace(row.customer.Email))
             {
                 var emailKey = $"{keyBase}:email";
                 if (!await db.EmailOutbox.IgnoreQueryFilters().AnyAsync(x => x.TenantId == row.appointment.TenantId && x.IdempotencyKey == emailKey, ct))
@@ -78,7 +78,7 @@ public sealed class AppointmentReminderWorker(IServiceScopeFactory scopes, ILogg
                         Body = NotificationTemplates.Render(NotificationTemplates.AppointmentEmailBody, values)
                     });
             }
-            if (business?.AppointmentReminderSms != false && !string.IsNullOrWhiteSpace(row.customer.Phone))
+            if (business?.AppointmentReminderSms != false && row.customer.NotifySms && !string.IsNullOrWhiteSpace(row.customer.Phone))
             {
                 var smsKey = $"{keyBase}:sms";
                 if (!await db.SmsOutbox.IgnoreQueryFilters().AnyAsync(x => x.TenantId == row.appointment.TenantId && x.IdempotencyKey == smsKey, ct))

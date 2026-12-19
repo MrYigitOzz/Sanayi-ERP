@@ -53,6 +53,7 @@ export function CustomerModal({ close, onSubmit, customer }: { close: () => void
       taxOffice: company ? f.get('taxOffice') : null,
       contactName: company ? f.get('contactName') : null,
       phone: f.get('phone'), email: f.get('email'), notes: f.get('notes'),
+      notifyEmail: f.get('notifyEmail') === 'on', notifySms: f.get('notifySms') === 'on',
       ...(editing ? { reason: f.get('reason') } : {
         plate: f.get('plate') || null, vin: f.get('vin') || null, make: f.get('make') || null, model: f.get('model') || null,
         modelYear: f.get('modelYear') ? Number(f.get('modelYear')) : null,
@@ -81,6 +82,10 @@ export function CustomerModal({ close, onSubmit, customer }: { close: () => void
       <label>E-posta<input name="email" type="email" defaultValue={customer?.email || ''} placeholder="ornek@eposta.com" /></label>
     </div>
     <label>Not<textarea name="notes" rows={3} defaultValue={customer?.notes || ''} placeholder="İsteğe bağlı müşteri notu" /></label>
+    <div className="notification-channel-row">
+      <label className="checkbox-row"><input name="notifyEmail" type="checkbox" defaultChecked={customer?.notifyEmail ?? true} /> E-posta hatırlatması</label>
+      <label className="checkbox-row"><input name="notifySms" type="checkbox" defaultChecked={customer?.notifySms ?? true} /> SMS hatırlatması</label>
+    </div>
     {editing ? <label><FieldLabel required>Değişiklik gerekçesi</FieldLabel><input name="reason" required minLength={3} maxLength={500} placeholder="Örn. firma unvanı ve vergi bilgisi güncellendi" /><small className="field-hint">Gerekçe denetim kaydına yazılır.</small></label> : <>
       <div className="form-section-title section-gap"><span>02</span><div><b>Araç bilgisi</b><small>Plaka girerseniz araç kartı müşteriye bağlanır</small></div></div>
       <div className="form-grid">
