@@ -28,14 +28,15 @@ public static class ProfileEndpoints
 
             var membershipRole = user.FindFirstValue("membership_role") ?? "Advisor";
             var business = await db.Businesses.AsNoTracking().Where(x => x.Id == tenantId)
-                .Select(x => new { x.Name, x.Slug, x.Phone, x.City, x.District, x.AddressLine, x.PostalCode }).SingleOrDefaultAsync(ct);
+                .Select(x => new { x.Name, x.Slug, x.Phone, x.City, x.District, x.AddressLine, x.PostalCode, x.PurchaseApprovalLimit }).SingleOrDefaultAsync(ct);
             if (business is null) return Results.NotFound();
             var subscription = await db.Subscriptions.AsNoTracking().Where(x => x.TenantId == tenantId).OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(ct);
             return Results.Ok(new AccountProfileDto(profile.Id, profile.FirstName, profile.LastName, displayName, profile.Email, "Shop", membershipRole,
                 business.Name, business.Slug, business.Phone, business.City, business.District, business.AddressLine, business.PostalCode,
                 subscription?.Status.ToString(), subscription is null ? null : new AccountSubscriptionDto(
                     subscription.Status.ToString(), subscription.MonthlyPrice, subscription.Currency, subscription.TrialEndsAt,
-                    subscription.PlanCode, SubscriptionPlans.NameOf(subscription.PlanCode), subscription.BaseMonthlyPrice, subscription.BillingCycle)));
+                    subscription.PlanCode, SubscriptionPlans.NameOf(subscription.PlanCode), subscription.BaseMonthlyPrice, subscription.BillingCycle),
+                business.PurchaseApprovalLimit));
         });
 
         account.MapPatch("/profile", async (AccountProfileUpdateRequest request, ClaimsPrincipal user, AppDbContext db, TenantScope scope, CancellationToken ct) =>
@@ -78,8 +79,11 @@ public static class ProfileEndpoints
             if (business is null || membership is null) return Results.NotFound();
             var mayEditBusiness = membership.Role is "Owner" or "Manager";
             var touchesBusiness = request.BusinessName is not null || request.Phone is not null || request.BusinessCity is not null
-                || request.BusinessDistrict is not null || request.BusinessAddress is not null || request.BusinessPostalCode is not null;
+                || request.BusinessDistrict is not null || request.BusinessAddress is not null || request.BusinessPostalCode is not null
+                || request.PurchaseApprovalLimit is not null;
             if (!mayEditBusiness && touchesBusiness) return Results.Forbid();
+            if (request.PurchaseApprovalLimit is < 0 or > 100_000_000)
+                return Results.BadRequest(new { message = "Satın alma onay limiti 0–100.000.000 arasında olmalıdır." });
             if (mayEditBusiness)
             {
                 if (request.BusinessName is not null)
@@ -105,6 +109,8 @@ public static class ProfileEndpoints
                 }
                 if (request.BusinessPostalCode is not null)
                     business.PostalCode = string.IsNullOrWhiteSpace(request.BusinessPostalCode) ? null : request.BusinessPostalCode.Trim();
+                if (request.PurchaseApprovalLimit is decimal approvalLimit)
+                    business.PurchaseApprovalLimit = approvalLimit;
             }
 
             await db.SaveChangesAsync(ct);
@@ -112,7 +118,8 @@ public static class ProfileEndpoints
             {
                 firstName = account.FirstName, lastName = account.LastName, displayName = account.DisplayName, email = account.Email,
                 membershipRole = membership.Role, businessName = business.Name, businessSlug = business.Slug, phone = business.Phone,
-                businessCity = business.City, businessDistrict = business.District, businessAddress = business.AddressLine, businessPostalCode = business.PostalCode
+                businessCity = business.City, businessDistrict = business.District, businessAddress = business.AddressLine, businessPostalCode = business.PostalCode,
+                purchaseApprovalLimit = business.PurchaseApprovalLimit
             });
         });
     }
@@ -120,7 +127,7 @@ public static class ProfileEndpoints
 
 public sealed record AccountProfileDto(Guid UserId, string FirstName, string LastName, string DisplayName, string Email, string AppRole, string? MembershipRole,
     string? BusinessName, string? BusinessSlug, string? BusinessPhone, string? BusinessCity, string? BusinessDistrict, string? BusinessAddress, string? BusinessPostalCode,
-    string? SubscriptionStatus, AccountSubscriptionDto? Subscription);
+    string? SubscriptionStatus, AccountSubscriptionDto? Subscription, decimal PurchaseApprovalLimit = 0);
 public sealed record AccountSubscriptionDto(string Status, decimal MonthlyPrice, string Currency, DateTimeOffset TrialEndsAt, string PlanCode = "starter", string? PlanName = null, decimal BaseMonthlyPrice = 0, string BillingCycle = "Monthly");
 public sealed record AccountProfileUpdateRequest(string? FirstName, string? LastName, string? BusinessName, string? Phone,
-    string? BusinessCity, string? BusinessDistrict, string? BusinessAddress, string? BusinessPostalCode);
+    string? BusinessCity, string? BusinessDistrict, string? BusinessAddress, string? BusinessPostalCode, decimal? PurchaseApprovalLimit = null);

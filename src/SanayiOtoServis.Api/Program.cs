@@ -465,6 +465,9 @@ api.MapGet("/me", async (HttpContext context, AppDbContext db, TenantScope tenan
     if (role == "Shop")
         branches = await db.Branches.AsNoTracking().Where(x => tenant.AllowedBranchIds.Contains(x.Id))
             .OrderBy(x => x.CreatedAt).Select(x => new BranchSummaryDto(x.Id, x.Name, x.City, x.District, x.IsActive)).ToListAsync();
+    var purchaseApprovalLimit = role == "Shop" && tenant.TenantId is Guid limitTenant
+        ? await db.Businesses.Where(x => x.Id == limitTenant).Select(x => x.PurchaseApprovalLimit).SingleOrDefaultAsync()
+        : 0m;
     return Results.Ok(new
     {
         userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier),
@@ -484,6 +487,7 @@ api.MapGet("/me", async (HttpContext context, AppDbContext db, TenantScope tenan
         branches,
         branchId = tenant.BranchId,
         defaultBranchId = tenant.DefaultBranchId,
+        purchaseApprovalLimit,
         maintenanceActive = maintenance.IsActiveAt(DateTimeOffset.UtcNow),
         maintenanceMessage = maintenance.Message,
         maintenanceStartsAt = maintenance.StartsAt,

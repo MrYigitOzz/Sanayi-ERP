@@ -6,7 +6,7 @@ import { roleLabels } from '../lib/labels'
 import type { Session } from '../lib/types'
 import { CopyButton, PageHeading } from './ui'
 
-type AccountProfile = { userId: string; firstName: string; lastName: string; displayName: string; email: string; appRole: string; membershipRole?: string; businessName?: string; businessSlug?: string; businessPhone?: string; businessCity?: string; businessDistrict?: string; businessAddress?: string; businessPostalCode?: string; subscription?: { status: string; monthlyPrice: number; currency: string; trialEndsAt: string; planCode?: string; planName?: string | null; baseMonthlyPrice?: number; billingCycle?: string } | null }
+type AccountProfile = { userId: string; firstName: string; lastName: string; displayName: string; email: string; appRole: string; membershipRole?: string; businessName?: string; businessSlug?: string; businessPhone?: string; businessCity?: string; businessDistrict?: string; businessAddress?: string; businessPostalCode?: string; purchaseApprovalLimit?: number; subscription?: { status: string; monthlyPrice: number; currency: string; trialEndsAt: string; planCode?: string; planName?: string | null; baseMonthlyPrice?: number; billingCycle?: string } | null }
 
 export function SettingsPage({ isPortal, session, onProfileSaved }: { isPortal: boolean; session: Session; onProfileSaved: (displayName: string) => void }) {
   const [profile, setProfile] = useState<AccountProfile | null>(null)
@@ -28,6 +28,7 @@ export function SettingsPage({ isPortal, session, onProfileSaved }: { isPortal: 
   const [businessDistrict, setBusinessDistrict] = useState('')
   const [businessAddress, setBusinessAddress] = useState('')
   const [businessPostalCode, setBusinessPostalCode] = useState('')
+  const [purchaseApprovalLimit, setPurchaseApprovalLimit] = useState('')
   const canEditBusiness = ['Owner', 'Manager'].includes(session.membershipRole || '')
   useEffect(() => {
     let alive = true
@@ -39,13 +40,14 @@ export function SettingsPage({ isPortal, session, onProfileSaved }: { isPortal: 
       setBusinessName(data.businessName || ''); setPhone(data.businessPhone || '')
       setBusinessCity(data.businessCity || ''); setBusinessDistrict(data.businessDistrict || '')
       setBusinessAddress(data.businessAddress || ''); setBusinessPostalCode(data.businessPostalCode || '')
+      setPurchaseApprovalLimit(data.purchaseApprovalLimit == null ? '' : String(data.purchaseApprovalLimit))
     }).catch(e => { if (alive) setError(e instanceof Error ? e.message : 'Hesap bilgileri yüklenemedi.') }).finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
   }, [])
   const save = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault(); setBusy(true); setError(''); setSaved(false)
     try {
-      const result = await api<any>('/account/profile', { method: 'PATCH', body: JSON.stringify({ firstName, lastName, businessName: canEditBusiness ? businessName : null, phone: canEditBusiness ? phone : null, businessCity: canEditBusiness ? businessCity : null, businessDistrict: canEditBusiness ? businessDistrict : null, businessAddress: canEditBusiness ? businessAddress : null, businessPostalCode: canEditBusiness ? businessPostalCode : null }) })
+      const result = await api<any>('/account/profile', { method: 'PATCH', body: JSON.stringify({ firstName, lastName, businessName: canEditBusiness ? businessName : null, phone: canEditBusiness ? phone : null, businessCity: canEditBusiness ? businessCity : null, businessDistrict: canEditBusiness ? businessDistrict : null, businessAddress: canEditBusiness ? businessAddress : null, businessPostalCode: canEditBusiness ? businessPostalCode : null, purchaseApprovalLimit: canEditBusiness ? (purchaseApprovalLimit.trim() === '' ? 0 : Number(purchaseApprovalLimit)) : null }) })
       setProfile(old => old ? { ...old, ...result } : old)
       setFirstName(result.firstName); setLastName(result.lastName)
       setBusinessName(result.businessName || ''); setPhone(result.phone || '')
@@ -100,7 +102,7 @@ export function SettingsPage({ isPortal, session, onProfileSaved }: { isPortal: 
       <form className="panel settings-card" onSubmit={save}><div className="panel-head"><div><h2>Profil bilgileri</h2><p>Adınız ve soyadınız iş emirleri ve ekip listelerinde kullanılır.</p></div><div className="settings-avatar">{(firstName || session.displayName).slice(0, 1).toUpperCase() || <UserRound />}</div></div>
         <label>Ad<input value={firstName} onChange={e => setFirstName(e.target.value)} required maxLength={80} /></label>
         <label>Soyad<input value={lastName} onChange={e => setLastName(e.target.value)} required maxLength={80} /></label>
-        {!isPortal && session.role !== 'PlatformOwner' && <><div className="settings-section-label">İŞLETME</div><label>İşletme adı<input value={businessName} onChange={e => setBusinessName(e.target.value)} readOnly={!canEditBusiness} maxLength={160} /></label><label>Telefon<input value={phone} onChange={e => setPhone(e.target.value)} readOnly={!canEditBusiness} maxLength={32} placeholder="İşletme telefon numarası" /></label><label>İl<input value={businessCity} onChange={e => setBusinessCity(e.target.value)} readOnly={!canEditBusiness} maxLength={80} placeholder="Örn. İstanbul" /></label><label>İlçe<input value={businessDistrict} onChange={e => setBusinessDistrict(e.target.value)} readOnly={!canEditBusiness} maxLength={80} placeholder="Örn. Esenyurt" /></label><label>Açık adres<input value={businessAddress} onChange={e => setBusinessAddress(e.target.value)} readOnly={!canEditBusiness} maxLength={300} placeholder="Mahalle, sokak, kapı no" /></label><label>Posta kodu <span className="optional">İsteğe bağlı</span><input value={businessPostalCode} onChange={e => setBusinessPostalCode(e.target.value)} readOnly={!canEditBusiness} maxLength={10} placeholder="34510" /></label><label>İşletme kısa adı<input value={profile?.businessSlug || ''} readOnly /></label>{!canEditBusiness && <p className="settings-hint">İşletme bilgilerini yalnızca Owner veya Manager rolü güncelleyebilir.</p>}</>}
+        {!isPortal && session.role !== 'PlatformOwner' && <><div className="settings-section-label">İŞLETME</div><label>İşletme adı<input value={businessName} onChange={e => setBusinessName(e.target.value)} readOnly={!canEditBusiness} maxLength={160} /></label><label>Telefon<input value={phone} onChange={e => setPhone(e.target.value)} readOnly={!canEditBusiness} maxLength={32} placeholder="İşletme telefon numarası" /></label><label>İl<input value={businessCity} onChange={e => setBusinessCity(e.target.value)} readOnly={!canEditBusiness} maxLength={80} placeholder="Örn. İstanbul" /></label><label>İlçe<input value={businessDistrict} onChange={e => setBusinessDistrict(e.target.value)} readOnly={!canEditBusiness} maxLength={80} placeholder="Örn. Esenyurt" /></label><label>Açık adres<input value={businessAddress} onChange={e => setBusinessAddress(e.target.value)} readOnly={!canEditBusiness} maxLength={300} placeholder="Mahalle, sokak, kapı no" /></label><label>Posta kodu <span className="optional">İsteğe bağlı</span><input value={businessPostalCode} onChange={e => setBusinessPostalCode(e.target.value)} readOnly={!canEditBusiness} maxLength={10} placeholder="34510" /></label><label>Satın alma onay limiti (₺)<input value={purchaseApprovalLimit} onChange={e => setPurchaseApprovalLimit(e.target.value)} readOnly={!canEditBusiness} type="number" min="0" step="0.01" placeholder="0 = kural yok" /><small>Bu tutar ve üzerindeki satın alma siparişlerini yalnızca işletme sahibi onaylayabilir.</small></label><label>İşletme kısa adı<input value={profile?.businessSlug || ''} readOnly /></label>{!canEditBusiness && <p className="settings-hint">İşletme bilgilerini yalnızca Owner veya Manager rolü güncelleyebilir.</p>}</>}
         {error && <div className="form-error">{error}</div>}{saved && <div className="settings-saved"><Check size={16} /> Bilgiler kaydedildi.</div>}
         <div className="modal-actions"><button className="button button-primary" disabled={busy}>{busy ? 'Kaydediliyor…' : 'Değişiklikleri kaydet'}</button></div>
       </form>

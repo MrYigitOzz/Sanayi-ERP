@@ -42,6 +42,8 @@ public sealed class Business
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     /// <summary>Platform lifecycle: Active, Suspended (read-only) or Closed (no access).</summary>
     public string Status { get; set; } = "Active";
+    /// <summary>Purchase orders at or above this amount need Owner approval. 0 disables the rule.</summary>
+    public decimal PurchaseApprovalLimit { get; set; }
 }
 
 public sealed class UserAccount

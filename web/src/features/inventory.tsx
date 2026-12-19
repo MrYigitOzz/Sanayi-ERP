@@ -223,7 +223,7 @@ type PurchaseDraftLine = { partId: string; quantity: string; unitCost: string }
 const emptyPurchaseLine = (): PurchaseDraftLine => ({ partId: '', quantity: '1', unitCost: '0' })
 const purchaseStatusLabels: Record<string, string> = { PendingApproval: 'Onay bekliyor', Ordered: 'Sipariş verildi', Partial: 'Kısmi teslim', Received: 'Teslim alındı', Cancelled: 'İptal edildi' }
 
-export function PurchaseOrderModal({ close, act, parts, suppliers, prefill, canApprove = false }: { close: () => void; act: Act; parts: any[]; suppliers: any[]; prefill?: { supplierId?: string; items?: { partId: string; quantity: number; unitCost: number }[] } | null; canApprove?: boolean }) {
+export function PurchaseOrderModal({ close, act, parts, suppliers, prefill, canApprove = false, approvalLimit = 0, isOwner = false }: { close: () => void; act: Act; parts: any[]; suppliers: any[]; prefill?: { supplierId?: string; items?: { partId: string; quantity: number; unitCost: number }[] } | null; canApprove?: boolean; approvalLimit?: number; isOwner?: boolean }) {
   const [orders, setOrders] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -297,7 +297,9 @@ export function PurchaseOrderModal({ close, act, parts, suppliers, prefill, canA
             </div>
             <div className="po-row-actions">
               <button type="button" className="button button-light button-small" onClick={() => setExpandedId(expandedId === order.id ? '' : order.id)}>{expandedId === order.id ? 'Gizle' : 'Detay'}</button>
-              {order.status === 'PendingApproval' && canApprove && <button type="button" className="button button-primary button-small" onClick={() => void approve(order)}>Onayla</button>}
+              {order.status === 'PendingApproval' && canApprove && (approvalLimit > 0 && Number(order.total) >= approvalLimit && !isOwner
+                ? <button type="button" className="button button-light button-small" disabled title={`Onay limiti ${money(approvalLimit)}; bu siparişi yalnızca işletme sahibi onaylayabilir.`}>Sahip onayı gerekli</button>
+                : <button type="button" className="button button-primary button-small" onClick={() => void approve(order)}>Onayla</button>)}
               {order.status !== 'Received' && order.status !== 'Cancelled' && order.status !== 'PendingApproval' && <button type="button" className="button button-primary button-small" onClick={() => startReceive(order)}>Teslim al</button>}
               {order.status !== 'Received' && order.status !== 'Cancelled' && (pendingCancel === order.id
                 ? <><button type="button" className="button button-danger-small" onClick={() => void cancel(order)}>Evet, iptal</button><button type="button" className="button button-light button-small" onClick={() => setPendingCancel('')}>Vazgeç</button></>

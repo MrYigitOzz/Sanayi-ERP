@@ -453,7 +453,7 @@ export function ShopPage({ view, refreshKey, act, session, onSession }: { view: 
     {modal.startsWith('adjust:') && <StockModal part={parts.find(p => p.id === modal.split(':')[1])} close={() => setModal('')} onSubmit={async payload => { if (await act(() => api(`/inventory/${modal.split(':')[1]}/adjustments`, json({ ...payload, idempotencyKey: randomId() })), 'Stok hareketi kaydedildi.')) setModal('') }} />}
     {modal === 'suppliers' && <SupplierManagerModal close={() => setModal('')} act={act} onChanged={() => void load()} />}
     {modal === 'receipt' && <StockReceiptModal parts={parts} close={() => setModal('')} onSubmit={async payload => { await api('/inventory/receipts', json(payload)); setModal(''); await act(async () => { await load() }, 'Mal kabulü kaydedildi.') }} />}
-    {modal === 'purchase' && <PurchaseOrderModal close={() => setModal('')} act={act} parts={parts} suppliers={suppliers} prefill={purchasePrefill} canApprove={['Owner', 'Manager'].includes(session.membershipRole || '')} />}
+    {modal === 'purchase' && <PurchaseOrderModal close={() => setModal('')} act={act} parts={parts} suppliers={suppliers} prefill={purchasePrefill} canApprove={['Owner', 'Manager'].includes(session.membershipRole || '')} approvalLimit={Number(session.purchaseApprovalLimit || 0)} isOwner={session.membershipRole === 'Owner'} />}
     {modal === 'transfer' && <StockTransferModal close={() => setModal('')} act={act} parts={parts} branches={branches} currentBranchId={session.branchId || session.defaultBranchId || ''} />}
   </>
 

@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
@@ -87,11 +88,22 @@ public static class PurchaseOrderEndpoints
             return Results.Ok(await LoadDtoAsync(db, id));
         }).RequireAuthorization("Finance");
 
-        shop.MapPost("/{id:guid}/approve", async (Guid id, AppDbContext db, TenantScope scope) =>
+        shop.MapPost("/{id:guid}/approve", async (Guid id, AppDbContext db, TenantScope scope, ClaimsPrincipal actor) =>
         {
             var order = await db.PurchaseOrders.SingleOrDefaultAsync(x => x.Id == id);
             if (order is null) return Results.NotFound();
             if (order.Status != "PendingApproval") return Results.Conflict(new { message = "Yalnızca onay bekleyen siparişler onaylanabilir." });
+            var total = await db.PurchaseOrderLines.Where(x => x.PurchaseOrderId == id).SumAsync(x => x.Quantity * x.UnitCost);
+            var limit = await db.Businesses.Where(x => x.Id == order.TenantId).Select(x => x.PurchaseApprovalLimit).SingleOrDefaultAsync();
+            var role = actor.FindFirstValue("membership_role");
+            if (role is null && scope.UserId is Guid userId)
+                role = await db.Memberships.Where(x => x.UserId == userId && x.IsActive).Select(x => x.Role).FirstOrDefaultAsync();
+            if (!PurchaseApproval.CanApprove(total, limit, role))
+                return Results.Json(new
+                {
+                    code = "owner_approval_required",
+                    message = $"Bu sipariş {total:N2} TL tutarında ve onay limiti {limit:N2} TL. Yalnızca işletme sahibi onaylayabilir."
+                }, statusCode: StatusCodes.Status403Forbidden);
             order.Status = "Ordered";
             order.OrderedAt = DateTimeOffset.UtcNow;
             db.AuditEvents.Add(new AuditEvent
