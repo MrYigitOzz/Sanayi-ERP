@@ -11,7 +11,7 @@ public sealed class TenantIsolationTests
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(databaseName)
             .Options;
-        return new AppDbContext(options, new TenantScope { TenantId = tenantId, UserId = userId });
+        return new AppDbContext(options, new TenantScope { TenantId = tenantId, UserId = userId, BranchId = tenantId });
     }
 
     private static async Task<(Guid TenantA, Guid TenantB, Guid CustomerA, Guid CustomerB, Guid WorkOrderA, Guid WorkOrderB)> SeedTwoTenantsAsync(string databaseName)

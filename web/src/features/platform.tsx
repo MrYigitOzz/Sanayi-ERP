@@ -12,7 +12,7 @@ export type PlatformPlan = { code: string; name: string; monthlyPrice: number; y
 export const fallbackPlatformPlans: PlatformPlan[] = [
   { code: 'starter', name: 'Başlangıç', monthlyPrice: 1490, yearlyPrice: 14900, description: 'Tek servis, iş emri ve müşteri yönetimi.', features: ['workOrders', 'customers'], maxUsers: 1 },
   { code: 'professional', name: 'Profesyonel', monthlyPrice: 2990, yearlyPrice: 29900, description: 'Ekip, stok, randevu, finans ve araç sahibi portalı.', features: ['workOrders', 'customers', 'inventory', 'appointments', 'finance', 'team', 'portal'], maxUsers: 10 },
-  { code: 'enterprise', name: 'Kurumsal', monthlyPrice: 5990, yearlyPrice: 59900, description: 'Gelişmiş raporlar; çoklu şube ve öncelikli destek yakında.', features: ['workOrders', 'customers', 'inventory', 'appointments', 'finance', 'team', 'portal', 'reports', 'multiBranch', 'prioritySupport'], maxUsers: null },
+  { code: 'enterprise', name: 'Kurumsal', monthlyPrice: 5990, yearlyPrice: 59900, description: 'Çoklu şube, gelişmiş raporlar; öncelikli destek yakında.', features: ['workOrders', 'customers', 'inventory', 'appointments', 'finance', 'team', 'portal', 'reports', 'multiBranch', 'prioritySupport'], maxUsers: null },
 ]
 
 export function CreateBusinessModal({ close, plans, onCreate }: { close: () => void; plans: PlatformPlan[]; onCreate: (payload: any) => Promise<boolean> }) {

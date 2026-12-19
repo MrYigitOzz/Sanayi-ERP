@@ -258,6 +258,47 @@ app.Use(async (context, next) =>
             .ToListAsync(context.RequestAborted);
         tenant.FeatureOverrides = overrideRows.ToDictionary(x => x.FeatureCode, x => x.IsEnabled, StringComparer.OrdinalIgnoreCase);
     }
+    if (tenant.TenantId is Guid branchTenant && context.User.FindFirstValue("app_role") == "Shop")
+    {
+        var branchDb = context.RequestServices.GetRequiredService<AppDbContext>();
+        var branchIds = await branchDb.Branches.AsNoTracking()
+            .Where(x => x.TenantId == branchTenant && x.IsActive)
+            .OrderBy(x => x.CreatedAt).ThenBy(x => x.Name)
+            .Select(x => x.Id).ToListAsync(context.RequestAborted);
+        tenant.DefaultBranchId = branchIds.Count > 0 ? branchIds[0] : null;
+        var membershipRole = context.User.FindFirstValue("membership_role");
+        var privileged = membershipRole is null or "Owner" or "Manager" or "Accountant";
+        HashSet<Guid> allowed;
+        if (privileged) allowed = [.. branchIds];
+        else
+        {
+            var assigned = await branchDb.MembershipBranches.AsNoTracking()
+                .Where(x => x.TenantId == branchTenant && x.UserId == tenant.UserId)
+                .Select(x => x.BranchId).ToListAsync(context.RequestAborted);
+            allowed = assigned.Count > 0 ? [.. branchIds.Where(assigned.Contains)] : [.. branchIds];
+        }
+        tenant.AllowedBranchIds = allowed;
+        var requested = context.Request.Headers["X-Branch-Id"].ToString().Trim();
+        var fallback = allowed.FirstOrDefault();
+        if (string.Equals(requested, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            tenant.BranchId = privileged ? null : (fallback == Guid.Empty ? null : fallback);
+        }
+        else if (Guid.TryParse(requested, out var requestedBranch))
+        {
+            if (!allowed.Contains(requestedBranch))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await context.Response.WriteAsJsonAsync(new { message = "Seçilen şube bu hesap için yetkili değil." }, context.RequestAborted);
+                return;
+            }
+            tenant.BranchId = requestedBranch;
+        }
+        else
+        {
+            tenant.BranchId = privileged ? null : (fallback == Guid.Empty ? null : fallback);
+        }
+    }
 
     if (!IsSessionStampExempt(context.Request.Path) && tenant.UserId is Guid activeUser)
     {
@@ -415,6 +456,10 @@ api.MapGet("/me", async (HttpContext context, AppDbContext db, TenantScope tenan
             if (enabled) planFeatures.Add(feature);
             else planFeatures.Remove(feature);
         }
+    var branches = new List<BranchSummaryDto>();
+    if (role == "Shop")
+        branches = await db.Branches.AsNoTracking().Where(x => tenant.AllowedBranchIds.Contains(x.Id))
+            .OrderBy(x => x.CreatedAt).Select(x => new BranchSummaryDto(x.Id, x.Name, x.City, x.District, x.IsActive)).ToListAsync();
     return Results.Ok(new
     {
         userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier),
@@ -430,6 +475,9 @@ api.MapGet("/me", async (HttpContext context, AppDbContext db, TenantScope tenan
         billingCycle = subscription?.BillingCycle,
         planFeatures,
         maxUsers = planCode is null ? null : SubscriptionPlans.MaxUsersFor(planCode),
+        branches,
+        branchId = tenant.BranchId,
+        defaultBranchId = tenant.DefaultBranchId,
         maintenanceActive = maintenance.Enabled,
         maintenanceMessage = maintenance.Message
     });
@@ -447,6 +495,7 @@ api.MapOperationsEndpoints();
 api.MapReportsEndpoints();
 api.MapPlatformHealthEndpoints();
 api.MapPlatformControlsEndpoints();
+api.MapBranchEndpoints();
 api.MapAnnouncementEndpoints();
 api.MapTeamEndpoints();
 api.MapPortalEndpoints();
@@ -496,6 +545,7 @@ await using (var scope = app.Services.CreateAsyncScope())
     await PlatformOwnerSeeder.SeedAsync(scope.ServiceProvider, app.Configuration, app.Logger);
     await E2eSeed.SeedAsync(scope.ServiceProvider, app.Environment, app.Configuration, app.Logger);
     await PlanCatalog.SeedAndLoadAsync(db);
+    await BranchEndpoints.EnsureDefaultBranchesAsync(db);
     var maintenanceSettings = await db.PlatformSettings.AsNoTracking().ToDictionaryAsync(x => x.Key, x => x.Value);
     app.Services.GetRequiredService<MaintenanceState>().Apply(
         string.Equals(maintenanceSettings.GetValueOrDefault("maintenance.enabled"), "true", StringComparison.OrdinalIgnoreCase),

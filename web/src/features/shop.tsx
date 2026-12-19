@@ -9,6 +9,7 @@ import type { Session } from '../lib/types'
 import { ConfirmModal, CopyButton, Empty, LoadAlert, Modal, PageHeading, StatCard, StepperInput } from '../components/ui'
 import { ComingSoon, TeamRoleSelect } from '../components/forms'
 import { DataImportPage } from './DataImportPage'
+import { BranchModal, BranchesPanel, MemberBranchesModal } from './branches'
 import { printCashDayReport } from './cashDayReport'
 import MaintenancePanel from './MaintenancePanel'
 import GlobalSearch from './GlobalSearch'
@@ -51,6 +52,7 @@ export function ShopPage({ view, refreshKey, act, session, onSession }: { view: 
   const [reminderBusy, setReminderBusy] = useState(false)
   const [billing, setBilling] = useState<any>(null)
   const [team, setTeam] = useState<any[]>([])
+  const [branches, setBranches] = useState<any[]>([])
   const [technicians, setTechnicians] = useState<any[]>([])
   const [teamInvite, setTeamInvite] = useState<any>(null)
   const [greeting, setGreeting] = useState(() => greetingForNow())
@@ -135,7 +137,11 @@ export function ShopPage({ view, refreshKey, act, session, onSession }: { view: 
         record(results[2], 'Kapanış geçmişi yüklenemedi.', setDayClosings)
       }
       if (view === 'billing') record(await Promise.allSettled([api('/billing')]).then(x => x[0]), 'Abonelik bilgisi yüklenemedi.', setBilling)
-      if (view === 'team') record(await Promise.allSettled([api('/team')]).then(x => x[0]), 'Ekip bilgileri yüklenemedi.', setTeam)
+      if (view === 'team') {
+        const results = await Promise.allSettled([api('/team'), api('/branches')])
+        record(results[0], 'Ekip bilgileri yüklenemedi.', setTeam)
+        record(results[1], 'Şube listesi yüklenemedi.', setBranches)
+      }
       if (view === 'reports') record(await Promise.allSettled([api(`/reports/summary?from=${reportFrom}&to=${reportTo}`)]).then(x => x[0]), 'Rapor verileri yüklenemedi.', setReport)
       if (view === 'notifications') {
         const query = new URLSearchParams()
@@ -265,6 +271,18 @@ export function ShopPage({ view, refreshKey, act, session, onSession }: { view: 
       await load()
       if (created?.id) await openOrder(created.id)
     }, 'Randevu iş emrine dönüştürüldü.')
+  }
+  const saveBranch = async (payload: any) => {
+    const editing = modal.startsWith('branch:') ? branches.find(branch => branch.id === modal.slice('branch:'.length)) : null
+    const saved = editing
+      ? await act(() => api(`/branches/${editing.id}`, { method: 'PUT', body: JSON.stringify(payload) }), 'Şube güncellendi.')
+      : await act(() => api('/branches', json(payload)), 'Şube oluşturuldu.')
+    if (!saved) return false
+    setModal('')
+    await load()
+    const me = await api<Session>('/me').catch(() => null)
+    if (me) onSession(me)
+    return true
   }
   const closeDay = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -643,8 +661,12 @@ export function ShopPage({ view, refreshKey, act, session, onSession }: { view: 
     <PageHeading eyebrow="İŞLETME ERİŞİMİ" title="Ekip yönetimi" description="Her çalışana ayrı hesap verin; rolü gerektiğinde değiştirin veya erişimi kapatın." action={<button className="button button-primary" onClick={() => setModal('team-invite')}>＋ Ekip üyesi davet et</button>} />
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="privacy-banner"><div className="privacy-icon">♙</div><div><b>Her çalışan kendi hesabını kullanır</b><p>Yönetici ve muhasebe izinleri ayrıdır. Bir çalışanın üyeliğini kaldırdığınızda sonraki isteğinde erişimi kapanır.</p></div></div>
-    <div className="panel table-panel"><div className="panel-head"><div><h2>Aktif ekip üyeleri <span className="count-pill">{team.length}</span></h2><p>İşletme hesabına erişebilen kullanıcılar</p></div></div><div className="panel-note">Rol değişikliği üyenin sonraki girişinde etkin olur; mevcut oturumunda eski yetkisi devam eder.</div>{team.length ? <div className="table-scroll"><table><thead><tr><th>ÇALIŞAN</th><th>E-POSTA</th><th>ERİŞİM YETKİSİ</th><th>MESLEK UNVANI</th><th>EKİBE KATILMA</th><th></th></tr></thead><tbody>{team.map(m => <tr key={m.userId}><td><div className="person-cell"><div className="person-avatar">{m.displayName.slice(0, 1)}</div><b>{m.displayName}</b></div></td><td>{m.email}</td><td>{m.role === 'Owner' || m.userId === session.userId ? <span className={`role-chip role-${m.role.toLowerCase()}`}>{roleLabels[m.role] || m.role}</span> : <TeamRoleSelect member={m} act={act} />}</td><td>{m.jobTitle ? jobTitleLabels[m.jobTitle] || m.jobTitle : '—'}</td><td>{date(m.joinedAt)}</td><td>{m.role !== 'Owner' && m.userId !== session.userId && <button className="button button-danger-small" onClick={() => setConfirmRequest({ title: 'Ekip erişimi kaldırılsın mı?', body: `${m.displayName} bu işletmeye bir sonraki isteğinde erişemeyecek. Geçmiş iş kayıtları ve atandığı iş emirleri korunur.`, confirmLabel: 'Erişimi kaldır', run: async () => { if (await act(() => api(`/team/${m.userId}`, { method: 'DELETE' }), 'Ekip erişimi kaldırıldı.')) await load() } })}>Erişimi kaldır</button>}</td></tr>)}</tbody></table></div> : <Empty title="Henüz ekip üyesi yok" body="İlk çalışan davetinizi oluşturarak ekibinizi kurun." />}</div>
+    <BranchesPanel branches={branches} canManage={['Owner', 'Manager'].includes(session.membershipRole || '')} onAdd={() => setModal('branch')} onEdit={branch => setModal(`branch:${branch.id}`)} />
+    <div className="panel table-panel"><div className="panel-head"><div><h2>Aktif ekip üyeleri <span className="count-pill">{team.length}</span></h2><p>İşletme hesabına erişebilen kullanıcılar</p></div></div><div className="panel-note">Rol değişikliği üyenin sonraki girişinde etkin olur; mevcut oturumunda eski yetkisi devam eder.</div>{team.length ? <div className="table-scroll"><table><thead><tr><th>ÇALIŞAN</th><th>E-POSTA</th><th>ERİŞİM YETKİSİ</th><th>MESLEK UNVANI</th><th>EKİBE KATILMA</th><th>ŞUBELER</th><th></th></tr></thead><tbody>{team.map(m => <tr key={m.userId}><td><div className="person-cell"><div className="person-avatar">{m.displayName.slice(0, 1)}</div><b>{m.displayName}</b></div></td><td>{m.email}</td><td>{m.role === 'Owner' || m.userId === session.userId ? <span className={`role-chip role-${m.role.toLowerCase()}`}>{roleLabels[m.role] || m.role}</span> : <TeamRoleSelect member={m} act={act} />}</td><td>{m.jobTitle ? jobTitleLabels[m.jobTitle] || m.jobTitle : '—'}</td><td>{date(m.joinedAt)}</td><td data-label="Şubeler"><div className="branch-chips">{m.role === 'Owner' || m.role === 'Manager' || !(m.branchIds?.length) ? <span className="branch-chip">Tüm şubeler</span> : m.branchIds.map((id: string) => <span className="branch-chip" key={id}>{branches.find(branch => branch.id === id)?.name || 'Şube'}</span>)}{['Owner', 'Manager'].includes(session.membershipRole || '') && m.role !== 'Owner' && <button type="button" className="text-button" onClick={() => setModal(`member-branches:${m.userId}`)}>Düzenle</button>}</div></td><td>{m.role !== 'Owner' && m.userId !== session.userId && <button className="button button-danger-small" onClick={() => setConfirmRequest({ title: 'Ekip erişimi kaldırılsın mı?', body: `${m.displayName} bu işletmeye bir sonraki isteğinde erişemeyecek. Geçmiş iş kayıtları ve atandığı iş emirleri korunur.`, confirmLabel: 'Erişimi kaldır', run: async () => { if (await act(() => api(`/team/${m.userId}`, { method: 'DELETE' }), 'Ekip erişimi kaldırıldı.')) await load() } })}>Erişimi kaldır</button>}</td></tr>)}</tbody></table></div> : <Empty title="Henüz ekip üyesi yok" body="İlk çalışan davetinizi oluşturarak ekibinizi kurun." />}</div>
     {modal === 'team-invite' && <Modal title="Ekip üyesi davet et" close={() => { setModal(''); setTeamInvite(null) }}><form className="modal-form" onSubmit={async e => { e.preventDefault(); const f = new FormData(e.currentTarget); let result: any; await act(async () => { result = await api('/team/invites', json({ email: f.get('email'), role: f.get('role'), jobTitle: f.get('jobTitle') })) }, 'Ekip daveti oluşturuldu.'); if (result) setTeamInvite(result) }}><label>E-posta<input name="email" type="email" required placeholder="calisan@servis.com" /></label><label>Erişim yetkisi<select name="role" required defaultValue=""><option value="" disabled>Yetki seçin</option><option value="Technician">Teknisyen</option><option value="Advisor">Servis danışmanı</option><option value="Accountant">Muhasebe</option><option value="Manager">Yönetici</option></select></label><label>Meslek unvanı<select name="jobTitle"><option value="Mechanic">Oto mekanik ustası</option><option value="Apprentice">Çırak</option><option value="Intern">Stajyer</option><option value="Journeyman">Kalfa</option><option value="AutoElectrician">Oto elektrik ustası</option><option value="BodyTechnician">Kaporta ustası</option><option value="Painter">Boya ustası</option><option value="TireTechnician">Lastik / ön düzen ustası</option><option value="DiagnosticTechnician">Diagnostik ustası</option><option value="PartsWarehouse">Depo / yedek parça sorumlusu</option><option value="ServiceAdvisor">Servis danışmanı</option><option value="ServiceManager">Servis yöneticisi</option><option value="Accountant">Muhasebe personeli</option></select></label>{teamInvite && <div className="invite-result"><b>Davet kodu hazır · {teamInvite.email}</b><small>{roleLabels[teamInvite.role] || teamInvite.role} · {jobTitleLabels[teamInvite.jobTitle] || teamInvite.jobTitle} · Son kullanım {date(teamInvite.expiresAt)}</small><code>{teamInvite.token}</code><a href={`/?teamInvite=${encodeURIComponent(teamInvite.token)}&email=${encodeURIComponent(teamInvite.email)}`} target="_blank">Davet bağlantısını aç ↗</a><CopyButton key={teamInvite.token} value={`${window.location.origin}/?teamInvite=${encodeURIComponent(teamInvite.token)}&email=${encodeURIComponent(teamInvite.email)}`} label="Bağlantıyı kopyala" copiedLabel="Davet bağlantısı kopyalandı ✓" /></div>}<div className="modal-actions"><button type="button" className="button button-light" onClick={() => { setModal(''); setTeamInvite(null) }}>Kapat</button><button className="button button-primary">Davet kodu oluştur</button></div></form></Modal>}
+    {modal === 'branch' && <BranchModal branch={null} close={() => setModal('')} onSubmit={saveBranch} />}
+    {modal.startsWith('branch:') && branches.find(branch => branch.id === modal.slice('branch:'.length)) && <BranchModal branch={branches.find(branch => branch.id === modal.slice('branch:'.length))} close={() => setModal('')} onSubmit={saveBranch} />}
+    {modal.startsWith('member-branches:') && <MemberBranchesModal member={team.find(member => member.userId === modal.slice('member-branches:'.length))} branches={branches} close={() => setModal('')} act={act} onSaved={() => void load()} />}
     {confirmRequest && <ConfirmModal request={confirmRequest} close={() => setConfirmRequest(null)} />}
   </>
   return <div />

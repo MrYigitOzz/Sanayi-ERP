@@ -39,7 +39,7 @@ public static class SubscriptionPlans
     [
         new("starter", "Başlangıç", 1490m, 14900m, "TRY", "Tek servis, iş emri ve müşteri yönetimi", StarterFeatures, 1),
         new("professional", "Profesyonel", 2990m, 29900m, "TRY", "Ekip, stok, randevu, finans ve araç sahibi portalı", ProfessionalFeatures, 10),
-        new("enterprise", "Kurumsal", 5990m, 59900m, "TRY", "Gelişmiş raporlar; çoklu şube ve öncelikli destek yakında", EnterpriseFeatures, null)
+        new("enterprise", "Kurumsal", 5990m, 59900m, "TRY", "Çoklu şube, gelişmiş raporlar; öncelikli destek yakında", EnterpriseFeatures, null)
     ];
 
     private static SubscriptionPlan[]? _catalog;

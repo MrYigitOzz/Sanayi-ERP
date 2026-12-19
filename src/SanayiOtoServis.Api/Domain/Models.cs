@@ -4,6 +4,9 @@ namespace SanayiOtoServis.Api.Domain;
 
 public interface ITenantEntity { Guid TenantId { get; set; } }
 
+/// <summary>Entities that belong to one branch of a business.</summary>
+public interface IBranchScoped { Guid BranchId { get; set; } }
+
 public abstract class TenantEntity : ITenantEntity
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -94,6 +97,24 @@ public sealed class Membership : TenantEntity
     public bool IsActive { get; set; } = true;
 }
 
+/// <summary>A physical location of the business. Every business starts with a "Merkez" branch.</summary>
+public sealed class Branch : TenantEntity
+{
+    public string Name { get; set; } = "";
+    public string? City { get; set; }
+    public string? District { get; set; }
+    public string? AddressLine { get; set; }
+    public string? Phone { get; set; }
+    public bool IsActive { get; set; } = true;
+}
+
+/// <summary>Which branches a team member may work in. No rows means unrestricted (legacy default).</summary>
+public sealed class MembershipBranch : TenantEntity
+{
+    public Guid UserId { get; set; }
+    public Guid BranchId { get; set; }
+}
+
 public sealed class TeamInvite : TenantEntity
 {
     public string Email { get; set; } = "";
@@ -179,8 +200,9 @@ public sealed class CustomerVehicle : TenantEntity
 public enum WorkOrderStatus { Received, Diagnosis, AwaitingApproval, Approved, InProgress, QualityCheck, Completed, Delivered, Cancelled }
 public enum WorkLineType { Labor, Part }
 
-public sealed class WorkOrder : TenantEntity
+public sealed class WorkOrder : TenantEntity, IBranchScoped
 {
+    public Guid BranchId { get; set; }
     public string Number { get; set; } = "";
     public string? IntakeIdempotencyKey { get; set; }
     public string? IntakePayloadHash { get; set; }
@@ -322,8 +344,9 @@ public sealed class HistoryGrant
     public bool IncludeDocuments { get; set; }
 }
 
-public sealed class Appointment : TenantEntity
+public sealed class Appointment : TenantEntity, IBranchScoped
 {
+    public Guid BranchId { get; set; }
     public Guid CustomerId { get; set; }
     public Guid VehicleId { get; set; }
     public DateTimeOffset StartsAt { get; set; }
@@ -407,8 +430,9 @@ public sealed class StockReceiptLine : TenantEntity
     public decimal Quantity { get; set; }
 }
 
-public sealed class CashEntry : TenantEntity
+public sealed class CashEntry : TenantEntity, IBranchScoped
 {
+    public Guid BranchId { get; set; }
     public string Type { get; set; } = "Income";
     public string Category { get; set; } = "";
     public string Description { get; set; } = "";
@@ -424,8 +448,9 @@ public sealed class CashEntry : TenantEntity
 /// End-of-day cash count. Expected amounts are a snapshot so later corrections or backdated
 /// entries cannot silently change a closed day.
 /// </summary>
-public sealed class CashDayClosing : TenantEntity
+public sealed class CashDayClosing : TenantEntity, IBranchScoped
 {
+    public Guid BranchId { get; set; }
     public DateOnly ClosingDate { get; set; }
     public decimal ExpectedCash { get; set; }
     public decimal ExpectedCard { get; set; }

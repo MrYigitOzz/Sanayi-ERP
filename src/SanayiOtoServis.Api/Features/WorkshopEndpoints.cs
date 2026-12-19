@@ -310,10 +310,9 @@ public static class WorkshopEndpoints
                 return Results.BadRequest(new { message = "Atanan usta bu işletmede etkin bir teknisyen, yönetici veya hesap sahibi değil.", errors = new { assignedUserId = new[] { "Etkin bir teknisyen seçin." } } });
             }
 
-            var count = await db.WorkOrders.CountAsync(ct);
             var order = new WorkOrder
             {
-                Number = $"IS-{DateTime.UtcNow:yyMMdd}-{count + 1:0000}", IntakeIdempotencyKey = key, IntakePayloadHash = key is null ? null : payloadHash,
+                Number = await WorkOrderNumbering.NextAsync(db, scope.TenantId, ct), IntakeIdempotencyKey = key, IntakePayloadHash = key is null ? null : payloadHash,
                 CustomerId = customer.Id, VehicleId = vehicle.Id, AssignedUserId = assignedUserId,
                 Mileage = request.Mileage, CustomerComplaint = NullIfEmpty(request.CustomerComplaint), DamageNotes = NullIfEmpty(request.DamageNotes), InternalNotes = NullIfEmpty(request.InternalNotes),
                 Lines = lines.Select(x => new WorkOrderLine { Type = x.Type, Description = x.Description.Trim(), Quantity = x.Quantity, UnitPrice = x.UnitPrice, PartId = x.PartId }).ToList()
@@ -729,6 +728,7 @@ public static class WorkshopEndpoints
                 Amount = request.Amount,
                 EntryDate = request.EntryDate ?? LocalDate(DateTimeOffset.UtcNow),
                 WorkOrderId = order.Id,
+                BranchId = order.BranchId,
                 PaymentMethod = request.PaymentMethod,
                 SourceKey = $"work-order-payment:{Guid.NewGuid():N}"
             };
@@ -885,10 +885,9 @@ public static class WorkshopEndpoints
                     requestedMileage
                 });
 
-            var count = await db.WorkOrders.CountAsync();
             var order = new WorkOrder
             {
-                Number = $"IS-{DateTime.UtcNow:yyMMdd}-{count + 1:0000}",
+                Number = await WorkOrderNumbering.NextAsync(db, scope.TenantId),
                 CustomerId = customer.Id,
                 VehicleId = vehicle.Id,
                 AssignedUserId = singleUserPlan ? scope.UserId : null,
@@ -1240,6 +1239,7 @@ public static class WorkshopEndpoints
                         Amount = incomeAmount,
                         EntryDate = LocalDate(DateTimeOffset.UtcNow),
                         WorkOrderId = order.Id,
+                        BranchId = order.BranchId,
                         SourceKey = sourceKey,
                         PaymentMethod = request.PaymentMethod
                     });

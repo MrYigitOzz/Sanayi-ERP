@@ -6,12 +6,15 @@ namespace SanayiOtoServis.Api.Data;
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantScope tenantScope) : DbContext(options)
 {
     private Guid? CurrentTenantId => tenantScope.TenantId;
+    private Guid? CurrentBranchId => tenantScope.BranchId;
 
     public DbSet<Business> Businesses => Set<Business>();
     public DbSet<UserAccount> Users => Set<UserAccount>();
     public DbSet<AccountPasswordSecret> AccountPasswordSecrets => Set<AccountPasswordSecret>();
     public DbSet<MfaRecoveryCode> MfaRecoveryCodes => Set<MfaRecoveryCode>();
     public DbSet<Membership> Memberships => Set<Membership>();
+    public DbSet<Branch> Branches => Set<Branch>();
+    public DbSet<MembershipBranch> MembershipBranches => Set<MembershipBranch>();
     public DbSet<TeamInvite> TeamInvites => Set<TeamInvite>();
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<Vehicle> Vehicles => Set<Vehicle>();
@@ -63,6 +66,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
         b.Entity<MfaRecoveryCode>().HasIndex(x => new { x.UserId, x.CodeHash }).IsUnique();
         b.Entity<Business>().HasIndex(x => x.Slug).IsUnique();
         b.Entity<Membership>().HasIndex(x => new { x.TenantId, x.UserId }).IsUnique();
+        b.Entity<Branch>().HasIndex(x => new { x.TenantId, x.Name }).IsUnique();
+        b.Entity<MembershipBranch>().HasIndex(x => new { x.TenantId, x.UserId, x.BranchId }).IsUnique();
         b.Entity<Customer>().HasIndex(x => new { x.TenantId, x.TaxNumber }).IsUnique().HasFilter("\"TaxNumber\" IS NOT NULL");
         b.Entity<TeamInvite>().HasIndex(x => x.TokenHash).IsUnique();
         b.Entity<Vehicle>().HasIndex(x => x.Vin);
@@ -114,6 +119,12 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
                     .MakeGenericMethod(type.ClrType);
                 method.Invoke(this, [b]);
             }
+            if (typeof(IBranchScoped).IsAssignableFrom(type.ClrType))
+            {
+                var method = typeof(AppDbContext).GetMethod(nameof(ApplyBranchFilter), System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .MakeGenericMethod(type.ClrType);
+                method.Invoke(this, [b]);
+            }
         }
 
         b.Entity<WorkOrder>().Property(x => x.Status).HasConversion<string>();
@@ -133,7 +144,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
         b.Entity<StockReceiptLine>().Property(x => x.Quantity).HasPrecision(14, 3);
         b.Entity<CashEntry>().Property(x => x.Amount).HasPrecision(14, 2);
         b.Entity<CashEntry>().HasIndex(x => new { x.TenantId, x.SourceKey }).IsUnique().HasFilter("\"SourceKey\" IS NOT NULL");
-        b.Entity<CashDayClosing>().HasIndex(x => new { x.TenantId, x.ClosingDate }).IsUnique();
+        b.Entity<CashDayClosing>().HasIndex(x => new { x.TenantId, x.BranchId, x.ClosingDate }).IsUnique();
         b.Entity<CashDayClosing>().Property(x => x.ExpectedCash).HasPrecision(14, 2);
         b.Entity<CashDayClosing>().Property(x => x.ExpectedCard).HasPrecision(14, 2);
         b.Entity<CashDayClosing>().Property(x => x.ExpectedTransfer).HasPrecision(14, 2);
@@ -158,7 +169,11 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
     }
 
     private void ApplyTenantFilter<TEntity>(ModelBuilder builder) where TEntity : class, ITenantEntity =>
-        builder.Entity<TEntity>().HasQueryFilter(entity => CurrentTenantId != null && entity.TenantId == CurrentTenantId);
+        builder.Entity<TEntity>().HasQueryFilter("Tenant", entity => CurrentTenantId != null && entity.TenantId == CurrentTenantId);
+
+    /// <summary>Second, named filter: a selected branch hides other branches' rows.</summary>
+    private void ApplyBranchFilter<TEntity>(ModelBuilder builder) where TEntity : class, IBranchScoped =>
+        builder.Entity<TEntity>().HasQueryFilter("Branch", entity => CurrentBranchId == null || entity.BranchId == CurrentBranchId);
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
@@ -182,6 +197,12 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
                 throw new InvalidOperationException("Tenant scope mismatch while saving data.");
             if (entry.Entity is TenantEntity tracked)
                 tracked.CreatedByUserId ??= tenantScope.UserId;
+            if (entry.Entity is IBranchScoped branchScoped && branchScoped.BranchId == Guid.Empty)
+            {
+                var branch = tenantScope.BranchId ?? tenantScope.DefaultBranchId;
+                if (branch is Guid branchId) branchScoped.BranchId = branchId;
+                else throw new InvalidOperationException("Branch scope is required while saving branch-scoped data.");
+            }
         }
     }
 }

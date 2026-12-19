@@ -368,10 +368,10 @@ public static class OperationsEndpoints
             var subscription = await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
             var singleUserPlan = SubscriptionPlans.MaxUsersFor(subscription?.PlanCode) == 1
                 || await db.Memberships.CountAsync(x => x.IsActive) == 1;
-            var count = await db.WorkOrders.CountAsync();
             var order = new WorkOrder
             {
-                Number = $"IS-{DateTime.UtcNow:yyMMdd}-{count + 1:0000}",
+                Number = await WorkOrderNumbering.NextAsync(db, scope.TenantId),
+                BranchId = appointment.BranchId,
                 CustomerId = appointment.CustomerId,
                 VehicleId = appointment.VehicleId,
                 AssignedUserId = singleUserPlan ? scope.UserId : null,
@@ -433,18 +433,23 @@ public static class OperationsEndpoints
 
         // End-of-day report: expected drawer amounts per payment method for one day plus the
         // snapshot of the closing, if the day has already been counted and closed.
-        shop.MapGet("/cash-entries/day-close", async (DateOnly? date, AppDbContext db) =>
-            Results.Ok(await BuildCashDayReportAsync(db, date ?? LocalDate(DateTimeOffset.UtcNow)))).RequireAuthorization("Finance");
+        shop.MapGet("/cash-entries/day-close", async (DateOnly? date, AppDbContext db, TenantScope scope) =>
+        {
+            if (scope.OperationBranchId is not Guid branchId) return Results.BadRequest(new { message = "Önce bir şube seçin." });
+            return Results.Ok(await BuildCashDayReportAsync(db, date ?? LocalDate(DateTimeOffset.UtcNow), branchId));
+        }).RequireAuthorization("Finance");
 
         shop.MapPost("/cash-entries/day-close", async (CashDayCloseRequest request, AppDbContext db, TenantScope scope) =>
         {
             if (request.CountedCash < 0) return Results.BadRequest(new { message = "Sayılan nakit negatif olamaz." });
+            if (scope.OperationBranchId is not Guid branchId) return Results.BadRequest(new { message = "Önce bir şube seçin." });
             var day = request.Date ?? LocalDate(DateTimeOffset.UtcNow);
-            if (await db.CashDayClosings.AnyAsync(x => x.ClosingDate == day))
-                return Results.Conflict(new { message = "Bu gün için kapanış zaten yapıldı. Önce mevcut kapanışı açın." });
-            var report = await BuildCashDayReportAsync(db, day);
+            if (await db.CashDayClosings.AnyAsync(x => x.ClosingDate == day && x.BranchId == branchId))
+                return Results.Conflict(new { message = "Bu şube için gün kapanışı zaten yapıldı. Önce mevcut kapanışı açın." });
+            var report = await BuildCashDayReportAsync(db, day, branchId);
             var closing = new CashDayClosing
             {
+                BranchId = branchId,
                 ClosingDate = day,
                 ExpectedCash = report.ExpectedCash,
                 ExpectedCard = report.ExpectedCard,
@@ -463,12 +468,14 @@ public static class OperationsEndpoints
                 Reason = closing.Note ?? "Gün sonu kapanışı yapıldı."
             });
             await db.SaveChangesAsync();
-            return Results.Created($"/api/v1/cash-entries/day-close/{closing.Id}", await BuildCashDayReportAsync(db, day));
+            return Results.Created($"/api/v1/cash-entries/day-close/{closing.Id}", await BuildCashDayReportAsync(db, day, branchId));
         }).RequireAuthorization("Finance");
 
-        shop.MapGet("/cash-entries/day-closings", async (int? take, AppDbContext db) =>
+        shop.MapGet("/cash-entries/day-closings", async (int? take, AppDbContext db, TenantScope scope) =>
         {
-            var rows = await db.CashDayClosings.AsNoTracking().OrderByDescending(x => x.ClosingDate).Take(Math.Clamp(take ?? 12, 1, 60)).ToListAsync();
+            var query = db.CashDayClosings.AsNoTracking();
+            if (scope.OperationBranchId is Guid branchId) query = query.Where(x => x.BranchId == branchId);
+            var rows = await query.OrderByDescending(x => x.ClosingDate).Take(Math.Clamp(take ?? 12, 1, 60)).ToListAsync();
             return Results.Ok(rows.Select(ToCashDayClosingDto));
         }).RequireAuthorization("Finance");
 
@@ -477,6 +484,7 @@ public static class OperationsEndpoints
         {
             var closing = await db.CashDayClosings.SingleOrDefaultAsync(x => x.Id == id);
             if (closing is null) return Results.NotFound();
+            if (scope.OperationBranchId is Guid branchId && closing.BranchId != branchId) return Results.NotFound();
             db.CashDayClosings.Remove(closing);
             db.AuditEvents.Add(new AuditEvent
             {
@@ -877,9 +885,9 @@ public static class OperationsEndpoints
 
     private static string? TrimmedOrNull(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    private static async Task<CashDayReport> BuildCashDayReportAsync(AppDbContext db, DateOnly day)
+    private static async Task<CashDayReport> BuildCashDayReportAsync(AppDbContext db, DateOnly day, Guid branchId)
     {
-        var entries = await db.CashEntries.AsNoTracking().Where(x => x.EntryDate == day)
+        var entries = await db.CashEntries.AsNoTracking().Where(x => x.EntryDate == day && x.BranchId == branchId)
             .Select(x => new { x.Type, x.Amount, x.PaymentMethod }).ToListAsync();
         var byMethod = entries.GroupBy(x => PaymentMethods.Normalize(x.PaymentMethod))
             .Select(g => new CashMethodTotalDto(
@@ -890,7 +898,7 @@ public static class OperationsEndpoints
             .OrderBy(x => x.Method == PaymentMethods.Cash ? 0 : x.Method == PaymentMethods.Card ? 1 : x.Method == PaymentMethods.Transfer ? 2 : x.Method == PaymentMethods.Other ? 3 : 4)
             .ToList();
         decimal Net(string method) => byMethod.FirstOrDefault(x => x.Method == method)?.Net ?? 0;
-        var closing = await db.CashDayClosings.AsNoTracking().SingleOrDefaultAsync(x => x.ClosingDate == day);
+        var closing = await db.CashDayClosings.AsNoTracking().SingleOrDefaultAsync(x => x.ClosingDate == day && x.BranchId == branchId);
         return new CashDayReport(day, byMethod, Net(PaymentMethods.Cash), Net(PaymentMethods.Card), Net(PaymentMethods.Transfer),
             Net(PaymentMethods.Other), Net(PaymentMethods.Unspecified), byMethod.Sum(x => x.Net), entries.Count,
             closing is null ? null : ToCashDayClosingDto(closing));

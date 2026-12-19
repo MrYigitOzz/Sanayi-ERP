@@ -212,6 +212,7 @@ public static class PlatformEndpoints
             db.Businesses.Add(business);
             db.Users.Add(owner);
             db.Memberships.Add(new Membership { TenantId = business.Id, UserId = owner.Id, Role = "Owner", JobTitle = "ServiceManager" });
+            db.Branches.Add(new Branch { TenantId = business.Id, Name = "Merkez", City = business.City, District = business.District, AddressLine = business.AddressLine, Phone = business.Phone, IsActive = true });
 
             var trialDays = request.TrialDays is int days ? Math.Clamp(days, 0, 365) : 30;
             db.Subscriptions.Add(new Subscription

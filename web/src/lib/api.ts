@@ -2,6 +2,11 @@
 
 export const API = import.meta.env.VITE_API_URL || '/api/v1'
 
+// The selected branch is sent with every request; the server resolves it into the
+// request scope (invalid or unauthorized branches are rejected with 403).
+let activeBranchId: string | null = (() => { try { return localStorage.getItem('servis360-branch') || null } catch { return null } })()
+export function setActiveBranch(id: string | null) { activeBranchId = id }
+
 export function csrfToken() {
   const match = document.cookie.match(/(?:^|;\s*)oto-servis-csrf=([^;]+)/)
   return match ? decodeURIComponent(match[1]) : ''
@@ -26,6 +31,7 @@ export async function api<T = any>(path: string, init: RequestInit = {}): Promis
       signal,
       headers: {
         ...(init.body && !isFormData ? { 'Content-Type': 'application/json' } : {}),
+        ...(activeBranchId ? { 'X-Branch-Id': activeBranchId } : {}),
         ...csrfHeaders(init.method),
         ...init.headers
       }

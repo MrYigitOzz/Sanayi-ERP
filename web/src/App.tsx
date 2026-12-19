@@ -6,7 +6,7 @@ import { printDeliveryReceipt } from './features/deliveryReceipt'
 import { printCashDayReport } from './features/cashDayReport'
 import GlobalSearch from './features/GlobalSearch'
 import { printIntakeReceipt, printPaymentReceipt, printQuote } from './features/serviceDocuments'
-import { API, api, csrfHeaders, downloadJsonFile, json } from './lib/api'
+import { API, api, csrfHeaders, downloadJsonFile, json, setActiveBranch } from './lib/api'
 import { cycleUnit, date, dateOnly, grantActive, greetingForNow, inDaysInput, isPackageUnit, localDateInput, money, partDisplayName, partMeta, partOptionLabel, planAllows, qty } from './lib/format'
 import { activityTypeLabels, appointmentWeekdays, changeFieldLabels, diagnosisOutcomeLabels, documentCategoryLabels, jobTitleLabels, planFeatureLabels, roleLabels, statusLabels, workOrderFlow, workOrderNext, workOrderStepHints } from './lib/labels'
 import { FeedbackContext, type Act, type ConfirmRequest } from './lib/feedback'
@@ -38,6 +38,7 @@ export default function App() {
   const [dashboardSummary, setDashboardSummary] = useState<any>(null)
   const [modalDepth, setModalDepth] = useState(0)
   const [invitePromptDismissed, setInvitePromptDismissed] = useState(false)
+  const [activeBranch, setActiveBranchState] = useState(() => { try { return localStorage.getItem('servis360-branch') || '' } catch { return '' } })
   const [announcements, setAnnouncements] = useState<any[]>([])
   const [dismissedAnnouncements, setDismissedAnnouncements] = useState<string[]>(() => {
     try { return JSON.parse(localStorage.getItem('servis360-dismissed-announcements') || '[]') } catch { return [] }
@@ -95,6 +96,25 @@ export default function App() {
     return () => { alive = false; source?.close(); window.clearInterval(timer) }
   }, [session, refreshKey])
   const refresh = useCallback(() => setRefreshKey(x => x + 1), [])
+  const changeBranch = (value: string) => {
+    setActiveBranchState(value)
+    try { localStorage.setItem('servis360-branch', value) } catch { /* storage may be unavailable */ }
+    setActiveBranch(value || null)
+    setRefreshKey(key => key + 1)
+  }
+  // Keep the selected branch valid for this account; non-privileged users always
+  // work in a single branch, privileged roles may view all branches.
+  useEffect(() => {
+    if (!session || session.role !== 'Shop') { setActiveBranch(null); return }
+    const branches = session.branches || []
+    if (!branches.length) { setActiveBranch(null); return }
+    const privileged = ['Owner', 'Manager', 'Accountant'].includes(session.membershipRole || '')
+    let value = activeBranch
+    if (value && !branches.some(branch => branch.id === value)) value = privileged ? '' : (session.defaultBranchId || branches[0].id)
+    if (!value && !privileged) value = session.defaultBranchId || branches[0].id
+    if (value !== activeBranch) { setActiveBranchState(value); try { localStorage.setItem('servis360-branch', value) } catch { /* ignore */ } }
+    setActiveBranch(value || null)
+  }, [session, activeBranch])
   const act = useCallback(async (work: () => Promise<any>, success?: string | ((result: any) => string | undefined)) => {
     setError(''); setNotice('')
     try {
@@ -162,7 +182,7 @@ export default function App() {
       <div className="sidebar-bottom"><div className="support-card support-card-soon" aria-disabled="true" title="Yardım merkezi yakında kullanıma açılacak"><span className="coming-soon-ribbon">Yakında</span><span className="support-icon">?</span><div><b>Yardıma mı ihtiyacınız var?</b><small>Yardım merkezi yakında.</small></div><span className="chevron">›</span></div><div className="profile-row"><button className="avatar profile-avatar-button" onClick={() => { setView('settings'); setNavOpen(false) }} aria-label="Hesap ayarları">{session.displayName.slice(0, 1).toUpperCase()}</button><button className="profile-copy profile-open" onClick={() => { setView('settings'); setNavOpen(false) }}><b>{session.displayName}</b><small>{session.role === 'Portal' ? 'Araç sahibi' : session.role === 'PlatformOwner' ? 'Platform sahibi' : roleLabels[session.membershipRole || ''] || session.membershipRole || 'Servis kullanıcısı'}</small></button><button className="icon-button" title="Oturumu kapat" onClick={logout}><LogOut size={18} /></button></div></div>
     </aside>
     <main className="main-area">
-      <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setNavOpen(true)} aria-label="Menüyü aç"><Menu /></button><div className="breadcrumbs"><span>Servis360</span><i>›</i><strong>{current.label}</strong></div></div><div className="top-actions"><span className={`online-pill ${apiOnline ? 'connected' : ''}`}><i /> {apiOnline ? 'Bağlı' : 'Bağlantı yok'}</span><div className="top-popover-wrap"><button className="top-icon" title="Bildirimler" aria-label="Bildirimler" onClick={() => setNotificationsOpen(!notificationsOpen)}><Bell size={19} />{((dashboardSummary?.awaitingApproval || 0) + (dashboardSummary?.lowStock || 0)) > 0 && <i className="notification-dot" />}</button>{notificationsOpen && <NotificationPanel summary={dashboardSummary} close={() => setNotificationsOpen(false)} onNavigate={key => { setView(key); window.location.hash = key; setNotificationsOpen(false) }} />}</div><button className="top-icon theme-toggle" title={theme === 'light' ? 'Koyu tema' : 'Açık tema'} aria-label={theme === 'light' ? 'Koyu temaya geç' : 'Açık temaya geç'} onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>{theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}</button><button className="top-avatar" aria-label="Hesap ayarları" onClick={() => { setView('settings'); window.location.hash = 'settings' }}>{session.displayName.slice(0, 1).toUpperCase()}</button></div></header>
+      <header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setNavOpen(true)} aria-label="Menüyü aç"><Menu /></button><div className="breadcrumbs"><span>Servis360</span><i>›</i><strong>{current.label}</strong></div>{session.role === 'Shop' && (session.branches?.length || 0) > 1 && <label className="branch-switcher"><span>Şube</span><select value={activeBranch} onChange={e => changeBranch(e.target.value)}>{['Owner', 'Manager', 'Accountant'].includes(session.membershipRole || '') && <option value="">Tüm şubeler</option>}{(session.branches || []).map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>}</div><div className="top-actions"><span className={`online-pill ${apiOnline ? 'connected' : ''}`}><i /> {apiOnline ? 'Bağlı' : 'Bağlantı yok'}</span><div className="top-popover-wrap"><button className="top-icon" title="Bildirimler" aria-label="Bildirimler" onClick={() => setNotificationsOpen(!notificationsOpen)}><Bell size={19} />{((dashboardSummary?.awaitingApproval || 0) + (dashboardSummary?.lowStock || 0)) > 0 && <i className="notification-dot" />}</button>{notificationsOpen && <NotificationPanel summary={dashboardSummary} close={() => setNotificationsOpen(false)} onNavigate={key => { setView(key); window.location.hash = key; setNotificationsOpen(false) }} />}</div><button className="top-icon theme-toggle" title={theme === 'light' ? 'Koyu tema' : 'Açık tema'} aria-label={theme === 'light' ? 'Koyu temaya geç' : 'Açık temaya geç'} onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>{theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}</button><button className="top-avatar" aria-label="Hesap ayarları" onClick={() => { setView('settings'); window.location.hash = 'settings' }}>{session.displayName.slice(0, 1).toUpperCase()}</button></div></header>
       <section className="page-content">
         {session.maintenanceActive && <div className="maintenance-banner">
           <span className="maintenance-banner-icon" aria-hidden="true">!</span>

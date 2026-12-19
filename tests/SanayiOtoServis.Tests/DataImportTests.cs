@@ -153,7 +153,7 @@ public sealed class ImportServiceTests
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(databaseName)
             .Options;
-        return new AppDbContext(options, new TenantScope { TenantId = tenantId, UserId = userId });
+        return new AppDbContext(options, new TenantScope { TenantId = tenantId, UserId = userId, BranchId = tenantId });
     }
 
     [Fact]

@@ -2153,3 +2153,23 @@ button.maintenance-row:hover{background:#fbfcfd}
 :root[data-theme="dark"] .business-feature-row{border-color:#2c3943}
 :root[data-theme="dark"] .business-feature-copy b{color:#e0e7eb}
 :root[data-theme="dark"] .business-feature-toggle .selected{background:#203b31;color:#74d3a0}
+
+/* Branch switcher and branch management. */
+.branch-switcher{display:flex;align-items:center;gap:6px;margin-left:14px;font-size:9px;color:#8b96a0}
+.branch-switcher select{height:30px;border:1px solid #e2e7eb;border-radius:7px;padding:0 8px;font-size:10px;color:#394751;background:#fff;max-width:190px}
+.branch-panel{margin-bottom:16px}
+.branch-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;padding:0 19px 16px}
+.branch-card{border:1px solid #e9edf0;border-radius:9px;padding:11px 12px;display:flex;flex-direction:column;gap:4px;background:#fcfdfd}
+.branch-card.is-off{opacity:.6}
+.branch-card-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.branch-card-head b{font-size:11px;color:#394651}
+.branch-card small{font-size:9px;color:#929da7}
+.branch-card .text-button{align-self:flex-start}
+.branch-chips{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.branch-chip{display:inline-flex;padding:3px 6px;border-radius:8px;background:#eef2ff;color:#5573cb;font-size:8px;font-weight:700}
+.member-branch-list{display:flex;flex-direction:column;gap:7px;border:1px solid #edf0f2;border-radius:9px;padding:11px}
+:root[data-theme="dark"] .branch-switcher select{background:#121a21;border-color:#394752;color:#e1e8ec}
+:root[data-theme="dark"] .branch-card{background:#1b2630;border-color:#2b3742}
+:root[data-theme="dark"] .branch-card-head b{color:#e0e7eb}
+:root[data-theme="dark"] .branch-chip{background:#25314d;color:#9db2ea}
+:root[data-theme="dark"] .member-branch-list{border-color:#2b3742}

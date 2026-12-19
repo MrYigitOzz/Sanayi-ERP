@@ -26,7 +26,29 @@ public static class TeamEndpoints
                 .Join(db.Users.AsNoTracking(), m => m.UserId, u => u.Id, (m, u) => new { Membership = m, User = u })
                 .OrderBy(x => x.Membership.Role).ThenBy(x => x.User.FirstName).ThenBy(x => x.User.LastName)
                 .Select(x => new { x.User.Id, x.User.FirstName, x.User.LastName, x.User.Email, x.Membership.Role, x.Membership.JobTitle, x.Membership.CreatedAt }).ToListAsync();
-            return Results.Ok(rows.Select(x => new TeamMemberDto(x.Id, $"{x.FirstName} {x.LastName}".Trim(), x.Email, x.Role, x.JobTitle, x.CreatedAt)).ToList());
+            var assignments = await db.MembershipBranches.AsNoTracking().Select(x => new { x.UserId, x.BranchId }).ToListAsync();
+            return Results.Ok(rows.Select(x => new TeamMemberDto(x.Id, $"{x.FirstName} {x.LastName}".Trim(), x.Email, x.Role, x.JobTitle, x.CreatedAt,
+                assignments.Where(a => a.UserId == x.Id).Select(a => a.BranchId).ToList())).ToList());
+        }).RequireAuthorization("Manager");
+
+        shop.MapPut("/team/{userId:guid}/branches", async (Guid userId, TeamBranchesRequest request, AppDbContext db, TenantScope scope) =>
+        {
+            if (!await db.Memberships.AnyAsync(x => x.UserId == userId && x.IsActive)) return Results.NotFound();
+            var branchIds = (request.BranchIds ?? []).Distinct().ToList();
+            if (branchIds.Count > 0 && await db.Branches.CountAsync(x => branchIds.Contains(x.Id)) != branchIds.Count)
+                return Results.BadRequest(new { message = "Şubelerden biri bu işletmede bulunmuyor." });
+            db.MembershipBranches.RemoveRange(await db.MembershipBranches.Where(x => x.UserId == userId).ToListAsync());
+            foreach (var branchId in branchIds)
+                db.MembershipBranches.Add(new MembershipBranch { UserId = userId, BranchId = branchId });
+            db.AuditEvents.Add(new AuditEvent
+            {
+                TenantId = scope.TenantId, UserId = scope.UserId, EntityType = "User", EntityId = userId,
+                FieldName = "Branches",
+                AfterValue = branchIds.Count == 0 ? "Tüm şubeler" : string.Join(", ", branchIds),
+                Reason = "Kullanıcının şube erişimi güncellendi."
+            });
+            await db.SaveChangesAsync();
+            return Results.Ok(new { userId, branchIds });
         }).RequireAuthorization("Manager");
 
         shop.MapPost("/team/invites", async (TeamInviteRequest request, AppDbContext db) =>
@@ -71,13 +93,15 @@ public static class TeamEndpoints
             if (membership is null) return Results.NotFound();
             if (membership.Role == "Owner") return Results.Conflict(new { message = "İşletme sahibi üyeliği kaldırılamaz." });
             membership.IsActive = false;
+            db.MembershipBranches.RemoveRange(await db.MembershipBranches.Where(x => x.UserId == userId).ToListAsync());
             await db.SaveChangesAsync();
             return Results.NoContent();
         }).RequireAuthorization("Manager");
     }
 }
 
-public sealed record TeamMemberDto(Guid UserId, string DisplayName, string Email, string Role, string? JobTitle, DateTimeOffset JoinedAt);
+public sealed record TeamMemberDto(Guid UserId, string DisplayName, string Email, string Role, string? JobTitle, DateTimeOffset JoinedAt, List<Guid>? BranchIds = null);
 public sealed record TechnicianOptionDto(Guid UserId, string DisplayName);
 public sealed record TeamInviteRequest(string Email, string Role, string? JobTitle = null);
 public sealed record TeamRoleRequest(string Role);
+public sealed record TeamBranchesRequest(List<Guid>? BranchIds);

@@ -14,7 +14,7 @@ public sealed class CustomerPrivacyTests
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(databaseName)
             .Options;
-        return new AppDbContext(options, new TenantScope { TenantId = tenantId, UserId = userId });
+        return new AppDbContext(options, new TenantScope { TenantId = tenantId, UserId = userId, BranchId = tenantId });
     }
 
     private sealed record SeedIds(
