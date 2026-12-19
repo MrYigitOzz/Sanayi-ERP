@@ -27,6 +27,38 @@ public static class AnnouncementEndpoints
             return Results.Ok(rows);
         }).RequireAuthorization("Shop");
 
+        // Long-lived SSE connection: the shop gets an event as soon as an announcement changes.
+        api.MapGet("/announcements/stream", async (HttpContext http, AnnouncementStream stream, TenantScope scope) =>
+        {
+            http.Response.ContentType = "text/event-stream";
+            http.Response.Headers.CacheControl = "no-cache";
+            http.Response.Headers["X-Accel-Buffering"] = "no";
+            var tenantId = scope.TenantId;
+            using var subscription = stream.Subscribe();
+            await WriteEventAsync(http, "ready", new { at = DateTimeOffset.UtcNow }, http.RequestAborted);
+            try
+            {
+                while (!http.RequestAborted.IsCancellationRequested)
+                {
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(20));
+                    try
+                    {
+                        var announcement = await subscription.Reader.ReadAsync(timeout.Token);
+                        if (announcement.TenantId is null || announcement.TenantId == tenantId)
+                            await WriteEventAsync(http, "announcement", new { type = announcement.Type, id = announcement.Id }, http.RequestAborted);
+                    }
+                    catch (OperationCanceledException) when (!http.RequestAborted.IsCancellationRequested)
+                    {
+                        await http.Response.WriteAsync(": ping\n\n", http.RequestAborted);
+                        await http.Response.Body.FlushAsync(http.RequestAborted);
+                    }
+                }
+            }
+            catch (OperationCanceledException) { }
+            return Results.Empty;
+        }).RequireAuthorization("Shop");
+
         var platform = api.MapGroup("/platform/announcements").RequireAuthorization("PlatformOwner");
 
         platform.MapGet("", async (AppDbContext db) =>
@@ -38,7 +70,7 @@ public static class AnnouncementEndpoints
                 x.TenantId, x.TenantId is Guid id ? names.GetValueOrDefault(id) : null, x.CreatedAt, x.UpdatedAt)));
         });
 
-        platform.MapPost("", async (AnnouncementRequest request, AppDbContext db, ClaimsPrincipal actor) =>
+        platform.MapPost("", async (AnnouncementRequest request, AppDbContext db, AnnouncementStream stream, ClaimsPrincipal actor) =>
         {
             var error = await ValidateAsync(request, db);
             if (error is not null) return Results.BadRequest(new { message = error });
@@ -60,10 +92,11 @@ public static class AnnouncementEndpoints
                 FieldName = "Created", AfterValue = announcement.Title, Reason = "Platform duyurusu yayınlandı."
             });
             await db.SaveChangesAsync();
+            stream.Publish(new AnnouncementEvent("created", announcement.Id, announcement.TenantId));
             return Results.Created($"/api/v1/platform/announcements/{announcement.Id}", announcement);
         });
 
-        platform.MapPut("/{id:guid}", async (Guid id, AnnouncementRequest request, AppDbContext db, ClaimsPrincipal actor) =>
+        platform.MapPut("/{id:guid}", async (Guid id, AnnouncementRequest request, AppDbContext db, AnnouncementStream stream, ClaimsPrincipal actor) =>
         {
             var announcement = await db.Announcements.SingleOrDefaultAsync(x => x.Id == id);
             if (announcement is null) return Results.NotFound();
@@ -86,10 +119,11 @@ public static class AnnouncementEndpoints
                 Reason = "Platform duyurusu güncellendi."
             });
             await db.SaveChangesAsync();
+            stream.Publish(new AnnouncementEvent("updated", announcement.Id, announcement.TenantId));
             return Results.Ok(announcement);
         });
 
-        platform.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, ClaimsPrincipal actor) =>
+        platform.MapDelete("/{id:guid}", async (Guid id, AppDbContext db, AnnouncementStream stream, ClaimsPrincipal actor) =>
         {
             var announcement = await db.Announcements.SingleOrDefaultAsync(x => x.Id == id);
             if (announcement is null) return Results.NotFound();
@@ -100,6 +134,7 @@ public static class AnnouncementEndpoints
                 FieldName = "Deleted", BeforeValue = announcement.Title, Reason = "Platform duyurusu silindi."
             });
             await db.SaveChangesAsync();
+            stream.Publish(new AnnouncementEvent("deleted", announcement.Id, announcement.TenantId));
             return Results.NoContent();
         });
     }
@@ -120,6 +155,13 @@ public static class AnnouncementEndpoints
             : "Info";
 
     private static Guid UserId(ClaimsPrincipal user) => Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    private static async Task WriteEventAsync(HttpContext http, string name, object data, CancellationToken cancellationToken)
+    {
+        var payload = System.Text.Json.JsonSerializer.Serialize(data, System.Text.Json.JsonSerializerOptions.Web);
+        await http.Response.WriteAsync($"event: {name}\ndata: {payload}\n\n", cancellationToken);
+        await http.Response.Body.FlushAsync(cancellationToken);
+    }
 }
 
 public sealed record AnnouncementRequest(string? Title, string? Body, string? Level, Guid? TenantId, DateTimeOffset? StartsAt, DateTimeOffset? EndsAt, bool? IsActive);

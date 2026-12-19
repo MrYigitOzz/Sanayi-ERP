@@ -30,6 +30,7 @@ var connectionString = builder.Configuration.GetConnectionString("Main")
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<TenantScope>();
 builder.Services.AddSingleton<RequestMetrics>();
+builder.Services.AddSingleton<AnnouncementStream>();
 builder.Services.AddSingleton<IDocumentStorage, LocalPrivateDocumentStorage>();
 builder.Services.AddSingleton<PasswordVaultService>();
 builder.Services.AddSingleton<MfaSecretProtector>();

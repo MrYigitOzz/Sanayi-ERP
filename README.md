@@ -184,7 +184,7 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 - **Abonelik düzenleme:** plan, fatura dönemi, dönem ücreti (özel indirim) ve deneme bitişi.
 - **Faturalama:** işletme faturalarını listeleme, manuel “ödendi” işaretleme, iptal (void) ve iade. Hepsi gerekçeli ve denetim kayıtlıdır.
 - **Denetim kaydı:** işletme, kayıt türü, kullanıcı ve tarih filtreleri, sayfalama ve CSV dışa aktarma.
-- **Duyurular:** Tüm işletmelere veya tek bir işletmeye hedefli, Bilgi/Uyarı/Kritik düzeyinde uygulama içi duyuru; başlangıç/bitiş tarih-saat olarak girilir veya hazır süreler (5 sn – 30 dk) seçilir. Yayından kaldırma ve silme vardır. İşletme panelinde üstte gösterilir, geri sayımla kendiliğinden kapanır ve kullanıcı bazında kapatılabilir; panel kısa duyurular için 10 saniyede bir yenilenir.
+- **Duyurular:** Tüm işletmelere veya tek bir işletmeye hedefli, Bilgi/Uyarı/Kritik düzeyinde uygulama içi duyuru; başlangıç/bitiş tarih-saat olarak girilir veya hazır süreler (5 sn – 30 dk) seçilir. Yayından kaldırma ve silme vardır. İşletme panelinde üstte gösterilir, geri sayımla kendiliğinden kapanır ve kullanıcı bazında kapatılabilir. Değişiklikler açık SSE bağlantısıyla **anında** iletilir; bağlantı koptuğunda 60 saniyelik yedek yoklama devreye girer.
 - **Plan kataloğu:** fiyat, açıklama, özellik ve kullanıcı limiti düzenleme.
 
 ## Hesap ve parola modeli

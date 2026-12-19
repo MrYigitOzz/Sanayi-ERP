@@ -87,9 +87,12 @@ export default function App() {
     let alive = true
     const fetchAnnouncements = () => { void api<any[]>('/announcements').then(rows => { if (alive) setAnnouncements(rows) }).catch(() => undefined) }
     fetchAnnouncements()
-    // Short announcements (seconds/minutes) need a frequent refresh to be seen.
-    const timer = window.setInterval(fetchAnnouncements, 10000)
-    return () => { alive = false; window.clearInterval(timer) }
+    // SSE delivers announcement changes instantly; the slow poll only covers
+    // reconnects and events missed while the connection was down.
+    const source = typeof EventSource === 'undefined' ? null : new EventSource(`${API}/announcements/stream`, { withCredentials: true })
+    source?.addEventListener('announcement', fetchAnnouncements)
+    const timer = window.setInterval(fetchAnnouncements, 60000)
+    return () => { alive = false; source?.close(); window.clearInterval(timer) }
   }, [session, refreshKey])
   const refresh = useCallback(() => setRefreshKey(x => x + 1), [])
   const act = useCallback(async (work: () => Promise<any>, success?: string | ((result: any) => string | undefined)) => {
