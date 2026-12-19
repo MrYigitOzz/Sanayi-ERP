@@ -49,14 +49,14 @@ public static class PurchaseOrderEndpoints
                 return Results.BadRequest(new { message = "Sipariş notu en fazla 500 karakter olabilir." });
 
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-            var count = await db.PurchaseOrders.CountAsync();
+            var count = await db.PurchaseOrders.IgnoreQueryFilters().CountAsync(x => x.TenantId == scope.TenantId);
             var order = new PurchaseOrder
             {
                 Number = $"SA-{DateTime.UtcNow:yyMMdd}-{count + 1:0000}",
                 SupplierId = request.SupplierId,
                 ExpectedOn = request.ExpectedOn,
                 Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim(),
-                OrderedAt = DateTimeOffset.UtcNow
+                Status = "PendingApproval"
             };
             order.Lines = lines.Select(line => new PurchaseOrderLine { PartId = line.PartId, Quantity = line.Quantity, UnitCost = line.UnitCost }).ToList();
             db.PurchaseOrders.Add(order);
@@ -87,6 +87,22 @@ public static class PurchaseOrderEndpoints
             return Results.Ok(await LoadDtoAsync(db, id));
         }).RequireAuthorization("Finance");
 
+        shop.MapPost("/{id:guid}/approve", async (Guid id, AppDbContext db, TenantScope scope) =>
+        {
+            var order = await db.PurchaseOrders.SingleOrDefaultAsync(x => x.Id == id);
+            if (order is null) return Results.NotFound();
+            if (order.Status != "PendingApproval") return Results.Conflict(new { message = "Yalnızca onay bekleyen siparişler onaylanabilir." });
+            order.Status = "Ordered";
+            order.OrderedAt = DateTimeOffset.UtcNow;
+            db.AuditEvents.Add(new AuditEvent
+            {
+                TenantId = scope.TenantId, UserId = scope.UserId, EntityType = "PurchaseOrder", EntityId = order.Id,
+                FieldName = "Approved", AfterValue = order.Number, Reason = "Satın alma siparişi onaylandı."
+            });
+            await db.SaveChangesAsync();
+            return Results.Ok(new { order.Id, order.Status });
+        }).RequireAuthorization("Manager");
+
         shop.MapPost("/{id:guid}/receive", async (Guid id, PurchaseOrderReceiveRequest request, AppDbContext db, TenantScope scope) =>
         {
             if (string.IsNullOrWhiteSpace(request.IdempotencyKey) || request.IdempotencyKey.Length > 120)
@@ -94,6 +110,8 @@ public static class PurchaseOrderEndpoints
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
             var order = await db.PurchaseOrders.Include(x => x.Lines).SingleOrDefaultAsync(x => x.Id == id);
             if (order is null) return Results.NotFound();
+            if (order.Status == "PendingApproval")
+                return Results.Conflict(new { message = "Sipariş henüz onaylanmadı; önce yönetici onayı gerekir." });
             if (order.Status is "Received" or "Cancelled")
                 return Results.Conflict(new { message = "Bu sipariş zaten kapanmış." });
 
@@ -135,7 +153,7 @@ public static class PurchaseOrderEndpoints
             {
                 var line = order.Lines.Single(x => x.Id == item.LineId);
                 var part = parts[line.PartId];
-                await BranchStockLedger.ApplyAsync(db, scope.OperationBranchId!.Value, part, item.Quantity);
+                await BranchStockLedger.ApplyAsync(db, order.BranchId, part, item.Quantity);
                 line.ReceivedQuantity += item.Quantity;
                 db.StockReceiptLines.Add(new StockReceiptLine { ReceiptId = receipt.Id, PartId = part.Id, Quantity = item.Quantity });
                 db.StockMovements.Add(new StockMovement

@@ -202,6 +202,7 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 - İş emirleri, randevular ve kasa hareketleri (gün sonu kapanışı dahil) şubeye bağlıdır. Üst çubuktaki şube seçici listeleri ve panelleri filtreler; “Tüm şubeler” görünümü sahip/yönetici/muhasebe içindir ve yazma işlemleri varsayılan şubeye gider.
 - Ekip sayfasından şube oluşturma/düzenleme ve çalışanlara şube erişimi atama yapılır; atama yoksa çalışan tüm şubeleri görür. İşletme sahibi ve yöneticiler her zaman tüm şubelere erişir.
 - Şube bazlı stok bakiyesi tutulur: mal kabul, düzeltme, satın alma teslimi, iş emri parça tüketimi ve içe aktarma seçili şubeye işlenir; parça toplamı tüm şubelerin toplamı olarak senkron kalır. Listeler, kritik stok ve satın alma önerileri seçili şubeye göre hesaplanır.
+- Parça **satış fiyatı şube bazında** tanımlanabilir; tanımlanmayan şube genel satış fiyatını kullanır. Seçili şubede iş emri kalem formları şube fiyatını önerir.
 - Şubeler arası **stok transferi**: gönderimde kaynak şubeden düşer, teslim alınınca hedef şubeye eklenir, iptal edilirse kaynağa döner; tüm hareketler stok geçmişine yazılır.
 - Tedarikçi ve satın alma siparişi kayıtları şube ortaktır; şube bazlı satın alma sonraki adımdır.
 
@@ -262,7 +263,7 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 - **Tedarikçiler** dizini stok yönetiminden açılır; ad, telefon, e-posta ve not tutulur. Parça kartına tercih edilen tedarikçi atanabilir; tedarikçi silinirse parçalar stokta kalır, yalnızca tedarikçi bağlantısı kaldırılır.
 - **Satın alma önerileri** paneli kritik seviyeye inen parçaları tedarikçiye göre gruplar. Önerilen miktar, kritik seviyenin iki katına tamamlanacak şekilde hesaplanır (seviye tanımlı değilse en az bir adet) ve tahmini maliyetle birlikte gösterilir. Sipariş listesi tek düğmeyle panoya kopyalanır.
 - **Mal kabulü** arayüzden açılır: barkod/kamera veya kod ile parçalar toplanır, tedarikçi ve irsaliye bilgisi girilir; stok yalnızca kaydedildiğinde artar ve hareket kaydı oluşur.
-- **Satın alma siparişleri:** Öneri gruplarından tek tıkla veya elle oluşturulur; tedarikçi, beklenen teslim tarihi, kalem/miktar/birim maliyet ve not taşır. Durumlar: sipariş verildi, kısmi teslim, teslim alındı, iptal edildi. Teslim alma mal kabul kaydı oluşturup stoğu artırır; kısmi teslimde kalan miktarlar açık kalır. Aynı teslim alma anahtarı tekrar gönderilirse stok ikinci kez artmaz.
+- **Satın alma siparişleri:** Öneri gruplarından tek tıkla veya elle oluşturulur; tedarikçi, beklenen teslim tarihi, kalem/miktar/birim maliyet ve not taşır. Yeni siparişler **onay bekler**; işletme sahibi/yöneticisi onayladıktan sonra teslim alınabilir. Durumlar: onay bekliyor, sipariş verildi, kısmi teslim, teslim alındı, iptal edildi. Teslim alma, siparişin bağlı olduğu şubenin stoğuna işlenir ve mal kabul kaydı oluşturur; kısmi teslimde kalan miktarlar açık kalır. Aynı teslim alma anahtarı tekrar gönderilirse stok ikinci kez artmaz.
 
 ## Raporlar (Kurumsal plan)
 

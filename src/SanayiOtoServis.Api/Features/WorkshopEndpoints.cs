@@ -546,7 +546,7 @@ public static class WorkshopEndpoints
                 await BranchStockLedger.ApplyAsync(db, order.BranchId, part!, -request.Quantity);
                 db.StockMovements.Add(new StockMovement
                 {
-                    PartId = part.Id,
+                    PartId = part!.Id,
                     WorkOrderId = order.Id,
                     WorkOrderLineId = line.Id,
                     QuantityDelta = -request.Quantity,

@@ -2324,3 +2324,12 @@ button.maintenance-row:hover{background:#fbfcfd}
 :root[data-theme="dark"] .transfer-row{border-color:#2c3943}
 :root[data-theme="dark"] .transfer-copy b{color:#e0e7eb}
 :root[data-theme="dark"] .transfer-line select,:root[data-theme="dark"] .transfer-line input{background:#121a21;border-color:#42515d;color:#eef3f6}
+
+/* Branch price editor. */
+.branch-price-editor{display:flex;flex-direction:column;gap:7px;border:1px solid #edf0f2;border-radius:9px;padding:11px;background:#fcfdfd}
+.branch-price-row{display:flex;align-items:center;gap:9px;font-size:10px;color:#53616d}
+.branch-price-row span{flex:1;min-width:0}
+.branch-price-row input{width:120px;height:32px;border:1px solid #e2e7eb;border-radius:7px;padding:0 8px;font-size:10px;color:#394751;background:#fff}
+:root[data-theme="dark"] .branch-price-editor{background:#1b2630;border-color:#2b3742}
+:root[data-theme="dark"] .branch-price-row{color:#b7c3cb}
+:root[data-theme="dark"] .branch-price-row input{background:#121a21;border-color:#42515d;color:#eef3f6}

@@ -73,11 +73,20 @@ export function SupplierManagerModal({ close, act, onChanged }: { close: () => v
 }
 
 
-export function PartCardModal({ close, onSubmit, initialBarcode = '', part, suppliers = [] }: { close: () => void; onSubmit: (payload: any) => Promise<void> | void; initialBarcode?: string; part?: any; suppliers?: any[] }) {
+export function PartCardModal({ close, onSubmit, initialBarcode = '', part, suppliers = [], branches = [] }: { close: () => void; onSubmit: (payload: any) => Promise<void> | void; initialBarcode?: string; part?: any; suppliers?: any[]; branches?: any[] }) {
   const editing = Boolean(part)
   const initialUnit = String(part?.unit || 'Adet')
   const [unit, setUnit] = useState(isPackageUnit(initialUnit) ? 'Kutu / Paket' : initialUnit)
   const [unitsPerPackage, setUnitsPerPackage] = useState(part?.unitsPerPackage ? String(part.unitsPerPackage) : '')
+  const [branchPrices, setBranchPrices] = useState<Record<string, string>>({})
+  useEffect(() => {
+    if (!part?.id) return
+    let alive = true
+    void api<any[]>(`/inventory/${part.id}/branch-prices`).then(rows => {
+      if (alive) setBranchPrices(Object.fromEntries(rows.map(row => [row.branchId, String(row.salePrice)])))
+    }).catch(() => undefined)
+    return () => { alive = false }
+  }, [part?.id])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const packaged = isPackageUnit(unit)
@@ -101,6 +110,7 @@ export function PartCardModal({ close, onSubmit, initialBarcode = '', part, supp
         costPrice: Number(f.get('cost')),
         salePrice: Number(f.get('sale')),
         supplierId: f.get('supplierId') || null,
+        ...(editing && branches.length > 0 ? { branchPrices: Object.entries(branchPrices).filter(([, value]) => value.trim() !== '').map(([branchId, value]) => ({ branchId, salePrice: Number(value) || 0 })) } : {}),
         ...(editing ? {} : { initialQuantity: Number(f.get('quantity')) }),
       })
     } catch (e) { setError(e instanceof Error ? e.message : 'Parça kartı kaydedilemedi.') } finally { setBusy(false) }
@@ -119,6 +129,14 @@ export function PartCardModal({ close, onSubmit, initialBarcode = '', part, supp
       <label>Minimum seviye<StepperInput name="reorder" label="Minimum seviye" min={0} initial={Number(part?.reorderLevel ?? 2)} step={1} /></label>
       <label>Alış fiyatı<StepperInput name="cost" label="Alış fiyatı" min={0} initial={Number(part?.costPrice ?? 0)} step={50} /></label>
       <label>Satış fiyatı<StepperInput name="sale" label="Satış fiyatı" min={0} initial={Number(part?.salePrice ?? 0)} step={50} /></label>
+      {editing && branches.length > 0 && <div className="span-two branch-price-editor">
+        <span className="field-label">Şube satış fiyatları</span>
+        <small className="field-hint">Boş bırakılan şube, parçanın genel satış fiyatını kullanır. Değişiklikler kaydettiğinizde geçerli olur.</small>
+        {branches.map((branch: any) => <label className="branch-price-row" key={branch.id}>
+          <span>{branch.name}</span>
+          <input type="number" min="0" step="0.01" value={branchPrices[branch.id] ?? ''} placeholder={String(part?.salePrice ?? 0)} onChange={e => setBranchPrices(current => ({ ...current, [branch.id]: e.target.value }))} />
+        </label>)}
+      </div>}
     </div>
     <div className="inline-note"><span>i</span> Aynı ürünün farklı boyutu veya ambalajı için ayrı stok koduyla kart açın. Kutu/paket seçildiğinde stok seçilen birimde tutulur; içindeki adet toplam parça sayısını gösterir.</div>
     {error && <div className="form-error">{error}</div>}
@@ -201,9 +219,9 @@ export function StockModal({ part, close, onSubmit }: { part?: any; close: () =>
 
 type PurchaseDraftLine = { partId: string; quantity: string; unitCost: string }
 const emptyPurchaseLine = (): PurchaseDraftLine => ({ partId: '', quantity: '1', unitCost: '0' })
-const purchaseStatusLabels: Record<string, string> = { Ordered: 'Sipariş verildi', Partial: 'Kısmi teslim', Received: 'Teslim alındı', Cancelled: 'İptal edildi' }
+const purchaseStatusLabels: Record<string, string> = { PendingApproval: 'Onay bekliyor', Ordered: 'Sipariş verildi', Partial: 'Kısmi teslim', Received: 'Teslim alındı', Cancelled: 'İptal edildi' }
 
-export function PurchaseOrderModal({ close, act, parts, suppliers, prefill }: { close: () => void; act: Act; parts: any[]; suppliers: any[]; prefill?: { supplierId?: string; items?: { partId: string; quantity: number; unitCost: number }[] } | null }) {
+export function PurchaseOrderModal({ close, act, parts, suppliers, prefill, canApprove = false }: { close: () => void; act: Act; parts: any[]; suppliers: any[]; prefill?: { supplierId?: string; items?: { partId: string; quantity: number; unitCost: number }[] } | null; canApprove?: boolean }) {
   const [orders, setOrders] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -261,6 +279,9 @@ export function PurchaseOrderModal({ close, act, parts, suppliers, prefill }: { 
   const cancel = async (order: any) => {
     if (await act(() => api(`/inventory/purchase-orders/${order.id}/cancel`, { method: 'POST' }), 'Satın alma siparişi iptal edildi.')) { setPendingCancel(''); await load() }
   }
+  const approve = async (order: any) => {
+    if (await act(() => api(`/inventory/purchase-orders/${order.id}/approve`, { method: 'POST' }), 'Satın alma siparişi onaylandı.')) await load()
+  }
   return <Modal title="Satın alma siparişleri" close={close} wide>
     <div className="modal-form">
       <div className="po-toolbar"><div><b>Takip edilen siparişler</b><small>Önerilerden oluşturulan siparişler; teslim alındığında stok güncellenir.</small></div><span className="count-pill">{orders.length}</span></div>
@@ -274,7 +295,8 @@ export function PurchaseOrderModal({ close, act, parts, suppliers, prefill }: { 
             </div>
             <div className="po-row-actions">
               <button type="button" className="button button-light button-small" onClick={() => setExpandedId(expandedId === order.id ? '' : order.id)}>{expandedId === order.id ? 'Gizle' : 'Detay'}</button>
-              {order.status !== 'Received' && order.status !== 'Cancelled' && <button type="button" className="button button-primary button-small" onClick={() => startReceive(order)}>Teslim al</button>}
+              {order.status === 'PendingApproval' && canApprove && <button type="button" className="button button-primary button-small" onClick={() => void approve(order)}>Onayla</button>}
+              {order.status !== 'Received' && order.status !== 'Cancelled' && order.status !== 'PendingApproval' && <button type="button" className="button button-primary button-small" onClick={() => startReceive(order)}>Teslim al</button>}
               {order.status !== 'Received' && order.status !== 'Cancelled' && (pendingCancel === order.id
                 ? <><button type="button" className="button button-danger-small" onClick={() => void cancel(order)}>Evet, iptal</button><button type="button" className="button button-light button-small" onClick={() => setPendingCancel('')}>Vazgeç</button></>
                 : <button type="button" className="button button-light button-small" onClick={() => setPendingCancel(order.id)}>İptal</button>)}

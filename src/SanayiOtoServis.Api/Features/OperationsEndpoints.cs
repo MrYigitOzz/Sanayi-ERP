@@ -57,10 +57,11 @@ public static class OperationsEndpoints
             var supplierIds = rows.Where(x => x.SupplierId.HasValue).Select(x => x.SupplierId!.Value).Distinct().ToList();
             var supplierNames = supplierIds.Count == 0 ? new Dictionary<Guid, string>() : await db.Suppliers.AsNoTracking().Where(x => supplierIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name);
             var branchQuantities = await BranchQuantitiesAsync(db, scope.BranchId, rows.Select(x => x.Id));
+            var branchPrices = await BranchPricesAsync(db, scope.BranchId, rows.Select(x => x.Id));
             return Results.Ok(rows.Select(x =>
             {
                 var dto = ToInventoryPartDto(x, x.SupplierId is Guid id && supplierNames.TryGetValue(id, out var name) ? name : null);
-                return scope.BranchId is null ? dto : dto with { QuantityOnHand = branchQuantities.GetValueOrDefault(x.Id) };
+                return scope.BranchId is null ? dto : dto with { QuantityOnHand = branchQuantities.GetValueOrDefault(x.Id), SalePrice = branchPrices.GetValueOrDefault(x.Id, dto.SalePrice) };
             }));
         }).RequireAuthorization("Finance");
 
@@ -76,7 +77,8 @@ public static class OperationsEndpoints
             var rows = await parts.OrderBy(x => x.Name).ThenBy(x => x.Size).Skip(Math.Max(0, skip ?? 0)).Take(pageSize).Select(x => new InventoryCatalogDto(x.Id, x.Sku, x.Barcode, x.Name, x.Size, x.Unit, x.UnitsPerPackage, x.QuantityOnHand, x.SalePrice)).ToListAsync();
             if (scope.BranchId is null) return Results.Ok(rows);
             var branchQuantities = await BranchQuantitiesAsync(db, scope.BranchId, rows.Select(x => x.Id));
-            return Results.Ok(rows.Select(x => x with { QuantityOnHand = branchQuantities.GetValueOrDefault(x.Id) }));
+            var branchPrices = await BranchPricesAsync(db, scope.BranchId, rows.Select(x => x.Id));
+            return Results.Ok(rows.Select(x => x with { QuantityOnHand = branchQuantities.GetValueOrDefault(x.Id), SalePrice = branchPrices.GetValueOrDefault(x.Id, x.SalePrice) }));
         });
 
         shop.MapGet("/inventory/lookup", async (string? code, AppDbContext db, TenantScope scope) =>
@@ -88,7 +90,10 @@ public static class OperationsEndpoints
             part ??= await db.InventoryParts.AsNoTracking().Where(x => x.Sku == value.ToUpperInvariant())
                 .Select(x => new InventoryPartDto(x.Id, x.Sku, x.Barcode, x.Name, x.Size, x.Unit, x.UnitsPerPackage, x.QuantityOnHand, x.ReorderLevel, x.CostPrice, x.SalePrice)).SingleOrDefaultAsync();
             if (part is not null && scope.BranchId is Guid lookupBranch)
-                part = part with { QuantityOnHand = await BranchStockLedger.AvailableAsync(db, lookupBranch, part.Id) };
+            {
+                var branchPrice = await db.BranchPartPrices.Where(x => x.BranchId == lookupBranch && x.PartId == part.Id).Select(x => (decimal?)x.SalePrice).FirstOrDefaultAsync();
+                part = part with { QuantityOnHand = await BranchStockLedger.AvailableAsync(db, lookupBranch, part.Id), SalePrice = branchPrice ?? part.SalePrice };
+            }
             return part is null ? Results.NotFound(new { message = "Bu kodla eşleşen parça yok. Yeni parça kartı oluşturabilir veya kodu eşleştirebilirsiniz." }) : Results.Ok(part);
         }).RequireAuthorization("Finance");
 
@@ -141,6 +146,21 @@ public static class OperationsEndpoints
             part.CostPrice = request.CostPrice;
             part.SalePrice = request.SalePrice;
             part.SupplierId = request.SupplierId;
+            if (request.BranchPrices is { Count: > 0 } branchPrices)
+            {
+                if (branchPrices.Any(x => x.SalePrice < 0)) return Results.BadRequest(new { message = "Şube fiyatı negatif olamaz." });
+                var branchIds = branchPrices.Select(x => x.BranchId).Distinct().ToList();
+                if (await db.Branches.CountAsync(x => branchIds.Contains(x.Id)) != branchIds.Count)
+                    return Results.BadRequest(new { message = "Fiyat verilen şubelerden biri bu işletmede bulunmuyor." });
+                var existing = await db.BranchPartPrices.Where(x => x.PartId == id).ToDictionaryAsync(x => x.BranchId);
+                foreach (var item in branchPrices)
+                {
+                    existing.TryGetValue(item.BranchId, out var priceRow);
+                    if (item.SalePrice == part.SalePrice) { if (priceRow is not null) db.BranchPartPrices.Remove(priceRow); continue; }
+                    if (priceRow is null) db.BranchPartPrices.Add(new BranchPartPrice { BranchId = item.BranchId, PartId = id, SalePrice = item.SalePrice });
+                    else priceRow.SalePrice = item.SalePrice;
+                }
+            }
             await db.SaveChangesAsync();
             var supplierName = request.SupplierId is Guid savedSupplierId ? await db.Suppliers.Where(x => x.Id == savedSupplierId).Select(x => x.Name).SingleAsync() : null;
             return Results.Ok(ToInventoryPartDto(part, supplierName));
@@ -215,6 +235,16 @@ public static class OperationsEndpoints
             await db.SaveChangesAsync();
             await tx.CommitAsync();
             return Results.Ok(new { part.Id, quantityOnHand = branchQuantity + request.QuantityDelta });
+        }).RequireAuthorization("Finance");
+
+        shop.MapGet("/inventory/{id:guid}/branch-prices", async (Guid id, AppDbContext db, TenantScope scope) =>
+        {
+            var part = await db.InventoryParts.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id);
+            if (part is null) return Results.NotFound();
+            var branches = await db.Branches.AsNoTracking().Where(x => scope.AllowedBranchIds.Contains(x.Id))
+                .OrderBy(x => x.CreatedAt).ThenBy(x => x.Name).ToListAsync();
+            var overrides = await db.BranchPartPrices.AsNoTracking().Where(x => x.PartId == id).ToDictionaryAsync(x => x.BranchId, x => x.SalePrice);
+            return Results.Ok(branches.Select(x => new BranchPriceDto(x.Id, x.Name, overrides.GetValueOrDefault(x.Id, part.SalePrice), overrides.ContainsKey(x.Id))));
         }).RequireAuthorization("Finance");
 
         shop.MapGet("/stock-movements", async (Guid? partId, AppDbContext db) =>
@@ -917,6 +947,16 @@ public static class OperationsEndpoints
             .ToDictionaryAsync(x => x.PartId, x => x.QuantityOnHand);
     }
 
+    private static async Task<Dictionary<Guid, decimal>> BranchPricesAsync(AppDbContext db, Guid? branchId, IEnumerable<Guid> partIds)
+    {
+        if (branchId is not Guid branch) return [];
+        var ids = partIds.Distinct().ToList();
+        if (ids.Count == 0) return [];
+        return await db.BranchPartPrices.AsNoTracking()
+            .Where(x => x.BranchId == branch && ids.Contains(x.PartId))
+            .ToDictionaryAsync(x => x.PartId, x => x.SalePrice);
+    }
+
     private static InventoryPartDto ToInventoryPartDto(InventoryPart part, string? supplierName = null) =>
         new(part.Id, part.Sku, part.Barcode, part.Name, part.Size, part.Unit, part.UnitsPerPackage, part.QuantityOnHand, part.ReorderLevel, part.CostPrice, part.SalePrice, part.SupplierId, supplierName);
 
@@ -967,7 +1007,9 @@ public static class OperationsEndpoints
 public sealed record InventoryPartDto(Guid Id, string Sku, string? Barcode, string Name, string? Size, string? Unit, int? UnitsPerPackage, decimal QuantityOnHand, decimal ReorderLevel, decimal CostPrice, decimal SalePrice, Guid? SupplierId = null, string? SupplierName = null);
 public sealed record InventoryCatalogDto(Guid Id, string Sku, string? Barcode, string Name, string? Size, string? Unit, int? UnitsPerPackage, decimal QuantityOnHand, decimal SalePrice);
 public sealed record InventoryPartRequest(string Sku, string Name, string? Unit, decimal InitialQuantity, decimal ReorderLevel, decimal CostPrice, decimal SalePrice, string? Barcode = null, string? Size = null, int? UnitsPerPackage = null, Guid? SupplierId = null);
-public sealed record InventoryPartUpdateRequest(string Sku, string Name, string? Unit, decimal ReorderLevel, decimal CostPrice, decimal SalePrice, string? Barcode = null, string? Size = null, int? UnitsPerPackage = null, Guid? SupplierId = null);
+public sealed record InventoryPartUpdateRequest(string Sku, string Name, string? Unit, decimal ReorderLevel, decimal CostPrice, decimal SalePrice, string? Barcode = null, string? Size = null, int? UnitsPerPackage = null, Guid? SupplierId = null, List<BranchPriceRequest>? BranchPrices = null);
+public sealed record BranchPriceRequest(Guid BranchId, decimal SalePrice);
+public sealed record BranchPriceDto(Guid BranchId, string BranchName, decimal SalePrice, bool IsOverride);
 public sealed record SupplierRequest(string? Name, string? Phone, string? Email, string? Notes);
 public sealed record SupplierDto(Guid Id, string Name, string? Phone, string? Email, string? Notes, int PartCount);
 public sealed record PurchaseSuggestionDto(Guid PartId, string Sku, string Name, string? Size, string? Unit, decimal QuantityOnHand, decimal ReorderLevel, int SuggestedQuantity, decimal CostPrice, decimal EstimatedCost, Guid? SupplierId, string? SupplierName);

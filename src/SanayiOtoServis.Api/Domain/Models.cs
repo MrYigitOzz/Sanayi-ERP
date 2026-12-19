@@ -384,8 +384,9 @@ public sealed class Supplier : TenantEntity
 /// A tracked order to a supplier. Receiving it feeds the same stock movement and receipt
 /// tables as a manual goods receipt, so warehouse history stays in one place.
 /// </summary>
-public sealed class PurchaseOrder : TenantEntity
+public sealed class PurchaseOrder : TenantEntity, IBranchScoped
 {
+    public Guid BranchId { get; set; }
     public string Number { get; set; } = "";
     public Guid? SupplierId { get; set; }
     public string Status { get; set; } = "Ordered";
@@ -414,6 +415,14 @@ public sealed class BranchStock : TenantEntity
     public Guid BranchId { get; set; }
     public Guid PartId { get; set; }
     public decimal QuantityOnHand { get; set; }
+}
+
+/// <summary>Optional per-branch sale price for a part; falls back to InventoryPart.SalePrice.</summary>
+public sealed class BranchPartPrice : TenantEntity
+{
+    public Guid BranchId { get; set; }
+    public Guid PartId { get; set; }
+    public decimal SalePrice { get; set; }
 }
 
 /// <summary>Stock moved between branches; source is deducted on send, target added on receive.</summary>
