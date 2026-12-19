@@ -92,7 +92,9 @@ public sealed class BillingWorker(IServiceScopeFactory scopes, ILogger<BillingWo
 
     private static async Task CreateDueInvoices(AppDbContext db, Subscription subscription, DateTimeOffset now, DateOnly today, CancellationToken ct, IPaymentGateway paymentGateway)
     {
-        if (now < subscription.TrialEndsAt) return;
+        // TrialEndsAt only pauses billing while the subscription is actually in the trial
+        // state; an Active subscription with a leftover future date must still be invoiced.
+        if (subscription.Status == SubscriptionStatus.Trial && now < subscription.TrialEndsAt) return;
         if (subscription.MonthlyPrice <= 0)
         {
             subscription.Status = SubscriptionStatus.Active;

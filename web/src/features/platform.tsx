@@ -10,6 +10,23 @@ import { ConfirmModal, CopyButton, Empty, LoadAlert, Modal, PageHeading, StatCar
 import { SupportTicketsModal } from './support'
 
 export type PlatformPlan = { code: string; name: string; monthlyPrice: number; yearlyPrice: number; description: string; features?: string[]; maxUsers?: number | null }
+/** One derived state per business so the badge, the filter and the counter always agree. */
+const subscriptionState = (business: any): { key: string; label: string; tone: string } => {
+  const subscription = business?.subscription
+  if (!subscription) return { key: 'none', label: 'Abonelik yok', tone: 'none' }
+  const status = String(subscription.status || '')
+  if (status === 'Cancelled') return { key: 'cancelled', label: 'İptal', tone: 'cancelled' }
+  const endsAt = subscription.trialEndsAt ? new Date(subscription.trialEndsAt).getTime() : 0
+  const daysLeft = endsAt > Date.now() ? Math.ceil((endsAt - Date.now()) / 86400000) : 0
+  if (status === 'Trial') return daysLeft > 0
+    ? { key: 'trial-active', label: `Deneme · ${daysLeft} gün`, tone: 'trial' }
+    : { key: 'trial-ended', label: 'Deneme bitti', tone: 'pastdue' }
+  if (status === 'Active') return { key: 'active', label: 'Aktif', tone: 'active' }
+  if (status === 'ReadOnly') return { key: 'readonly', label: 'Salt okunur', tone: 'readonly' }
+  if (status === 'PastDue') return { key: 'pastdue', label: 'Ödeme gecikmiş', tone: 'pastdue' }
+  return { key: status.toLowerCase(), label: status, tone: 'none' }
+}
+
 export const fallbackPlatformPlans: PlatformPlan[] = [
   { code: 'starter', name: 'Başlangıç', monthlyPrice: 1490, yearlyPrice: 14900, description: 'Tek servis, iş emri ve müşteri yönetimi.', features: ['workOrders', 'customers'], maxUsers: 1 },
   { code: 'professional', name: 'Profesyonel', monthlyPrice: 2990, yearlyPrice: 29900, description: 'Ekip, stok, randevu, finans ve araç sahibi portalı.', features: ['workOrders', 'customers', 'inventory', 'appointments', 'finance', 'team', 'portal'], maxUsers: 10 },
@@ -331,7 +348,7 @@ export function BusinessManageModal({ business, plans, close, act, onSaved }: { 
         planCode: form.get('planCode'),
         billingCycle: form.get('billingCycle'),
         periodPrice: String(form.get('periodPrice') || '') === '' ? null : Number(form.get('periodPrice')),
-        trialEndsAt: form.get('trialEndsAt') ? new Date(`${form.get('trialEndsAt')}T12:00:00`).toISOString() : null,
+        trialEndsAt: form.get('trialEndsAt') ? new Date(`${form.get('trialEndsAt')}T23:59:59`).toISOString() : null,
         reason: form.get('reason')
       })
     }), 'Abonelik güncellendi.')
@@ -388,15 +405,15 @@ export function BusinessManageModal({ business, plans, close, act, onSaved }: { 
         <div className="business-manage-summary">
           <div><small>Plan</small><b>{subscription.planName || subscription.planCode}</b></div>
           <div><small>Dönem ücreti</small><b>{money(subscription.periodPrice ?? subscription.monthlyPrice)}</b></div>
-          <div><small>Abonelik</small><b>{subscription.status}</b></div>
-          <div><small>Deneme bitişi</small><b>{dateOnly(subscription.trialEndsAt)}</b></div>
+          <div><small>Abonelik</small><b>{subscriptionState(business).label}</b></div>
+          <div><small>Deneme bitişi</small><b>{date(subscription.trialEndsAt)}</b></div>
         </div>
         <form className="business-manage-form" onSubmit={e => void saveSubscription(e)}>
           <div className="form-grid">
             <label>Plan<select name="planCode" defaultValue={subscription.planCode}>{plans.map(plan => <option key={plan.code} value={plan.code}>{plan.name}</option>)}</select></label>
             <label>Fatura dönemi<select name="billingCycle" defaultValue={subscription.billingCycle}><option value="Monthly">Aylık</option><option value="Yearly">Yıllık</option></select></label>
             <label>Dönem ücreti (₺)<input name="periodPrice" type="number" min="0" step="0.01" defaultValue={subscription.periodPrice ?? subscription.monthlyPrice} /><small>Liste fiyatından düşük girerseniz özel indirim uygulanır.</small></label>
-            <label>Deneme bitişi<input name="trialEndsAt" type="date" defaultValue={String(subscription.trialEndsAt || '').slice(0, 10)} /></label>
+            <label>Deneme bitişi<input name="trialEndsAt" type="date" defaultValue={String(subscription.trialEndsAt || '').slice(0, 10)} /><small>Bugünü seçerseniz deneme gün sonuna kadar sürer (23:59). Geçmiş bir tarih girerseniz deneme biter ve deneme durumundaki abonelik “Aktif”e döner.</small></label>
             <label className="span-two">Gerekçe<input name="reason" maxLength={500} placeholder="Örn. yıllık pakete geçiş talebi" /></label>
           </div>
           <div className="business-manage-actions"><button className="button button-primary" disabled={busy}>{busy ? 'Kaydediliyor…' : 'Aboneliği kaydet'}</button></div>
@@ -761,7 +778,7 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
   }
 
   const activeUsers = businesses.reduce((sum, business) => sum + Number(business.userCount || 0), 0)
-  const trialCount = businesses.filter(business => business.subscription?.status === 'Trial').length
+  const trialCount = businesses.filter(business => subscriptionState(business).key === 'trial-active').length
   const filteredBusinesses = businesses.filter(business => {
     if (businessQuery.trim()) {
       const value = businessQuery.trim().toLowerCase()
@@ -769,7 +786,7 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
       if (!haystack.includes(value)) return false
     }
     if (filterPlan && business.subscription?.planCode !== filterPlan) return false
-    if (filterSubscription && business.subscription?.status !== filterSubscription) return false
+    if (filterSubscription && subscriptionState(business).key !== filterSubscription) return false
     if (filterPayment && (business.lastPaymentStatus || 'none') !== filterPayment) return false
     const users = Number(business.userCount || 0)
     if (filterUsers === '1' && users !== 1) return false
@@ -787,7 +804,7 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
     <div className="stats-grid stats-three">
       <StatCard label="İşletme" value={businesses.length} delta="Platforma bağlı servisler" icon="⌂" tone="blue" />
       <StatCard label="Kullanıcı" value={activeUsers} delta="Etkin işletme üyelikleri" icon="♙" tone="green" />
-      <StatCard label="Deneme süresi" value={trialCount} delta="Trial aboneliği olanlar" icon="◷" tone="amber" />
+      <StatCard label="Deneme süresi" value={trialCount} delta="Deneme bitişi ileride olanlar" icon="◷" tone="amber" />
     </div>
     <div className="platform-grid">
       <section className="panel platform-businesses">
@@ -796,7 +813,7 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
           <div className="business-filter-search"><Search size={14} /><input value={businessQuery} onChange={e => setBusinessQuery(e.target.value)} placeholder="İşletme, sahip veya e-posta ara" aria-label="İşletme ara" /></div>
           <div className="business-filter-grid">
             <select value={filterPlan} onChange={e => setFilterPlan(e.target.value)} aria-label="Plana göre filtrele"><option value="">Tüm planlar</option>{plans.map(plan => <option key={plan.code} value={plan.code}>{plan.name}</option>)}</select>
-            <select value={filterSubscription} onChange={e => setFilterSubscription(e.target.value)} aria-label="Aboneliğe göre filtrele"><option value="">Tüm abonelikler</option><option value="Active">Aktif</option><option value="Trial">Deneme</option><option value="ReadOnly">Salt okunur</option><option value="PastDue">Ödeme gecikmiş</option><option value="Cancelled">İptal</option></select>
+            <select value={filterSubscription} onChange={e => setFilterSubscription(e.target.value)} aria-label="Aboneliğe göre filtrele"><option value="">Tüm abonelikler</option><option value="trial-active">Deneme süresinde</option><option value="trial-ended">Deneme bitti</option><option value="active">Aktif</option><option value="readonly">Salt okunur</option><option value="pastdue">Ödeme gecikmiş</option><option value="cancelled">İptal</option><option value="none">Abonelik yok</option></select>
             <select value={filterPayment} onChange={e => setFilterPayment(e.target.value)} aria-label="Ödemeye göre filtrele"><option value="">Tüm ödemeler</option><option value="none">Ödeme kaydı yok</option><option value="Pending">Ödeme bekliyor</option><option value="Succeeded">Ödeme başarılı</option><option value="Failed">Ödeme başarısız</option><option value="Refunded">İade edildi</option></select>
             <select value={filterUsers} onChange={e => setFilterUsers(e.target.value)} aria-label="Kullanıcı sayısına göre filtrele"><option value="">Tüm kullanıcı sayıları</option><option value="1">1 kullanıcı</option><option value="2-5">2–5 kullanıcı</option><option value="6-10">6–10 kullanıcı</option><option value="10+">10+ kullanıcı</option></select>
           </div>
@@ -806,7 +823,7 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
           {filteredBusinesses.map(business => <button type="button" key={business.id} className={`platform-business-row${selected?.id === business.id ? ' selected' : ''}`} onClick={() => openBusiness(business)}>
             <span className="platform-business-avatar">{business.name.slice(0, 1).toUpperCase()}</span>
             <span className="platform-business-copy"><b>{business.name}</b><small>{business.ownerName || 'Sahip atanmadı'} · {business.ownerEmail || '—'}</small><small>{business.city}{business.district ? ` / ${business.district}` : ''} · {business.userCount} kullanıcı</small><small>{business.subscription?.planName || 'Plan seçilmedi'} · {money(business.subscription?.periodPrice ?? business.subscription?.monthlyPrice)}/{cycleUnit(business.subscription?.billingCycle)}{business.subscription?.baseMonthlyPrice > business.subscription?.monthlyPrice ? ` · liste ${money(business.subscription.baseMonthlyPrice)}` : ''}</small></span>
-            <span className={`platform-subscription ${String(business.subscription?.status || '').toLowerCase()}`}>{business.subscription?.status === 'Active' ? 'Aktif' : business.subscription?.status === 'Trial' ? 'Deneme' : business.subscription?.status === 'ReadOnly' ? 'Salt okunur' : business.subscription?.status === 'Cancelled' ? 'İptal' : 'Abonelik yok'}</span>
+            <span className={`platform-subscription ${subscriptionState(business).tone}`}>{subscriptionState(business).label}</span>
             {business.status && business.status !== 'Active' && <span className={`platform-lifecycle-chip lifecycle-${business.status.toLowerCase()}`}>{business.status === 'Suspended' ? 'Askıda' : 'Kapalı'}</span>}
           </button>)}
         </div>}

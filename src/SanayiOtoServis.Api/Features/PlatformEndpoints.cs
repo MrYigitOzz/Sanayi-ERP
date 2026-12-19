@@ -268,14 +268,22 @@ public static class PlatformEndpoints
             subscription.BillingCycle = cycle;
             subscription.BaseMonthlyPrice = basePrice;
             subscription.MonthlyPrice = request.PeriodPrice ?? basePrice;
-            if (request.TrialEndsAt is DateTimeOffset trialEnd) subscription.TrialEndsAt = trialEnd;
+            if (request.TrialEndsAt is DateTimeOffset trialEnd)
+            {
+                subscription.TrialEndsAt = trialEnd;
+                // Trial is a workflow state: it only applies while the end date is in the
+                // future. Extending sets Trial; moving it into the past leaves Trial.
+                if (subscription.Status != SubscriptionStatus.Cancelled)
+                {
+                    if (trialEnd > DateTimeOffset.UtcNow) subscription.Status = SubscriptionStatus.Trial;
+                    else if (subscription.Status == SubscriptionStatus.Trial) subscription.Status = SubscriptionStatus.Active;
+                }
+            }
             subscription.PendingPlanCode = null;
             subscription.PendingBillingCycle = null;
             subscription.PendingEffectiveOn = null;
             subscription.PendingBaseMonthlyPrice = null;
             subscription.PendingMonthlyPrice = null;
-            if (subscription.Status == SubscriptionStatus.Trial && subscription.TrialEndsAt <= DateTimeOffset.UtcNow)
-                subscription.Status = SubscriptionStatus.Active;
             db.AuditEvents.Add(new AuditEvent
             {
                 TenantId = businessId, UserId = UserId(actor), EntityType = "Subscription", EntityId = subscription.Id,
