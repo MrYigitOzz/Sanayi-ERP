@@ -11,8 +11,8 @@ import { DocumentUploader, FilePicker } from '../components/forms'
 import { printDeliveryReceipt } from './deliveryReceipt'
 import { printIntakeReceipt, printPaymentReceipt, printQuote } from './serviceDocuments'
 
-type TemplateLineDraft = { type: 'Labor' | 'Part'; description: string; quantity: string; unitPrice: string; partId: string }
-const emptyTemplateLine = (): TemplateLineDraft => ({ type: 'Labor', description: '', quantity: '1', unitPrice: '0', partId: '' })
+type TemplateLineDraft = { type: 'Labor' | 'Part'; description: string; quantity: string; unitPrice: string; partId: string; laborServiceId: string }
+const emptyTemplateLine = (): TemplateLineDraft => ({ type: 'Labor', description: '', quantity: '1', unitPrice: '0', partId: '', laborServiceId: '' })
 
 export function TemplateManagerModal({ close, act, canUseInventory, canManage, parts }: { close: () => void; act: Act; canUseInventory: boolean; canManage: boolean; parts: any[] }) {
   const [templates, setTemplates] = useState<any[]>([])
@@ -23,6 +23,7 @@ export function TemplateManagerModal({ close, act, canUseInventory, canManage, p
   const [lines, setLines] = useState<TemplateLineDraft[]>([emptyTemplateLine()])
   const [busy, setBusy] = useState(false)
   const [pendingDelete, setPendingDelete] = useState('')
+  const [laborServices, setLaborServices] = useState<any[]>([])
   const load = useCallback(async () => {
     setLoading(true); setLoadError('')
     try { setTemplates(await api('/work-order-templates')) }
@@ -30,7 +31,12 @@ export function TemplateManagerModal({ close, act, canUseInventory, canManage, p
     finally { setLoading(false) }
   }, [])
   useEffect(() => { void load() }, [load])
+  useEffect(() => { void api<any[]>('/labor-services').then(rows => setLaborServices(rows.filter(row => row.isActive))).catch(() => undefined) }, [])
   const updateLine = (index: number, patch: Partial<TemplateLineDraft>) => setLines(rows => rows.map((row, i) => i === index ? { ...row, ...patch } : row))
+  const pickLaborService = (index: number, laborServiceId: string) => {
+    const service = laborServices.find((item: any) => item.id === laborServiceId)
+    updateLine(index, { laborServiceId, ...(service ? { description: service.name, unitPrice: String(service.effectivePrice) } : {}) })
+  }
   const pickPart = (index: number, partId: string) => {
     const part = parts.find((item: any) => item.id === partId)
     updateLine(index, { partId, ...(part ? { description: partDisplayName(part), unitPrice: String(part.salePrice ?? 0) } : {}) })
@@ -41,7 +47,7 @@ export function TemplateManagerModal({ close, act, canUseInventory, canManage, p
     const payload = {
       name: name.trim(),
       description: description.trim() || null,
-      lines: lines.map(line => ({ type: line.type, description: line.description.trim(), quantity: Number(line.quantity) || 0, unitPrice: Number(line.unitPrice) || 0, partId: line.type === 'Part' && canUseInventory ? line.partId || null : null }))
+      lines: lines.map(line => ({ type: line.type, description: line.description.trim(), quantity: Number(line.quantity) || 0, unitPrice: Number(line.unitPrice) || 0, partId: line.type === 'Part' && canUseInventory ? line.partId || null : null, laborServiceId: line.type === 'Labor' ? line.laborServiceId || null : null }))
     }
     setBusy(true)
     const saved = await act(() => api('/work-order-templates', json(payload)), 'Bakım şablonu oluşturuldu.')
@@ -73,7 +79,8 @@ export function TemplateManagerModal({ close, act, canUseInventory, canManage, p
         <div className="template-lines">{lines.map((line, index) => <div className="template-line-editor" key={index}>
           <div className="template-line-head">
             <span className="template-line-no">{index + 1}</span>
-            <select className="template-line-type" value={line.type} onChange={e => updateLine(index, { type: e.target.value as 'Labor' | 'Part', partId: '' })} aria-label={`${index + 1}. kalem türü`}><option value="Labor">İşçilik</option><option value="Part">Parça</option></select>
+            <select className="template-line-type" value={line.type} onChange={e => updateLine(index, { type: e.target.value as 'Labor' | 'Part', partId: '', laborServiceId: '' })} aria-label={`${index + 1}. kalem türü`}><option value="Labor">İşçilik</option><option value="Part">Parça</option></select>
+            {line.type === 'Labor' && laborServices.length > 0 && <select className="template-line-part" value={line.laborServiceId} onChange={e => pickLaborService(index, e.target.value)} aria-label={`${index + 1}. işçilik hizmeti`}><option value="">İşçilik hizmeti (isteğe bağlı)</option>{laborServices.map((service: any) => <option key={service.id} value={service.id}>{service.name} · {money(service.effectivePrice)}</option>)}</select>}
             {line.type === 'Part' && canUseInventory && <select className="template-line-part" value={line.partId} onChange={e => pickPart(index, e.target.value)} aria-label={`${index + 1}. parça`}><option value="">Stok kartı seçin</option>{parts.map((part: any) => <option key={part.id} value={part.id}>{partOptionLabel(part)}</option>)}</select>}
             <button type="button" className="line-action line-action-danger" aria-label={`${index + 1}. kalemi kaldır`} disabled={lines.length === 1} onClick={() => setLines(rows => rows.filter((_, i) => i !== index))}>✕</button>
           </div>

@@ -311,6 +311,8 @@ public sealed class WorkOrderTemplateLine : TenantEntity
     public decimal Quantity { get; set; } = 1;
     public decimal UnitPrice { get; set; }
     public Guid? PartId { get; set; }
+    /// <summary>When set, applying the template uses the branch price of this labor service.</summary>
+    public Guid? LaborServiceId { get; set; }
 }
 
 public sealed class SharedServiceRecord : TenantEntity

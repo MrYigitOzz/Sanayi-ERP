@@ -125,16 +125,28 @@ public static class TemplateEndpoints
                 }
             }
 
+            var linkedLaborIds = template.Lines.Where(x => x.LaborServiceId.HasValue).Select(x => x.LaborServiceId!.Value).Distinct().ToList();
+            var laborDefaults = linkedLaborIds.Count == 0
+                ? new Dictionary<Guid, decimal>()
+                : await db.LaborServices.AsNoTracking().Where(x => linkedLaborIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.DefaultPrice);
+            var laborBranchPrices = linkedLaborIds.Count == 0
+                ? new Dictionary<Guid, decimal>()
+                : await db.BranchLaborPrices.AsNoTracking().Where(x => x.BranchId == order.BranchId && linkedLaborIds.Contains(x.LaborServiceId)).ToDictionaryAsync(x => x.LaborServiceId, x => x.Price);
             foreach (var templateLine in template.Lines)
             {
                 var part = templateLine.PartId is Guid partId ? parts[partId] : null;
+                // Linked labor lines use the branch price at apply time, so templates never
+                // lock in an old price.
+                var unitPrice = templateLine.UnitPrice;
+                if (templateLine.Type == WorkLineType.Labor && templateLine.LaborServiceId is Guid laborId && laborDefaults.TryGetValue(laborId, out var defaultPrice))
+                    unitPrice = laborBranchPrices.GetValueOrDefault(laborId, defaultPrice);
                 var line = new WorkOrderLine
                 {
                     WorkOrderId = order.Id,
                     Type = templateLine.Type,
                     Description = templateLine.Description,
                     Quantity = templateLine.Quantity,
-                    UnitPrice = templateLine.UnitPrice,
+                    UnitPrice = unitPrice,
                     PartId = part?.Id,
                     StockDeducted = deductNow && part is not null
                 };
@@ -184,6 +196,7 @@ public static class TemplateEndpoints
         var subscription = await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
         var inventoryEnabled = scope.HasFeature(subscription?.PlanCode, SubscriptionPlans.Inventory);
         var partIds = new List<Guid>();
+        var laborServiceIds = new List<Guid>();
         foreach (var line in request.Lines)
         {
             if (!Enum.IsDefined(line.Type))
@@ -200,6 +213,10 @@ public static class TemplateEndpoints
                 return "Stok takibi bu planda kapalı; parça satırlarını stok kartı olmadan açıklama olarak ekleyin.";
             if (line.Type == WorkLineType.Part && line.PartId is Guid partId)
                 partIds.Add(partId);
+            if (line.Type == WorkLineType.Labor && line.LaborServiceId is Guid laborServiceId)
+                laborServiceIds.Add(laborServiceId);
+            if (line.Type != WorkLineType.Labor && line.LaborServiceId is not null)
+                return "İşçilik hizmeti yalnızca işçilik satırında seçilebilir.";
         }
         if (partIds.Count > 0)
         {
@@ -207,6 +224,12 @@ public static class TemplateEndpoints
             var existing = await db.InventoryParts.CountAsync(x => distinct.Contains(x.Id));
             if (existing != distinct.Count)
                 return "Seçilen parçalardan biri bu işletmede bulunamadı.";
+        }
+        if (laborServiceIds.Count > 0)
+        {
+            var distinct = laborServiceIds.Distinct().ToList();
+            if (await db.LaborServices.CountAsync(x => distinct.Contains(x.Id)) != distinct.Count)
+                return "Seçilen işçilik hizmetlerinden biri bu işletmede bulunamadı.";
         }
         return null;
     }
@@ -225,19 +248,20 @@ public static class TemplateEndpoints
         Description = line.Description.Trim(),
         Quantity = line.Quantity,
         UnitPrice = line.UnitPrice,
-        PartId = line.Type == WorkLineType.Part ? line.PartId : null
+        PartId = line.Type == WorkLineType.Part ? line.PartId : null,
+        LaborServiceId = line.Type == WorkLineType.Labor ? line.LaborServiceId : null
     };
 
     private static WorkOrderTemplateDto ToDto(WorkOrderTemplate template, IReadOnlyDictionary<Guid, string> partNames) =>
         new(template.Id, template.Name, template.Description, template.CreatedAt,
             template.Lines.OrderBy(x => x.CreatedAt).Select(x => new WorkOrderTemplateLineDto(x.Id, x.Type.ToString(), x.Description, x.Quantity, x.UnitPrice, x.PartId,
-                x.PartId is Guid partId && partNames.TryGetValue(partId, out var name) ? name : null)).ToList());
+                x.PartId is Guid partId && partNames.TryGetValue(partId, out var name) ? name : null, x.LaborServiceId)).ToList());
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }
 
-public sealed record WorkOrderTemplateLineRequest(WorkLineType Type, string Description, decimal Quantity, decimal UnitPrice, Guid? PartId);
+public sealed record WorkOrderTemplateLineRequest(WorkLineType Type, string Description, decimal Quantity, decimal UnitPrice, Guid? PartId, Guid? LaborServiceId = null);
 public sealed record WorkOrderTemplateRequest(string Name, string? Description, List<WorkOrderTemplateLineRequest>? Lines);
-public sealed record WorkOrderTemplateLineDto(Guid Id, string Type, string Description, decimal Quantity, decimal UnitPrice, Guid? PartId, string? PartName);
+public sealed record WorkOrderTemplateLineDto(Guid Id, string Type, string Description, decimal Quantity, decimal UnitPrice, Guid? PartId, string? PartName, Guid? LaborServiceId = null);
 public sealed record WorkOrderTemplateDto(Guid Id, string Name, string? Description, DateTimeOffset CreatedAt, List<WorkOrderTemplateLineDto> Lines);
 public sealed record ApplyTemplateRequest(Guid TemplateId);
