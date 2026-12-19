@@ -2050,3 +2050,49 @@ button.maintenance-row:hover{background:#fbfcfd}
 /* Invoice filters share one row inside the billing tab. */
 .business-invoice-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;width:100%}
 .business-invoice-filters select{width:100%;min-width:0}
+
+/* Platform health panel. */
+.health-panel{gap:12px}
+.health-banner{display:flex;align-items:center;gap:11px;padding:11px 13px;border-radius:9px;border:1px solid #cfe6d8;background:#f3faf6}
+.health-banner.health-warn{background:#fff8e9;border-color:#ecdcb8}
+.health-banner-icon{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:#e0f2e7;color:#21895c;font-weight:700;flex:none}
+.health-warn .health-banner-icon{background:#f9e9c8;color:#9a7424}
+.health-banner>div{flex:1;display:flex;flex-direction:column;gap:3px;min-width:0}
+.health-banner b{font-size:11px;color:#276b4b}
+.health-warn b{color:#7a5b1f}
+.health-banner small{font-size:9px;color:#6d8577}
+.health-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+.health-card{border:1px solid #e9edf0;border-radius:9px;padding:10px 11px;background:#fcfdfd;display:flex;flex-direction:column;gap:3px;min-width:0}
+.health-card-icon{font-size:12px;color:#7b8791}
+.health-card b{font-size:9px;color:#8b96a0;font-weight:700;text-transform:uppercase;letter-spacing:.4px}
+.health-card strong{font-size:12px;color:#394651}
+.health-card small{font-size:8px;color:#98a2ab;line-height:1.4;overflow:hidden;text-overflow:ellipsis}
+.health-card.health-ok{border-color:#d9e9df;background:#f8fcfa}
+.health-card.health-warn{border-color:#ecdcb8;background:#fffbf2}
+.health-card.health-bad{border-color:#f0d7d5;background:#fff7f6}
+.health-card.health-muted{background:#fafbfc}
+.health-meter{height:5px;border-radius:5px;background:#eef1f3;overflow:hidden;margin:2px 0}
+.health-meter i{display:block;height:100%;background:#20a56d;border-radius:5px}
+.health-warn .health-meter i{background:#d8a53c}
+.health-bad .health-meter i{background:#cf6a60}
+.health-subscriptions{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:9px;color:#61707b}
+.health-subscriptions b{font-size:10px;color:#394651;text-transform:none;letter-spacing:0}
+.health-errors{border:1px solid #f0d7d5;border-radius:9px;background:#fff7f6;padding:10px 12px;display:flex;flex-direction:column;gap:7px}
+.health-errors>b{font-size:10px;color:#a34d45}
+.health-errors table{font-size:9px;white-space:nowrap}
+.health-errors td,.health-errors th{font-size:8px}
+@media(max-width:820px){.health-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:590px){.health-grid{grid-template-columns:1fr}}
+:root[data-theme="dark"] .health-card{background:#1b2630;border-color:#2b3742}
+:root[data-theme="dark"] .health-card strong{color:#e0e7eb}
+:root[data-theme="dark"] .health-card.health-ok{background:#1a2a22;border-color:#2f4d3e}
+:root[data-theme="dark"] .health-card.health-warn{background:#2a2620;border-color:#544a31}
+:root[data-theme="dark"] .health-card.health-bad{background:#2b2020;border-color:#5a3a38}
+:root[data-theme="dark"] .health-banner{background:#1c3029;border-color:#315442}
+:root[data-theme="dark"] .health-banner.health-warn{background:#2a2620;border-color:#544a31}
+:root[data-theme="dark"] .health-banner b{color:#b5e4c6}
+:root[data-theme="dark"] .health-banner.health-warn b{color:#e7cd94}
+:root[data-theme="dark"] .health-banner small{color:#a2b9aa}
+:root[data-theme="dark"] .health-errors{background:#2b2020;border-color:#5a3a38}
+:root[data-theme="dark"] .health-meter{background:#2b3742}
+:root[data-theme="dark"] .health-subscriptions b{color:#e0e7eb}

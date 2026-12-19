@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { ClipboardList, CreditCard, Search, Users } from 'lucide-react'
+import { Activity, ClipboardList, CreditCard, Search, Users } from 'lucide-react'
 import { API, api, json } from '../lib/api'
 import { cycleUnit, date, dateOnly, money } from '../lib/format'
 import { jobTitleLabels, planFeatureLabels, roleLabels } from '../lib/labels'
@@ -430,6 +430,73 @@ export function BusinessManageModal({ business, plans, close, act, onSaved }: { 
   </Modal>
 }
 
+export function HealthPanelModal({ close }: { close: () => void }) {
+  const [data, setData] = useState<any>(null)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  const load = useCallback(async () => {
+    setLoading(true)
+    try { setData(await api('/platform/health')); setError('') }
+    catch (e) { setError(e instanceof Error ? e.message : 'Sağlık verisi alınamadı.') }
+    finally { setLoading(false) }
+  }, [])
+  useEffect(() => {
+    void load()
+    const timer = window.setInterval(() => void load(), 30000)
+    return () => window.clearInterval(timer)
+  }, [load])
+  const issues: string[] = []
+  if (data?.database && !data.database.ok) issues.push('Veritabanı')
+  if (data?.documents && !data.documents.ok) issues.push('Belge deposu')
+  if (data?.disk?.critical) issues.push('Disk')
+  if (data?.backup?.configured && data.backup.stale) issues.push('Yedek eski')
+  if (data?.tls?.configured && data.tls.critical) issues.push('TLS süresi')
+  if (data?.requests?.lastHour?.errors5xx > 0) issues.push('5xx hataları')
+  const tone = (ok?: boolean) => ok === false ? 'bad' : 'ok'
+  return <Modal title="Sistem sağlığı" close={close} wide>
+    <div className="modal-form health-panel">
+      {error && <div className="form-error" role="alert">{error}</div>}
+      {!data ? <div className="empty">{loading ? 'Sağlık verisi yükleniyor…' : 'Sağlık verisi alınamadı.'}</div> : <>
+        <div className={`health-banner health-${issues.length ? 'warn' : 'ok'}`}>
+          <span className="health-banner-icon">{issues.length ? '!' : '✓'}</span>
+          <div><b>{issues.length ? `Dikkat: ${issues.join(', ')}` : 'Tüm sistemler normal'}</b><small>{data.environment} · {formatUptime(data.uptimeSeconds)} çalışma süresi · {date(data.generatedAt)}</small></div>
+          <button type="button" className="button button-light button-small" onClick={() => void load()} disabled={loading}>↻ Yenile</button>
+        </div>
+        <div className="health-grid">
+          <div className={`health-card health-${tone(data.database?.ok)}`}><span className="health-card-icon">▤</span><b>Veritabanı</b><strong>{data.database?.ok ? 'Bağlı' : 'Bağlantı yok'}</strong><small>{data.database?.description}</small></div>
+          <div className={`health-card health-${tone(data.documents?.ok)}`}><span className="health-card-icon">◈</span><b>Belge deposu</b><strong>{data.documents?.ok ? 'Yazılabilir' : 'Yazılamıyor'}</strong><small>{data.documents?.description} · {data.documents?.path}</small></div>
+          <div className={`health-card health-${data.disk?.critical ? 'bad' : data.disk?.warning ? 'warn' : 'ok'}`}><span className="health-card-icon">▥</span><b>Disk</b><strong>%{data.disk?.usedPercent}</strong><div className="health-meter"><i style={{ width: `${Math.min(100, Number(data.disk?.usedPercent) || 0)}%` }} /></div><small>{formatBytes(data.disk?.freeBytes)} boş / {formatBytes(data.disk?.totalBytes)} · {data.disk?.path}</small></div>
+          <div className={`health-card health-${data.requests?.lastHour?.errors5xx ? 'warn' : 'ok'}`}><span className="health-card-icon">↯</span><b>İstekler</b><strong>{data.requests?.lastHour?.errors5xx ?? 0} 5xx</strong><small>Son 1 saat: {data.requests?.lastHour?.total ?? 0} istek · son 5 dk: {data.requests?.last5Minutes?.total ?? 0}</small></div>
+          <div className={`health-card health-${!data.backup?.configured ? 'muted' : data.backup?.stale ? 'bad' : 'ok'}`}><span className="health-card-icon">⛁</span><b>Yedek</b><strong>{!data.backup?.configured ? 'Yapılandırılmadı' : data.backup?.exists ? `${data.backup.ageHours} saat önce` : 'Kayıt yok'}</strong><small>{data.backup?.archive || data.backup?.message || ''}{data.backup?.offsite ? ` · offsite ${data.backup.offsite}` : ''}</small></div>
+          <div className={`health-card health-${!data.tls?.configured ? 'muted' : data.tls?.critical ? 'bad' : data.tls?.warning ? 'warn' : 'ok'}`}><span className="health-card-icon">⚿</span><b>TLS sertifikası</b><strong>{!data.tls?.configured ? 'Yapılandırılmadı' : data.tls?.ok ? `${data.tls.daysLeft} gün kaldı` : 'Kontrol başarısız'}</strong><small>{data.tls?.configured ? `${data.tls.host}:${data.tls.port}${data.tls.expiresAt ? ` · ${dateOnly(data.tls.expiresAt)}` : ''}` : data.tls?.message}</small></div>
+          <div className={`health-card health-${(data.outbox?.emailFailed || data.outbox?.smsFailed) ? 'warn' : (data.outbox?.emailQueued || data.outbox?.smsQueued) ? 'muted' : 'ok'}`}><span className="health-card-icon">✉</span><b>Bildirim kuyruğu</b><strong>{data.outbox?.emailQueued ?? 0} e-posta · {data.outbox?.smsQueued ?? 0} SMS</strong><small>Başarısız: {data.outbox?.emailFailed ?? 0} e-posta · {data.outbox?.smsFailed ?? 0} SMS</small></div>
+          <div className="health-card health-muted"><span className="health-card-icon">⌘</span><b>Abonelikler</b><div className="health-subscriptions">{(data.subscriptions || []).map((row: any) => <span key={row.status}>{row.status} <b>{row.count}</b></span>)}{!(data.subscriptions || []).length && <small>Aktif abonelik yok.</small>}</div></div>
+        </div>
+        {data.requests?.recentErrors?.length > 0 && <div className="health-errors"><b>Son 5xx hataları</b><div className="table-scroll"><table><thead><tr><th>ZAMAN</th><th>İSTEK</th><th>YOL</th><th>KOD</th><th>İZLEME</th></tr></thead><tbody>{data.requests.recentErrors.map((row: any, index: number) => <tr key={`${row.requestId}-${index}`}><td>{date(row.at)}</td><td>{row.method}</td><td className="mono">{row.path}</td><td>{row.statusCode}</td><td className="mono">{row.requestId}</td></tr>)}</tbody></table></div></div>}
+        <div className="inline-note"><span>i</span> Veriler 30 saniyede bir yenilenir. İstek sayaçları süreç içindedir ve API yeniden başladığında sıfırlanır; disk, yedek ve TLS değerleri ilgili ortam değişkenleri tanımlıysa okunur.</div>
+      </>}
+    </div>
+  </Modal>
+}
+
+const formatBytes = (value?: number) => {
+  const bytes = Number(value) || 0
+  if (bytes <= 0) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  const index = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
+  return `${(bytes / 1024 ** index).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} ${units[index]}`
+}
+
+const formatUptime = (seconds?: number) => {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0))
+  const days = Math.floor(total / 86400)
+  const hours = Math.floor((total % 86400) / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  if (days > 0) return `${days} gün ${hours} saat`
+  if (hours > 0) return `${hours} saat ${minutes} dk`
+  return `${minutes} dk`
+}
+
 export function PlatformPage({ act, session }: { act: Act; session: Session }) {
   const [businesses, setBusinesses] = useState<any[]>([])
   const [plans, setPlans] = useState<PlatformPlan[]>(fallbackPlatformPlans)
@@ -563,7 +630,7 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
   const clearBusinessFilters = () => { setBusinessQuery(''); setFilterPlan(''); setFilterSubscription(''); setFilterPayment(''); setFilterUsers('') }
 
   return <>
-    <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="İşletme ve hesap yönetimi" description="Yeni işletmeleri siz açarsınız; geçici parolaları güvenli kanaldan iletebilir, gerektiğinde yeniden görüntüleyebilirsiniz." action={<div className="heading-actions"><button className="button button-light" onClick={() => setModal('plans')}><CreditCard size={17} /> Planlar</button><button className="button button-light" onClick={() => setAuditOpen(open => !open)}><ClipboardList size={17} /> Denetim kaydı</button><button className="button button-light" onClick={() => void loadBusinesses()} disabled={loading}>↻ Yenile</button><button className="button button-primary" onClick={() => { setCredential(null); setModal('business') }}>＋ İşletme oluştur</button></div>} />
+    <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="İşletme ve hesap yönetimi" description="Yeni işletmeleri siz açarsınız; geçici parolaları güvenli kanaldan iletebilir, gerektiğinde yeniden görüntüleyebilirsiniz." action={<div className="heading-actions"><button className="button button-light" onClick={() => setModal('health')}><Activity size={17} /> Sistem sağlığı</button><button className="button button-light" onClick={() => setModal('plans')}><CreditCard size={17} /> Planlar</button><button className="button button-light" onClick={() => setAuditOpen(open => !open)}><ClipboardList size={17} /> Denetim kaydı</button><button className="button button-light" onClick={() => void loadBusinesses()} disabled={loading}>↻ Yenile</button><button className="button button-primary" onClick={() => { setCredential(null); setModal('business') }}>＋ İşletme oluştur</button></div>} />
     {loadError && <div className="form-error" role="alert">{loadError}</div>}
     <div className="stats-grid stats-three">
       <StatCard label="İşletme" value={businesses.length} delta="Platforma bağlı servisler" icon="⌂" tone="blue" />
@@ -642,6 +709,7 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
     </div></Modal>}
     {manageBusiness && <BusinessManageModal business={manageBusiness} plans={plans} close={() => setManageBusiness(null)} act={act} onSaved={async () => { await loadBusinesses() }} />}
     {modal === 'plans' && <PlanEditorModal close={() => setModal('')} act={act} />}
+    {modal === 'health' && <HealthPanelModal close={() => setModal('')} />}
     {menu && createPortal(<>
       <button type="button" className="row-menu-backdrop row-menu-backdrop-fixed" aria-label="Menüyü kapat" onClick={() => setMenu(null)} />
       <div className="row-menu row-menu-fixed" role="menu" style={{ right: menu.right, ...(menu.openUp ? { bottom: menu.bottom } : { top: menu.top }) }}>

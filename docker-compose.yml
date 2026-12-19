@@ -59,11 +59,16 @@ services:
       SMS_WEBHOOK_URL: ${SMS_WEBHOOK_URL:-}
       SMS_WEBHOOK_TOKEN: ${SMS_WEBHOOK_TOKEN:-}
       SMS_HEADER: ${SMS_HEADER:-}
+      BACKUP_STATUS_DIR: ${BACKUP_STATUS_DIR:-/backups}
+      BACKUP_MAX_AGE_HOURS: ${BACKUP_MAX_AGE_HOURS:-48}
+      TLS_CHECK_HOST: ${TLS_CHECK_HOST:-}
+      DISK_HEALTH_PATH: ${DISK_HEALTH_PATH:-/data}
       DOCUMENT_STORAGE_PATH: /data/documents
       DATA_PROTECTION_PATH: /data/keys
     volumes:
       - ./data/documents:/data/documents
       - ./data/keys:/data/keys
+      - ${BACKUP_HOST_DIR:-./backups}:/backups:ro
     depends_on:
       db:
         condition: service_healthy

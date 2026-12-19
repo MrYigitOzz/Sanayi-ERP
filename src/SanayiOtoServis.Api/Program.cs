@@ -29,6 +29,7 @@ var connectionString = builder.Configuration.GetConnectionString("Main")
 
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<TenantScope>();
+builder.Services.AddSingleton<RequestMetrics>();
 builder.Services.AddSingleton<IDocumentStorage, LocalPrivateDocumentStorage>();
 builder.Services.AddSingleton<PasswordVaultService>();
 builder.Services.AddSingleton<MfaSecretProtector>();
@@ -172,6 +173,7 @@ app.Use(async (context, next) =>
     finally
     {
         var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        context.RequestServices.GetRequiredService<RequestMetrics>().Record(DateTimeOffset.UtcNow, context.Request.Method, context.Request.Path, context.Response.StatusCode, context.TraceIdentifier);
         app.Logger.LogInformation("HTTP {Method} {Path} {StatusCode} {ElapsedMs}ms request={RequestId}",
             context.Request.Method, context.Request.Path, context.Response.StatusCode, Math.Round(elapsed), context.TraceIdentifier);
     }
@@ -403,6 +405,7 @@ api.MapPrivacyEndpoints();
 api.MapDataImportEndpoints();
 api.MapOperationsEndpoints();
 api.MapReportsEndpoints();
+api.MapPlatformHealthEndpoints();
 api.MapTeamEndpoints();
 api.MapPortalEndpoints();
 api.MapProfileEndpoints();
