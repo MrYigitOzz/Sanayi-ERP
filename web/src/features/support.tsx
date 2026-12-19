@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, json } from '../lib/api'
 import type { Act } from '../lib/feedback'
 import { date } from '../lib/format'
-import { Empty, LoadAlert, Modal, PageHeading } from '../components/ui'
+import { Empty, LoadAlert, Modal, PageHeading, StatCard } from '../components/ui'
 
 const statusLabel = (status: string) => status === 'Open' ? 'Açık' : status === 'InProgress' ? 'İşlemde' : status === 'Resolved' ? 'Çözüldü' : status
 
@@ -53,6 +53,8 @@ export function SupportTicketsPage({ act }: { act: Act }) {
   const [rows, setRows] = useState<any[]>([])
   const [statusFilter, setStatusFilter] = useState('')
   const [sort, setSort] = useState('newest')
+  const [priorityFilter, setPriorityFilter] = useState('')
+  const [query, setQuery] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [activeId, setActiveId] = useState('')
@@ -78,7 +80,23 @@ export function SupportTicketsPage({ act }: { act: Act }) {
     setBusy(false)
     if (saved) { setActiveId(''); setResponse(''); await load() }
   }
-  const sortedRows = [...rows].sort((a, b) => {
+  const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0)
+  const weekStart = dayStart.getTime() - 6 * 86400000
+  const since = (value: any, from: number) => Boolean(value) && new Date(value).getTime() >= from
+  const stats = {
+    todayIncoming: rows.filter(row => since(row.createdAt, dayStart.getTime())).length,
+    weekIncoming: rows.filter(row => since(row.createdAt, weekStart)).length,
+    todayResolved: rows.filter(row => since(row.resolvedAt, dayStart.getTime())).length,
+    weekResolved: rows.filter(row => since(row.resolvedAt, weekStart)).length
+  }
+  const searchedRows = rows
+    .filter(row => !priorityFilter || row.priority === priorityFilter)
+    .filter(row => {
+      if (!query.trim()) return true
+      const value = query.trim().toLocaleLowerCase('tr-TR')
+      return `${row.tenantName || ''} ${row.subject || ''} ${row.message || ''} ${row.createdByName || ''}`.toLocaleLowerCase('tr-TR').includes(value)
+    })
+  const sortedRows = [...searchedRows].sort((a, b) => {
     if (sort === 'priority') {
       const rank = (b.priority === 'High' ? 1 : 0) - (a.priority === 'High' ? 1 : 0)
       if (rank !== 0) return rank
@@ -88,14 +106,23 @@ export function SupportTicketsPage({ act }: { act: Act }) {
   })
   return <>
     <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="Destek talepleri" description="İşletmelerden gelen talepleri yanıtlayın ve durumlarını güncelleyin." />
+    <div className="stats-grid">
+      <StatCard label="Bugün gelen" value={stats.todayIncoming} icon="↧" tone="blue" />
+      <StatCard label="Bu hafta gelen" value={stats.weekIncoming} icon="▤" tone="green" />
+      <StatCard label="Bugün çözülen" value={stats.todayResolved} icon="✓" tone="amber" />
+      <StatCard label="Bu hafta çözülen" value={stats.weekResolved} icon="✓" tone="purple" />
+    </div>
     <section className="panel">
     <div className="modal-form">
       <div className="support-toolbar">
         <div className="segmented support-status-filter">
           {[['', 'Tümü'], ['Open', 'Açık'], ['InProgress', 'İşlemde'], ['Resolved', 'Çözüldü']].map(([value, label]) => <button key={value} type="button" className={statusFilter === value ? 'selected' : ''} onClick={() => setStatusFilter(value)}>{label}</button>)}
         </div>
-        <select value={sort} onChange={e => setSort(e.target.value)} aria-label="Sıralama"><option value="newest">Yeniden eskiye</option><option value="oldest">Eskiden yeniye</option><option value="priority">Yüksek öncelikli</option></select>
-        <span className="count-pill">{rows.length}</span>
+        <div className="support-toolbar-right">
+          <input className="support-search" value={query} onChange={e => setQuery(e.target.value)} placeholder="İşletme, konu veya mesaj ara" aria-label="Destek taleplerinde ara" />
+          <select value={priorityFilter} onChange={e => setPriorityFilter(e.target.value)} aria-label="Önceliğe göre filtrele"><option value="">Tüm öncelikler</option><option value="High">Yüksek öncelik</option><option value="Normal">Normal</option></select>
+          <select value={sort} onChange={e => setSort(e.target.value)} aria-label="Sıralama"><option value="newest">Yeniden eskiye</option><option value="oldest">Eskiden yeniye</option><option value="priority">Yüksek öncelikli</option></select>
+        </div>
       </div>
       {error && <div className="form-error" role="alert">{error}</div>}
       {loading ? <div className="empty">Talepler yükleniyor…</div> : rows.length ? <div className="support-ticket-list">{sortedRows.map(ticket => <article className={`support-ticket${ticket.id === activeId ? ' is-active' : ''}`} key={ticket.id}>

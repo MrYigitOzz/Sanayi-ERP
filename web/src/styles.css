@@ -2253,3 +2253,19 @@ button.maintenance-row:hover{background:#fbfcfd}
 :root[data-theme="dark"] .audit-detail-grid b{color:#e6edf1}
 :root[data-theme="dark"] .audit-detail-reason{background:#1c3029;border-color:#315442}
 :root[data-theme="dark"] .audit-detail-reason p{color:#b9dcc9}
+
+/* Compact platform toolbars, structured audit reasons and maintenance spacing. */
+.support-toolbar{align-items:center}
+.support-toolbar select{height:30px;font-size:9px;width:auto;max-width:170px}
+.support-toolbar-right{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto}
+.support-search{height:30px;border:1px solid #e2e7eb;border-radius:7px;padding:0 9px;font-size:10px;color:#394751;background:#fff;min-width:180px}
+.support-status-filter .selected{background:#eaf7ef;color:#21895c}
+.announcement-list-toolbar label{display:flex;align-items:center;gap:5px;font-size:9px;font-weight:600;color:#7b8791}
+.announcement-list-toolbar select{height:28px;padding:0 6px;font-size:9px}
+.announcement-history-head{margin-top:8px;padding-top:14px;border-top:1px solid #edf0f2}
+.audit-reason{display:inline-flex;flex-direction:column;gap:3px}
+.audit-reason-line{border-top:1px dashed #cfe0d6;padding-top:3px;color:#276b4b;font-weight:700}
+.maintenance-history-panel{margin-top:18px}
+:root[data-theme="dark"] .support-search,:root[data-theme="dark"] .announcement-list-toolbar select{background:#121a21;border-color:#394752;color:#e1e8ec}
+:root[data-theme="dark"] .announcement-history-head{border-color:#2d3a44}
+:root[data-theme="dark"] .audit-reason-line{border-color:#315442;color:#9de0b7}

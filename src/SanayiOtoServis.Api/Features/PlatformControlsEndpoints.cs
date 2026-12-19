@@ -97,7 +97,14 @@ public static class PlatformControlsEndpoints
             return Results.Ok(new { updated = changes.Count });
         });
 
-        platform.MapGet("/maintenance", (MaintenanceState state) => Results.Ok(new { enabled = state.Enabled, message = state.Message }));
+        platform.MapGet("/maintenance", (MaintenanceState state) => Results.Ok(new
+        {
+            enabled = state.Enabled,
+            message = state.Message,
+            startsAt = state.StartsAt,
+            endsAt = state.EndsAt,
+            activeNow = state.IsActiveAt(DateTimeOffset.UtcNow)
+        }));
 
         platform.MapGet("/maintenance/history", async (AppDbContext db) =>
         {
@@ -121,6 +128,10 @@ public static class PlatformControlsEndpoints
             if ((message?.Length ?? 0) > 300) return Results.BadRequest(new { message = "Bakım mesajı en fazla 300 karakter olabilir." });
             if (request.Enabled && string.IsNullOrWhiteSpace(message))
                 return Results.BadRequest(new { message = "Bakım modu açıkken kullanıcıya gösterilecek bir mesaj girin." });
+            if (request.StartsAt is DateTimeOffset starts && request.EndsAt is DateTimeOffset ends && ends <= starts)
+                return Results.BadRequest(new { message = "Bitiş zamanı başlangıçtan sonra olmalı." });
+            if (request.Enabled && request.EndsAt is DateTimeOffset pastEnd && pastEnd <= DateTimeOffset.UtcNow)
+                return Results.BadRequest(new { message = "Bitiş zamanı geçmişte olamaz." });
             var rows = (await db.PlatformSettings.Where(x => x.Key.StartsWith("maintenance.")).ToListAsync()).ToDictionary(x => x.Key);
             void Set(string key, string value)
             {
@@ -129,15 +140,20 @@ public static class PlatformControlsEndpoints
             }
             Set("maintenance.enabled", request.Enabled ? "true" : "false");
             Set("maintenance.message", message ?? "");
+            Set("maintenance.startsAt", request.StartsAt?.ToString("o") ?? "");
+            Set("maintenance.endsAt", request.EndsAt?.ToString("o") ?? "");
+            var schedule = request.StartsAt is null && request.EndsAt is null
+                ? ""
+                : $" · {(request.StartsAt is DateTimeOffset s ? s.ToLocalTime().ToString("dd.MM.yyyy HH:mm") : "hemen")}–{(request.EndsAt is DateTimeOffset e ? e.ToLocalTime().ToString("dd.MM.yyyy HH:mm") : "süresiz")}";
             db.AuditEvents.Add(new AuditEvent
             {
                 UserId = UserId(actor), EntityType = "Platform", EntityId = Guid.Empty, FieldName = "MaintenanceMode",
-                AfterValue = request.Enabled ? "açık" : "kapalı",
+                AfterValue = (request.Enabled ? "açık" : "kapalı") + schedule,
                 Reason = string.IsNullOrWhiteSpace(message) ? "Bakım modu değiştirildi." : $"Bakım modu: {message}"
             });
             await db.SaveChangesAsync();
-            state.Apply(request.Enabled, message);
-            return Results.Ok(new { enabled = request.Enabled, message });
+            state.Apply(request.Enabled, message, request.StartsAt, request.EndsAt);
+            return Results.Ok(new { enabled = request.Enabled, message, startsAt = request.StartsAt, endsAt = request.EndsAt, activeNow = state.IsActiveAt(DateTimeOffset.UtcNow) });
         });
     }
 
@@ -146,4 +162,4 @@ public static class PlatformControlsEndpoints
 
 public sealed record FeatureOverrideItem(string FeatureCode, bool? IsEnabled, string? Note = null);
 public sealed record FeatureOverrideRequest(List<FeatureOverrideItem>? Overrides, string? Reason = null);
-public sealed record MaintenanceRequest(bool Enabled, string? Message);
+public sealed record MaintenanceRequest(bool Enabled, string? Message, DateTimeOffset? StartsAt = null, DateTimeOffset? EndsAt = null);

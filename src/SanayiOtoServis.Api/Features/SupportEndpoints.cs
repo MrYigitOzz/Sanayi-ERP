@@ -68,6 +68,8 @@ public static class SupportEndpoints
             var actorId = UserId(actor);
             var before = $"{ticket.Status} · yanıt {(ticket.Response is null ? "yok" : "var")}";
             ticket.Status = status;
+            if (status == "Resolved" && ticket.ResolvedAt is null) ticket.ResolvedAt = DateTimeOffset.UtcNow;
+            else if (status != "Resolved") ticket.ResolvedAt = null;
             if (!string.IsNullOrWhiteSpace(request.Response))
             {
                 ticket.Response = request.Response.Trim();
@@ -83,7 +85,7 @@ public static class SupportEndpoints
                 Reason = "Platform destek talebini güncelledi."
             });
             await db.SaveChangesAsync();
-            return Results.Ok(new { ticket.Id, ticket.Status, ticket.Response, ticket.RespondedAt });
+            return Results.Ok(new { ticket.Id, ticket.Status, ticket.Response, ticket.RespondedAt, ticket.ResolvedAt });
         });
     }
 
@@ -98,7 +100,8 @@ public static class SupportEndpoints
         new(ticket.Id, ticket.Subject, ticket.Message, ticket.Status, ticket.Priority, ticket.Response, ticket.RespondedAt,
             ticket.RespondedByUserId is Guid responded && names.TryGetValue(responded, out var respondedName) ? respondedName : null,
             ticket.CreatedAt, ticket.UpdatedAt, tenantName,
-            ticket.CreatedByUserId is Guid created && names.TryGetValue(created, out var createdName) ? createdName : null);
+            ticket.CreatedByUserId is Guid created && names.TryGetValue(created, out var createdName) ? createdName : null,
+            ticket.ResolvedAt);
 
     private static Guid UserId(ClaimsPrincipal user) => Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
 }
@@ -107,4 +110,4 @@ public sealed record SupportTicketRequest(string? Subject, string? Message);
 public sealed record SupportTicketUpdateRequest(string? Status, string? Response);
 public sealed record SupportTicketDto(Guid Id, string Subject, string Message, string Status, string Priority, string? Response,
     DateTimeOffset? RespondedAt, string? RespondedByName, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
-    string? TenantName = null, string? CreatedByName = null);
+    string? TenantName = null, string? CreatedByName = null, DateTimeOffset? ResolvedAt = null);

@@ -175,6 +175,16 @@ export function ChangePlanModal({ billing, close, onSubmit }: { billing: any; cl
 type AuditFilters = { tenantId: string; entityType: string; actor: string; reason: string; from: string; to: string }
 const emptyAuditFilters: AuditFilters = { tenantId: '', entityType: '', actor: '', reason: '', from: '', to: '' }
 
+function AuditReason({ text }: { text?: string | null }) {
+  if (!text) return <span className="audit-reason">—</span>
+  const match = text.match(/^(.*?)\s*Gerekçe:\s*(.*)$/is)
+  if (!match) return <span className="audit-reason">{text}</span>
+  return <span className="audit-reason">
+    <span>{match[1]}</span>
+    <span className="audit-reason-line"><b>Gerekçe:</b> {match[2]}</span>
+  </span>
+}
+
 export function AuditLogPanel({ businesses, initialTenantId, onClose }: { businesses: any[]; initialTenantId?: string; onClose?: () => void }) {
   const [draft, setDraft] = useState<AuditFilters>({ ...emptyAuditFilters, tenantId: initialTenantId || '' })
   const [filters, setFilters] = useState<AuditFilters>(draft)
@@ -252,7 +262,7 @@ export function AuditLogPanel({ businesses, initialTenantId, onClose }: { busine
       <td data-label="Kayıt"><div className="stack-cell"><b>{event.entityType}</b><small>{String(event.entityId || '').slice(0, 8)}</small></div></td>
       <td data-label="Alan">{event.fieldName || '—'}</td>
       <td data-label="Değişim"><div className="audit-change">{event.beforeValue && <small>{event.beforeValue}</small>}{event.beforeValue && <span>→</span>}<b>{event.afterValue || '—'}</b></div></td>
-      <td data-label="Açıklama"><span className="audit-reason" title={event.reason || ''}>{event.reason || '—'}</span></td>
+      <td data-label="Açıklama"><AuditReason text={event.reason} /></td>
     </tr>)}</tbody></table></div> : <Empty title="Denetim kaydı bulunamadı" body="Seçili filtreler için henüz kritik bir işlem kaydedilmedi." />}
     <div className="audit-pager">
       <button type="button" className="button button-light button-small" disabled={offset === 0 || loading} onClick={() => setOffset(Math.max(0, offset - limit))}>← Önceki</button>
@@ -655,70 +665,74 @@ export function AnnouncementsPage({ act, businesses }: { act: Act; businesses: a
   }
   const levelLabel = (value: string) => value === 'Critical' ? 'Kritik' : value === 'Warning' ? 'Uyarı' : 'Bilgi'
   const now = Date.now()
-  const listedRows = rows
+  const isLive = (row: any) => row.isActive && (!row.endsAt || new Date(row.endsAt).getTime() > now)
+  const byNewest = (a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  const activeRows = rows.filter(isLive).sort(byNewest)
+  const pastRows = rows.filter(row => !isLive(row))
     .filter(row => !listLevel || row.level === listLevel)
-    .filter(row => !listState
-      || (listState === 'active' && row.isActive)
-      || (listState === 'inactive' && !row.isActive)
-      || (listState === 'expired' && Boolean(row.endsAt) && new Date(row.endsAt).getTime() < now))
+    .filter(row => !listState || (listState === 'inactive' ? !row.isActive : row.isActive))
     .sort((a, b) => {
       if (listSort === 'level') {
         const rank = (value: string) => value === 'Critical' ? 0 : value === 'Warning' ? 1 : 2
         const levelDiff = rank(a.level) - rank(b.level)
         if (levelDiff !== 0) return levelDiff
       }
-      const diff = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      const diff = byNewest(a, b)
       return listSort === 'oldest' ? -diff : diff
     })
+  const renderRow = (row: any) => <div className={`announcement-admin-row announcement-admin-${String(row.level).toLowerCase()}${row.isActive ? '' : ' is-off'}`} key={row.id}>
+    <span className="announcement-admin-level">{levelLabel(row.level)}</span>
+    <div className="announcement-admin-copy">
+      <b>{row.title}</b>
+      <small>{row.body}</small>
+      <small>{row.tenantName || 'Tüm işletmeler'} · {date(row.startsAt)}{row.endsAt ? ` – ${date(row.endsAt)}` : ' – süresiz'} · {row.isActive ? (row.endsAt && new Date(row.endsAt).getTime() < now ? 'süresi doldu' : 'yayında') : 'kapalı'}</small>
+    </div>
+    <div className="announcement-admin-actions">
+      <button type="button" className="button button-light button-small" onClick={() => void toggle(row)}>{row.isActive ? 'Kapat' : 'Yayınla'}</button>
+      {pendingDelete === row.id
+        ? <><button type="button" className="button button-danger-small" onClick={() => void remove(row)}>Evet, sil</button><button type="button" className="button button-light button-small" onClick={() => setPendingDelete('')}>Vazgeç</button></>
+        : <button type="button" className="button button-light button-small" onClick={() => setPendingDelete(row.id)}>Sil</button>}
+    </div>
+  </div>
   return <>
     <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="Duyurular" description="İşletme paneline kısa süreli veya kalıcı duyurular yayınlayın." />
     <section className="panel">
-    <div className="modal-form">
-      <div className="template-form-head"><b>Yayınlanan duyurular</b><small>İşletme panelinde üstte görünür. Kapatılan duyurular yeni oturumlarda da gizlenir.</small></div>
-      <div className="announcement-list-toolbar">
-        <select value={listLevel} onChange={e => setListLevel(e.target.value)} aria-label="Düzeye göre filtrele"><option value="">Tüm düzeyler</option><option value="Info">Bilgi</option><option value="Warning">Uyarı</option><option value="Critical">Kritik</option></select>
-        <select value={listState} onChange={e => setListState(e.target.value)} aria-label="Duruma göre filtrele"><option value="">Tüm durumlar</option><option value="active">Yayında</option><option value="inactive">Kapalı</option><option value="expired">Süresi doldu</option></select>
-        <select value={listSort} onChange={e => setListSort(e.target.value)} aria-label="Sıralama"><option value="newest">Yeniden eskiye</option><option value="oldest">Eskiden yeniye</option><option value="level">Düzeye göre (kritik önce)</option></select>
-        <span className="count-pill">{listedRows.length}/{rows.length}</span>
-      </div>
-      {loading ? <div className="empty">Duyurular yükleniyor…</div>
-        : error ? <div className="form-error" role="alert">{error}</div>
-        : rows.length ? <div className="announcement-admin-list">{listedRows.map(row => <div className={`announcement-admin-row announcement-admin-${String(row.level).toLowerCase()}${row.isActive ? '' : ' is-off'}`} key={row.id}>
-          <span className="announcement-admin-level">{levelLabel(row.level)}</span>
-          <div className="announcement-admin-copy">
-            <b>{row.title}</b>
-            <small>{row.body}</small>
-            <small>{row.tenantName || 'Tüm işletmeler'} · {date(row.startsAt)}{row.endsAt ? ` – ${date(row.endsAt)}` : ' – süresiz'} · {row.isActive ? (row.endsAt && new Date(row.endsAt).getTime() < now ? 'süresi doldu' : 'yayında') : 'kapalı'}</small>
-          </div>
-          <div className="announcement-admin-actions">
-            <button type="button" className="button button-light button-small" onClick={() => void toggle(row)}>{row.isActive ? 'Kapat' : 'Yayınla'}</button>
-            {pendingDelete === row.id
-              ? <><button type="button" className="button button-danger-small" onClick={() => void remove(row)}>Evet, sil</button><button type="button" className="button button-light button-small" onClick={() => setPendingDelete('')}>Vazgeç</button></>
-              : <button type="button" className="button button-light button-small" onClick={() => setPendingDelete(row.id)}>Sil</button>}
-          </div>
-        </div>)}</div> : <div className="maintenance-empty"><span>◷</span><div><b>Henüz duyuru yok</b><small>Aşağıdaki formdan ilk duyuruyu yayınlayın.</small></div></div>}
-      <form className="announcement-form" onSubmit={e => void create(e)}>
-        <div className="template-form-head"><b>Yeni duyuru</b><small>Kısa bir başlık ve açıklama yazın; hedef işletme seçebilirsiniz.</small></div>
-        <div className="form-grid">
-          <label className="span-two">Başlık<input name="title" required maxLength={120} placeholder="Örn. Planlı bakım penceresi" /></label>
-          <label className="span-two">Duyuru metni<textarea name="body" rows={3} required maxLength={1000} placeholder="12 Aralık 02:00–04:00 arasında kısa kesintiler olabilir." /></label>
-          <label>Düzey<select value={level} onChange={e => setLevel(e.target.value)}><option value="Info">Bilgi</option><option value="Warning">Uyarı</option><option value="Critical">Kritik</option></select></label>
-          <label>Hedef<select value={tenantId} onChange={e => setTenantId(e.target.value)}><option value="">Tüm işletmeler</option>{businesses.map(business => <option key={business.id} value={business.id}>{business.name}</option>)}</select></label>
-          <label>Başlangıç<input name="startsAt" type="datetime-local" /></label>
-          <label>Bitiş<input name="endsAt" type="datetime-local" disabled={duration > 0} /></label>
-          <div className="span-two announcement-duration">
-            <span className="field-label">Hızlı süre</span>
-            <div className="announcement-duration-chips">
-              <button type="button" className={`preset-chip ${duration === 0 ? 'selected' : ''}`} onClick={() => setDuration(0)}>Süre yok</button>
-              {[['5 sn', 5], ['10 sn', 10], ['15 sn', 15], ['30 sn', 30], ['1 dk', 60], ['5 dk', 300], ['10 dk', 600], ['15 dk', 900], ['30 dk', 1800]].map(([label, seconds]) => <button type="button" key={label} className={`preset-chip ${duration === seconds ? 'selected' : ''}`} onClick={() => setDuration(Number(seconds))}>{label}</button>)}
+      <div className="modal-form">
+        <div className="template-form-head"><b>Aktif duyurular <span className="count-pill">{activeRows.length}</span></b><small>İşletme panelinde üstte görünür; filtre yalnızca geçmiş listesine uygulanır.</small></div>
+        {loading ? <div className="empty">Duyurular yükleniyor…</div>
+          : error ? <div className="form-error" role="alert">{error}</div>
+          : activeRows.length ? <div className="announcement-admin-list">{activeRows.map(renderRow)}</div>
+          : <div className="report-empty-note">Şu an aktif duyuru yok.</div>}
+        <form className="announcement-form" onSubmit={e => void create(e)}>
+          <div className="template-form-head"><b>Yeni duyuru</b><small>Kısa bir başlık ve açıklama yazın; hedef işletme seçebilirsiniz.</small></div>
+          <div className="form-grid">
+            <label className="span-two">Başlık<input name="title" required maxLength={120} placeholder="Örn. Planlı bakım penceresi" /></label>
+            <label className="span-two">Duyuru metni<textarea name="body" rows={3} required maxLength={1000} placeholder="12 Aralık 02:00–04:00 arasında kısa kesintiler olabilir." /></label>
+            <label>Düzey<select value={level} onChange={e => setLevel(e.target.value)}><option value="Info">Bilgi</option><option value="Warning">Uyarı</option><option value="Critical">Kritik</option></select></label>
+            <label>Hedef<select value={tenantId} onChange={e => setTenantId(e.target.value)}><option value="">Tüm işletmeler</option>{businesses.map(business => <option key={business.id} value={business.id}>{business.name}</option>)}</select></label>
+            <label>Başlangıç<input name="startsAt" type="datetime-local" /></label>
+            <label>Bitiş<input name="endsAt" type="datetime-local" disabled={duration > 0} /></label>
+            <div className="span-two announcement-duration">
+              <span className="field-label">Hızlı süre</span>
+              <div className="announcement-duration-chips">
+                <button type="button" className={`preset-chip ${duration === 0 ? 'selected' : ''}`} onClick={() => setDuration(0)}>Süre yok</button>
+                {[['5 sn', 5], ['10 sn', 10], ['15 sn', 15], ['30 sn', 30], ['1 dk', 60], ['5 dk', 300], ['10 dk', 600], ['15 dk', 900], ['30 dk', 1800]].map(([label, seconds]) => <button type="button" key={label} className={`preset-chip ${duration === seconds ? 'selected' : ''}`} onClick={() => setDuration(Number(seconds))}>{label}</button>)}
+              </div>
+              <small className="field-hint">{duration > 0 ? `Bitiş, başlangıç + ${duration < 60 ? `${duration} saniye` : `${duration / 60} dakika`} olarak hesaplanır.` : 'Süre seçmezseniz bitişi kendiniz girin; boş bırakılırsa duyuru süresiz kalır.'}</small>
             </div>
-            <small className="field-hint">{duration > 0 ? `Bitiş, başlangıç + ${duration < 60 ? `${duration} saniye` : `${duration / 60} dakika`} olarak hesaplanır.` : 'Süre seçmezseniz bitişi kendiniz girin; boş bırakılırsa duyuru süresiz kalır.'}</small>
           </div>
+          <div className="template-form-actions"><small>Başlangıç boş bırakılırsa duyuru hemen başlar; açık bağlantıya anında iletilir.</small><button className="button button-primary">Duyuruyu yayınla</button></div>
+        </form>
+        <div className="template-form-head announcement-history-head"><b>Geçmiş duyurular <span className="count-pill">{pastRows.length}</span></b><small>Kapatılan veya süresi dolan duyurular</small></div>
+        <div className="announcement-list-toolbar">
+          <label>Düzey<select value={listLevel} onChange={e => setListLevel(e.target.value)}><option value="">Tümü</option><option value="Info">Bilgi</option><option value="Warning">Uyarı</option><option value="Critical">Kritik</option></select></label>
+          <label>Durum<select value={listState} onChange={e => setListState(e.target.value)}><option value="">Tümü</option><option value="inactive">Kapalı</option><option value="expired">Süresi doldu</option></select></label>
+          <label>Sırala<select value={listSort} onChange={e => setListSort(e.target.value)}><option value="newest">Yeniden eskiye</option><option value="oldest">Eskiden yeniye</option><option value="level">Düzeye göre (kritik önce)</option></select></label>
+          <span className="count-pill">{pastRows.length}/{rows.length - activeRows.length}</span>
         </div>
-        <div className="template-form-actions"><small>Başlangıç boş bırakılırsa duyuru hemen başlar. Kısa süreler işletme ekranına bir sonraki yenilemede düşer.</small><button className="button button-primary">Duyuruyu yayınla</button></div>
-      </form>
-    </div>
-  </section>
+        {!loading && pastRows.length ? <div className="announcement-admin-list">{pastRows.map(renderRow)}</div> : !loading && <div className="report-empty-note">Filtrelerle eşleşen geçmiş duyuru yok.</div>}
+      </div>
+    </section>
   </>
 }
 
@@ -729,10 +743,20 @@ export function MaintenancePage({ act }: { act: Act }) {
   const [busy, setBusy] = useState(false)
   const [history, setHistory] = useState<any[]>([])
   const [historyLoading, setHistoryLoading] = useState(true)
+  const [startsAt, setStartsAt] = useState('')
+  const [endsAt, setEndsAt] = useState('')
+  const toLocalInput = (value?: string | null) => {
+    if (!value) return ''
+    const parsed = new Date(value)
+    if (Number.isNaN(parsed.getTime())) return ''
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}T${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`
+  }
   const loadState = useCallback(async () => {
     try {
       const value: any = await api('/platform/maintenance')
       setData(value); setEnabled(Boolean(value.enabled)); setMessage(value.message || '')
+      setStartsAt(toLocalInput(value.startsAt)); setEndsAt(toLocalInput(value.endsAt))
     } catch { setData({ enabled: false }) }
   }, [])
   const loadHistory = useCallback(async () => {
@@ -745,7 +769,14 @@ export function MaintenancePage({ act }: { act: Act }) {
     event.preventDefault()
     if (busy) return
     setBusy(true)
-    const saved = await act(() => api('/platform/maintenance', { method: 'PUT', body: JSON.stringify({ enabled, message }) }), enabled ? 'Bakım modu açıldı.' : 'Bakım modu kapatıldı.')
+    const saved = await act(() => api('/platform/maintenance', {
+      method: 'PUT',
+      body: JSON.stringify({
+        enabled, message,
+        startsAt: startsAt ? new Date(startsAt).toISOString() : null,
+        endsAt: endsAt ? new Date(endsAt).toISOString() : null
+      })
+    }), enabled ? 'Bakım modu açıldı.' : 'Bakım modu kapatıldı.')
     setBusy(false)
     if (saved) { await loadState(); await loadHistory() }
   }
@@ -756,11 +787,15 @@ export function MaintenancePage({ act }: { act: Act }) {
         <div className="inline-note"><span>i</span>Açıkken tüm işletme ve araç sahibi hesaplarında yazma işlemleri durdurulur; okuma, çıkış ve ödeme webhook'u açık kalır. Platform yöneticileri muaftır.</div>
         <label className="checkbox-row maintenance-toggle"><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} /> Bakım modunu aç</label>
         <label>Kullanıcılara gösterilecek mesaj<textarea rows={3} maxLength={300} value={message} onChange={e => setMessage(e.target.value)} placeholder="Örn. Veritabanı güncellemesi nedeniyle 21:00–21:30 arası kayıt yapılamayacak." disabled={!enabled} /></label>
-        {data && <small className="field-hint">Şu anki durum: {data.enabled ? 'açık' : 'kapalı'}{data.message ? ` · ${data.message}` : ''}</small>}
-        <div className="modal-actions"><button type="button" className="button button-light" onClick={() => { setEnabled(Boolean(data?.enabled)); setMessage(data?.message || '') }}>Geri al</button><button className="button button-primary" disabled={busy}>{busy ? 'Kaydediliyor…' : enabled ? 'Bakım modunu aç' : 'Bakım modunu kapat'}</button></div>
+        <div className="form-grid">
+          <label>Planlanan başlangıç <span className="optional">Boşsa hemen</span><input type="datetime-local" value={startsAt} onChange={e => setStartsAt(e.target.value)} disabled={!enabled} /></label>
+          <label>Planlanan bitiş <span className="optional">Boşsa süresiz</span><input type="datetime-local" value={endsAt} onChange={e => setEndsAt(e.target.value)} disabled={!enabled} /></label>
+        </div>
+        {data && <small className="field-hint">Şu anki durum: {data.activeNow ? 'aktif' : data.enabled ? 'planlandı (başlangıç bekleniyor veya süre bitti)' : 'kapalı'}{data.message ? ` · ${data.message}` : ''}{data.startsAt ? ` · başlangıç ${date(data.startsAt)}` : ''}{data.endsAt ? ` · bitiş ${date(data.endsAt)}` : ''}</small>}
+        <div className="modal-actions"><button type="button" className="button button-light" onClick={() => { setEnabled(Boolean(data?.enabled)); setMessage(data?.message || ''); setStartsAt(toLocalInput(data?.startsAt)); setEndsAt(toLocalInput(data?.endsAt)) }}>Geri al</button><button className="button button-primary" disabled={busy}>{busy ? 'Kaydediliyor…' : enabled ? 'Bakım modunu aç' : 'Bakım modunu kapat'}</button></div>
       </form>
     </section>
-    <section className="panel table-panel">
+    <section className="panel table-panel maintenance-history-panel">
       <div className="panel-head"><div><h2>Bakım geçmişi <span className="count-pill">{history.length}</span></h2><p>Açma/kapatma işlemleri, zamanı ve gerekçesi</p></div><button type="button" className="button button-light button-small" onClick={() => void loadHistory()} disabled={historyLoading}>↻ Yenile</button></div>
       {historyLoading ? <div className="platform-loading">Geçmiş yükleniyor…</div> : history.length ? <div className="table-scroll"><table><thead><tr><th>ZAMAN</th><th>DURUM</th><th>KULLANICI</th><th>GEREKÇE</th></tr></thead><tbody>{history.map(row => <tr key={row.id}><td>{date(row.changedAt)}</td><td><span className={`stock-state ${row.enabled ? 'stock-low' : 'stock-ok'}`}><i />{row.enabled ? 'Açıldı' : 'Kapatıldı'}</span></td><td>{row.userName || 'Platform'}</td><td><span className="audit-reason">{row.reason || '—'}</span></td></tr>)}</tbody></table></div> : <Empty title="Bakım kaydı yok" body="Bakım modu açılıp kapatıldığında burada listelenir." />}
     </section>

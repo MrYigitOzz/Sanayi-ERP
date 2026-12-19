@@ -355,7 +355,7 @@ app.Use(async (context, next) =>
 {
     var maintenance = context.RequestServices.GetRequiredService<MaintenanceState>();
     var isWrite = !HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method) && !HttpMethods.IsOptions(context.Request.Method);
-    if (maintenance.Enabled && isWrite && context.User.Identity?.IsAuthenticated == true
+    if (maintenance.IsActiveAt(DateTimeOffset.UtcNow) && isWrite && context.User.Identity?.IsAuthenticated == true
         && !context.User.HasClaim("platform_owner", "true")
         && !context.Request.Path.StartsWithSegments("/api/v1/auth")
         && !context.Request.Path.StartsWithSegments("/api/v1/health")
@@ -479,8 +479,10 @@ api.MapGet("/me", async (HttpContext context, AppDbContext db, TenantScope tenan
         branches,
         branchId = tenant.BranchId,
         defaultBranchId = tenant.DefaultBranchId,
-        maintenanceActive = maintenance.Enabled,
-        maintenanceMessage = maintenance.Message
+        maintenanceActive = maintenance.IsActiveAt(DateTimeOffset.UtcNow),
+        maintenanceMessage = maintenance.Message,
+        maintenanceStartsAt = maintenance.StartsAt,
+        maintenanceEndsAt = maintenance.EndsAt
     });
 }).RequireAuthorization();
 api.MapAuthEndpoints();
@@ -551,7 +553,9 @@ await using (var scope = app.Services.CreateAsyncScope())
     var maintenanceSettings = await db.PlatformSettings.AsNoTracking().ToDictionaryAsync(x => x.Key, x => x.Value);
     app.Services.GetRequiredService<MaintenanceState>().Apply(
         string.Equals(maintenanceSettings.GetValueOrDefault("maintenance.enabled"), "true", StringComparison.OrdinalIgnoreCase),
-        maintenanceSettings.GetValueOrDefault("maintenance.message"));
+        maintenanceSettings.GetValueOrDefault("maintenance.message"),
+        DateTimeOffset.TryParse(maintenanceSettings.GetValueOrDefault("maintenance.startsAt"), out var maintenanceStart) ? maintenanceStart : null,
+        DateTimeOffset.TryParse(maintenanceSettings.GetValueOrDefault("maintenance.endsAt"), out var maintenanceEnd) ? maintenanceEnd : null);
 }
 
 app.Run();

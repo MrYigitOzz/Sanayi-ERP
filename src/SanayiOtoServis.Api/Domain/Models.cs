@@ -535,6 +535,7 @@ public sealed class SupportTicket : TenantEntity
     public string? Response { get; set; }
     public DateTimeOffset? RespondedAt { get; set; }
     public Guid? RespondedByUserId { get; set; }
+    public DateTimeOffset? ResolvedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
