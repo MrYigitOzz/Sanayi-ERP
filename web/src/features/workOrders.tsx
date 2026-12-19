@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { CarFront, Check, ClipboardCheck, ClipboardList, Package, Search, UserRound, Wrench, X } from 'lucide-react'
 import { API, api, csrfHeaders, json } from '../lib/api'
+import { randomId } from '../lib/ids'
 import { date, dateOnly, isPackageUnit, money, partDisplayName, partOptionLabel, planAllows, qty } from '../lib/format'
 import { activityTypeLabels, changeFieldLabels, diagnosisOutcomeLabels, documentCategoryLabels, jobTitleLabels, statusLabels, workOrderFlow, workOrderNext, workOrderStepHints } from '../lib/labels'
 import type { Act, ConfirmRequest } from '../lib/feedback'
@@ -149,7 +150,7 @@ export function QuickIntakeModal({ close, customers, vehicles, parts, technician
     const fields: string[] = []
     new FormData(e.currentTarget).forEach((value, name) => fields.push(`${name}:${value instanceof File ? `${value.name}:${value.size}:${value.lastModified}` : String(value)}`))
     const signature = JSON.stringify(fields)
-    if (submission.current.signature !== signature) submission.current = { signature, key: crypto.randomUUID() }
+    if (submission.current.signature !== signature) submission.current = { signature, key: randomId() }
     setBusy(true)
     try {
       const succeeded = await onSubmit(e, submission.current.key)

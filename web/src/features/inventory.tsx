@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { IScannerControls } from '@zxing/browser'
 import { ScanLine, Search, X } from 'lucide-react'
 import { api, json } from '../lib/api'
+import { randomId } from '../lib/ids'
 import { dateOnly, isPackageUnit, money, partDisplayName, partMeta, partOptionLabel, qty } from '../lib/format'
 import type { Act } from '../lib/feedback'
 import { FieldLabel, Modal, StepperInput } from '../components/ui'
@@ -157,7 +158,7 @@ export function StockReceiptModal({ parts, close, onSubmit }: { parts: any[]; cl
   const [message, setMessage] = useState('')
   const [unknownCode, setUnknownCode] = useState('')
   const [busy, setBusy] = useState(false)
-  const [idempotencyKey] = useState(() => crypto.randomUUID())
+  const [idempotencyKey] = useState(() => randomId())
   useEffect(() => () => controlsRef.current?.stop(), [])
   const addPart = (part: any) => { setLines(old => { const found = old.find(x => x.part.id === part.id); return found ? old.map(x => x.part.id === part.id ? { ...x, quantity: x.quantity + 1 } : x) : [...old, { part, quantity: 1 }] }); setMessage(`${partDisplayName(part)} mal kabul listesine eklendi.`); setUnknownCode('') }
   const lookup = async (rawCode: string) => {
@@ -186,7 +187,7 @@ export function StockReceiptModal({ parts, close, onSubmit }: { parts: any[]; cl
       .catch(() => { if (!stopped) { setCameraOn(false); setCameraError('Kamera açılamadı. Kamera iznini kontrol edin veya kodu elle girin.') } })
     return () => { stopped = true; localControls?.stop(); if (controlsRef.current === localControls) controlsRef.current = null }
   }, [cameraOn])
-  const startCamera = () => { setCameraError(''); setCameraOn(true) }
+  const startCamera = () => { if (!window.isSecureContext) { setCameraError('Kamera yalnızca HTTPS (veya localhost) üzerinden çalışır. Barkodu elle girebilirsiniz.'); return } setCameraError(''); setCameraOn(true) }
   const stopCamera = () => { controlsRef.current?.stop(); controlsRef.current = null; setCameraOn(false) }
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault(); if (!lines.length) return
@@ -196,12 +197,13 @@ export function StockReceiptModal({ parts, close, onSubmit }: { parts: any[]; cl
     finally { setBusy(false) }
   }
   return <Modal title="Barkodla mal kabulü" close={() => { stopCamera(); close() }} wide><form className="modal-form receipt-form" onSubmit={e => void submit(e)}>
-    <div className="receipt-intro"><div className="receipt-icon"><ScanLine /></div><div><b>Gelen parçaları tek listede toplayın</b><small>Kamera, el tipi okuyucu veya elle kod girişi kullanabilirsiniz. Stok yalnızca kaydettiğinizde artar.</small></div></div>
+    <div className="receipt-intro"><div className="receipt-icon"><ScanLine /></div><div><b>Gelen parçaları tek listede toplayın</b><small>Kamera, el tipi okuyucu veya elle kod girişi kullanabilirsiniz. Stokta olmayan bir kod okutursanız buradan yeni parça kartı açıp kabule ekleyebilirsiniz; stok yalnızca kaydettiğinizde artar.</small></div></div>
     {cameraOn && <div className="scanner-frame"><video ref={videoRef} autoPlay playsInline muted /><span className="scanner-guide" /><button type="button" className="scanner-stop" onClick={stopCamera}>Taramayı durdur</button></div>}
-    <div className="scan-controls"><button type="button" className="button button-light" onClick={cameraOn ? stopCamera : () => void startCamera()}><ScanLine size={17} />{cameraOn ? 'Kamerayı kapat' : 'Kamerayla tara'}</button><div className="scan-manual"><input value={code} onChange={e => setCode(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void lookup(code) } }} placeholder="Barkod / QR / SKU girin" aria-label="Barkod, QR veya stok kodu" /><button type="button" className="button button-primary" onClick={() => void lookup(code)}><Search size={16} /> Kodu ekle</button></div></div>
+    <div className="scan-controls"><button type="button" className="button button-light" onClick={cameraOn ? stopCamera : () => void startCamera()} disabled={!window.isSecureContext && !cameraOn} title={!window.isSecureContext ? 'Kamera yalnızca HTTPS üzerinden çalışır' : undefined}><ScanLine size={17} />{cameraOn ? 'Kamerayı kapat' : 'Kamerayla tara'}</button><div className="scan-manual"><input value={code} onChange={e => setCode(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void lookup(code) } }} placeholder="Barkod / QR / SKU girin" aria-label="Barkod, QR veya stok kodu" /><button type="button" className="button button-primary" onClick={() => void lookup(code)}><Search size={16} /> Kodu ekle</button></div></div>
+    {!window.isSecureContext && <div className="inline-note"><span>i</span>Kamera erişimi telefonlarda yalnızca HTTPS üzerinden mümkündür. Telefondan bağlanıyorsanız barkod/QR kodunu elle girebilir veya uygulamayı HTTPS adresinden açabilirsiniz.</div>}
     {(cameraError || message) && <div className={cameraError ? 'form-error' : 'scan-message'}>{cameraError || message}</div>}
-    {unknownCode && <div className="unknown-code"><div><b>Kod eşleşmedi</b><small>{unknownCode}</small></div><button type="button" className="button button-light" onClick={() => setUnknownCode('')}>Vazgeç</button><button type="button" className="button button-primary" onClick={() => setUnknownCode(`create:${unknownCode}`)}>Yeni parça kartı</button></div>}
-    {unknownCode.startsWith('create:') && <PartCardModal initialBarcode={unknownCode.slice(7)} close={() => setUnknownCode(unknownCode.slice(7))} onSubmit={async payload => { const created = await api('/inventory', json({ ...payload, initialQuantity: 0 })); addPart(created) }} />}
+    {unknownCode && !unknownCode.startsWith('create:') && <div className="unknown-code"><div><b>Bu kod stokta yok</b><small>{unknownCode} · Yeni parça kartı oluşturup bu kabule ekleyebilirsiniz.</small></div><button type="button" className="button button-light" onClick={() => setUnknownCode('')}>Vazgeç</button><button type="button" className="button button-primary" onClick={() => setUnknownCode(`create:${unknownCode}`)}>Barkodla yeni parça oluştur</button></div>}
+    {unknownCode.startsWith('create:') && <PartCardModal initialBarcode={unknownCode.slice(7)} close={() => setUnknownCode('')} onSubmit={async payload => { const created = await api('/inventory', json({ ...payload, initialQuantity: 0 })); addPart(created); setUnknownCode('') }} />}
     <div className="form-grid"><label><FieldLabel optional="İsteğe bağlı">Tedarikçi</FieldLabel><input value={supplier} onChange={e => setSupplier(e.target.value)} placeholder="Firma adı" /></label><label><FieldLabel optional="İsteğe bağlı">İrsaliye / belge no</FieldLabel><input value={reference} onChange={e => setReference(e.target.value)} placeholder="Örn. IRS-2026-001" /></label></div>
     <div className="receipt-list panel"><div className="receipt-list-head"><div><b>Mal kabul satırları</b><small>{lines.length} farklı parça</small></div><b>{lines.reduce((n, x) => n + x.quantity, 0)} toplam birim</b></div>{lines.length ? lines.map(line => <div className="receipt-line" key={line.part.id}><div><b>{partDisplayName(line.part)}</b><small>{line.part.sku} · {line.part.barcode || 'barkod yok'} · mevcut {qty(line.part.quantityOnHand)} {line.part.unit || 'adet'}{line.part.unitsPerPackage ? ` (${qty(Number(line.part.quantityOnHand) * Number(line.part.unitsPerPackage))} adet)` : ''}</small></div><label>Miktar<input type="number" min="0.001" step="0.001" value={line.quantity} onChange={e => setLines(old => old.map(x => x.part.id === line.part.id ? { ...x, quantity: Number(e.target.value) } : x))} /></label><button type="button" className="icon-button" aria-label="Satırı kaldır" onClick={() => setLines(old => old.filter(x => x.part.id !== line.part.id))}><X size={17} /></button></div>) : <div className="receipt-empty">Taradığınız veya girdiğiniz parçalar burada listelenir.</div>}</div>
     <div className="modal-actions"><button type="button" className="button button-light" onClick={() => { stopCamera(); close() }}>Vazgeç</button><button className="button button-primary" disabled={!lines.length || busy}>{busy ? 'Stok işleniyor…' : `Mal kabulünü kaydet · ${lines.length}`}</button></div>
@@ -272,7 +274,7 @@ export function PurchaseOrderModal({ close, act, parts, suppliers, prefill, canA
     const lines = Object.entries(receiveQuantities).map(([lineId, quantity]) => ({ lineId, quantity: Number(quantity) || 0 })).filter(line => line.quantity > 0)
     if (!lines.length) { setFormError('Teslim alınacak en az bir miktar girin.'); return }
     setFormError(''); setBusy(true)
-    const saved = await act(() => api(`/inventory/purchase-orders/${receiving.id}/receive`, json({ idempotencyKey: crypto.randomUUID(), lines })), 'Sipariş teslim alındı; stok güncellendi.')
+    const saved = await act(() => api(`/inventory/purchase-orders/${receiving.id}/receive`, json({ idempotencyKey: randomId(), lines })), 'Sipariş teslim alındı; stok güncellendi.')
     setBusy(false)
     if (saved) { setReceiving(null); setReceiveQuantities({}); await load() }
   }
