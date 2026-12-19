@@ -1997,3 +1997,32 @@ button.maintenance-row:hover{background:#fbfcfd}
 :root[data-theme="dark"] .business-manage-head b{color:#e0e7eb}
 :root[data-theme="dark"] .business-lifecycle label{color:#b7c3cb}
 :root[data-theme="dark"] .business-lifecycle input{background:#121a21;border-color:#42515d;color:#eef3f6}
+
+/* Platform invoice management. */
+.business-invoices{border:1px solid #e9edf0;border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:10px;background:#fcfdfd}
+.business-invoice-list{display:flex;flex-direction:column;border:1px solid #edf0f2;border-radius:9px;overflow:hidden}
+.business-invoice-row{display:flex;align-items:center;gap:10px;padding:9px 11px;border-top:1px solid #f1f3f5;flex-wrap:wrap}
+.business-invoice-row:first-child{border-top:0}
+.business-invoice-row.invoice-void{opacity:.65}
+.business-invoice-copy{flex:1;min-width:170px;display:flex;flex-direction:column;gap:2px}
+.business-invoice-copy b{font-size:10px;color:#394651}
+.business-invoice-copy small{font-size:8px;color:#929da7}
+.business-invoice-amount{font-size:11px;font-weight:700;color:#394651;white-space:nowrap}
+.business-invoice-actions{display:flex;gap:5px;flex-wrap:wrap}
+.business-invoice-confirm{border:1px solid #dcece2;border-radius:8px;background:#f7fbf8;padding:10px;display:flex;flex-direction:column;gap:8px}
+.business-invoice-confirm>b{font-size:10px;color:#394651}
+.business-invoice-confirm label{display:flex;flex-direction:column;gap:5px;font-size:9px;font-weight:600;color:#61707b}
+.business-invoice-confirm input{height:32px;border:1px solid #e0e6ea;border-radius:7px;padding:0 8px;font-size:10px;color:#394751;background:#fff;outline:none}
+.business-invoice-confirm-actions{display:flex;gap:6px;justify-content:flex-end}
+:root[data-theme="dark"] .business-invoices{background:#1b2630;border-color:#2b3742}
+:root[data-theme="dark"] .business-invoice-list{border-color:#2b3742}
+:root[data-theme="dark"] .business-invoice-row{border-color:#2c3943}
+:root[data-theme="dark"] .business-invoice-copy b,:root[data-theme="dark"] .business-invoice-amount,:root[data-theme="dark"] .business-invoice-confirm>b{color:#e0e7eb}
+:root[data-theme="dark"] .business-invoice-confirm{background:#1c3029;border-color:#315442}
+:root[data-theme="dark"] .business-invoice-confirm input{background:#121a21;border-color:#42515d;color:#eef3f6}
+
+/* Invoice filters in the business management modal. */
+.business-invoices-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.business-invoice-filters{display:flex;gap:6px;flex-wrap:wrap}
+.business-invoice-filters select{height:30px;border:1px solid #e2e7eb;border-radius:7px;padding:0 8px;font-size:9px;color:#394751;background:#fff}
+:root[data-theme="dark"] .business-invoice-filters select{background:#121a21;border-color:#42515d;color:#eef3f6}

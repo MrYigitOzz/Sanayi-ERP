@@ -306,6 +306,104 @@ public static class PlatformEndpoints
             return Results.Ok(new { business.Id, business.Status, subscriptionStatus = subscription?.Status.ToString() });
         });
 
+        platform.MapGet("/invoices", async (Guid? tenantId, string? status, string? paymentStatus, int? take, AppDbContext db) =>
+        {
+            var query = db.Invoices.IgnoreQueryFilters().AsNoTracking();
+            if (tenantId is Guid businessId) query = query.Where(x => x.TenantId == businessId);
+            if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<InvoiceStatus>(status, true, out var parsed)) query = query.Where(x => x.Status == parsed);
+            if (!string.IsNullOrWhiteSpace(paymentStatus) && Enum.TryParse<PaymentStatus>(paymentStatus, true, out var paymentParsed))
+            {
+                var matchingInvoiceIds = db.Payments.IgnoreQueryFilters().Where(p => p.Status == paymentParsed).Select(p => p.InvoiceId);
+                query = query.Where(x => matchingInvoiceIds.Contains(x.Id));
+            }
+            var rows = await query.OrderByDescending(x => x.IssuedAt).Take(Math.Clamp(take ?? 50, 1, 200)).ToListAsync();
+            var tenantIds = rows.Select(x => x.TenantId).Distinct().ToList();
+            var names = await db.Businesses.AsNoTracking().Where(x => tenantIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name);
+            var invoiceIds = rows.Select(x => x.Id).ToList();
+            var payments = await db.Payments.IgnoreQueryFilters().AsNoTracking().Where(x => invoiceIds.Contains(x.InvoiceId)).ToListAsync();
+            return Results.Ok(rows.Select(x =>
+            {
+                var payment = payments.FirstOrDefault(p => p.InvoiceId == x.Id);
+                return new PlatformInvoiceDto(x.Id, x.TenantId, names.GetValueOrDefault(x.TenantId), x.Number, x.PlanCode,
+                    PlanName(x.PlanCode), x.Amount, x.Currency, x.Status.ToString(), x.IssuedAt, x.DueAt,
+                    payment?.Id, payment?.Status.ToString(), payment?.PaidAt);
+            }).ToList());
+        });
+
+        platform.MapPost("/invoices/{id:guid}/mark-paid", async (Guid id, PlatformActionRequest request, AppDbContext db, ClaimsPrincipal actor) =>
+        {
+            var reason = request.Reason?.Trim();
+            if (reason is not { Length: >= 10 and <= 500 }) return Results.BadRequest(new { message = "İşlem gerekçesi 10–500 karakter olmalıdır." });
+            var invoice = await db.Invoices.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.Id == id);
+            if (invoice is null) return Results.NotFound();
+            if (invoice.Status == InvoiceStatus.Paid) return Results.Conflict(new { message = "Fatura zaten ödenmiş." });
+            if (invoice.Status == InvoiceStatus.Void) return Results.Conflict(new { message = "İptal edilen faturaya ödeme işlenemez." });
+            var payment = await db.Payments.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.InvoiceId == id);
+            if (payment is null)
+            {
+                payment = new Payment { TenantId = invoice.TenantId, InvoiceId = invoice.Id, Amount = invoice.Amount, Currency = invoice.Currency, IdempotencyKey = $"manual:{invoice.Id:N}" };
+                db.Payments.Add(payment);
+            }
+            var before = $"{invoice.Status} · ödeme {payment.Status}";
+            payment.Status = PaymentStatus.Succeeded;
+            payment.PaidAt = DateTimeOffset.UtcNow;
+            payment.ProviderReference = $"manual:platform:{UserId(actor):N}";
+            invoice.Status = InvoiceStatus.Paid;
+            var subscription = await db.Subscriptions.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.Id == invoice.SubscriptionId);
+            if (subscription is not null && subscription.Status != SubscriptionStatus.Cancelled) subscription.Status = SubscriptionStatus.Active;
+            db.AuditEvents.Add(new AuditEvent
+            {
+                TenantId = invoice.TenantId, UserId = UserId(actor), EntityType = "Invoice", EntityId = invoice.Id,
+                FieldName = "MarkPaid", BeforeValue = before, AfterValue = $"Paid · ödeme Succeeded · {invoice.Amount:N2} {invoice.Currency}",
+                Reason = reason
+            });
+            await db.SaveChangesAsync();
+            return Results.Ok(new { invoice.Id, status = invoice.Status.ToString(), paymentStatus = payment.Status.ToString() });
+        });
+
+        platform.MapPost("/invoices/{id:guid}/void", async (Guid id, PlatformActionRequest request, AppDbContext db, ClaimsPrincipal actor) =>
+        {
+            var reason = request.Reason?.Trim();
+            if (reason is not { Length: >= 10 and <= 500 }) return Results.BadRequest(new { message = "İşlem gerekçesi 10–500 karakter olmalıdır." });
+            var invoice = await db.Invoices.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.Id == id);
+            if (invoice is null) return Results.NotFound();
+            if (invoice.Status == InvoiceStatus.Paid) return Results.Conflict(new { message = "Ödenmiş fatura iptal edilemez; önce iade işlemi yapın." });
+            if (invoice.Status == InvoiceStatus.Void) return Results.Ok(new { invoice.Id, status = invoice.Status.ToString() });
+            var payment = await db.Payments.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.InvoiceId == id);
+            if (payment is not null && payment.Status == PaymentStatus.Pending) payment.Status = PaymentStatus.Failed;
+            var before = invoice.Status.ToString();
+            invoice.Status = InvoiceStatus.Void;
+            db.AuditEvents.Add(new AuditEvent
+            {
+                TenantId = invoice.TenantId, UserId = UserId(actor), EntityType = "Invoice", EntityId = invoice.Id,
+                FieldName = "Void", BeforeValue = before, AfterValue = "Void", Reason = reason
+            });
+            await db.SaveChangesAsync();
+            return Results.Ok(new { invoice.Id, status = invoice.Status.ToString() });
+        });
+
+        platform.MapPost("/invoices/{id:guid}/refund", async (Guid id, PlatformActionRequest request, AppDbContext db, ClaimsPrincipal actor) =>
+        {
+            var reason = request.Reason?.Trim();
+            if (reason is not { Length: >= 10 and <= 500 }) return Results.BadRequest(new { message = "İşlem gerekçesi 10–500 karakter olmalıdır." });
+            var invoice = await db.Invoices.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.Id == id);
+            if (invoice is null) return Results.NotFound();
+            if (invoice.Status != InvoiceStatus.Paid) return Results.Conflict(new { message = "Yalnızca ödenmiş fatura iade edilebilir." });
+            var payment = await db.Payments.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.InvoiceId == id);
+            if (payment is null || payment.Status != PaymentStatus.Succeeded) return Results.Conflict(new { message = "İade edilecek başarılı ödeme kaydı yok." });
+            payment.Status = PaymentStatus.Refunded;
+            payment.PaidAt = null;
+            invoice.Status = InvoiceStatus.Open;
+            db.AuditEvents.Add(new AuditEvent
+            {
+                TenantId = invoice.TenantId, UserId = UserId(actor), EntityType = "Invoice", EntityId = invoice.Id,
+                FieldName = "Refund", BeforeValue = $"Paid · {invoice.Amount:N2} {invoice.Currency}", AfterValue = "Open · ödeme Refunded",
+                Reason = reason
+            });
+            await db.SaveChangesAsync();
+            return Results.Ok(new { invoice.Id, status = invoice.Status.ToString(), paymentStatus = payment.Status.ToString() });
+        });
+
         platform.MapGet("/businesses/{businessId:guid}/users", async (Guid businessId, AppDbContext db, PasswordVaultService vault) =>
         {
             if (!await db.Businesses.AnyAsync(x => x.Id == businessId)) return Results.NotFound();
@@ -570,6 +668,10 @@ public sealed record PasswordActionRequest(string? Reason);
 public sealed record ServicePlanRequest(string? Name, decimal MonthlyPrice, decimal YearlyPrice, string? Description, List<string>? Features, int? MaxUsers, bool IsActive);
 public sealed record PlatformSubscriptionRequest(string? PlanCode, string? BillingCycle, decimal? PeriodPrice, DateTimeOffset? TrialEndsAt, string? Reason);
 public sealed record PlatformBusinessStatusRequest(string? Status, string? Reason);
+public sealed record PlatformActionRequest(string? Reason);
+public sealed record PlatformInvoiceDto(Guid Id, Guid TenantId, string? TenantName, string Number, string PlanCode, string? PlanName,
+    decimal Amount, string Currency, string Status, DateTimeOffset IssuedAt, DateTimeOffset DueAt,
+    Guid? PaymentId, string? PaymentStatus, DateTimeOffset? PaidAt);
 
 public sealed record PlatformBusinessRequest(
     string? Name,

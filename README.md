@@ -177,6 +177,15 @@ Betik `/etc/servis360/backup-passphrase` (root-only, rastgele 48 byte), `/etc/se
 - Servis çalışanı alanında kamera erişimi yalnızca kullanıcı izniyle ve HTTPS altında çalışır.
 - Çevrimdışıyken yalnızca uygulama kabuğu açılır; iş emri/stok işlemleri için bağlantı gerekir. API yanıtları service worker tarafından önbelleğe alınmaz.
 
+## Platform yönetimi
+
+- İşletme oluşturma, kullanıcı ekleme, geçici parola görüntüleme/sıfırlama, MFA sıfırlama ve **gerekçeli** destek girişi.
+- **İşletme yaşam döngüsü:** Aktif / Askıda / Kapalı. Askıdaki işletme yalnızca görüntüleme yapabilir (yazma `423`), kapalı işletmeye erişim yoktur (`403`) ve aboneliği iptal edilir. Durum değişiklikleri gerekçe ister ve denetim kaydına yazılır.
+- **Abonelik düzenleme:** plan, fatura dönemi, dönem ücreti (özel indirim) ve deneme bitişi.
+- **Faturalama:** işletme faturalarını listeleme, manuel “ödendi” işaretleme, iptal (void) ve iade. Hepsi gerekçeli ve denetim kayıtlıdır.
+- **Denetim kaydı:** işletme, kayıt türü, kullanıcı ve tarih filtreleri, sayfalama ve CSV dışa aktarma.
+- **Plan kataloğu:** fiyat, açıklama, özellik ve kullanıcı limiti düzenleme.
+
 ## Hesap ve parola modeli
 
 - Genel kayıt kapalıdır; hesaplar platform sahibi tarafından açılır.

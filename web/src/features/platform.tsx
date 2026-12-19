@@ -294,6 +294,29 @@ export function BusinessManageModal({ business, plans, close, act, onSaved }: { 
   const [busy, setBusy] = useState(false)
   const [statusReason, setStatusReason] = useState('')
   const [formError, setFormError] = useState('')
+  const [invoices, setInvoices] = useState<any[]>([])
+  const [invoiceAction, setInvoiceAction] = useState<{ invoice: any; type: 'paid' | 'void' | 'refund' } | null>(null)
+  const [invoiceReason, setInvoiceReason] = useState('')
+  const [invoiceBusy, setInvoiceBusy] = useState(false)
+  const [invoiceStatus, setInvoiceStatus] = useState('')
+  const [invoicePaymentStatus, setInvoicePaymentStatus] = useState('')
+  const loadInvoices = useCallback(async () => {
+    const query = new URLSearchParams({ tenantId: business.id, take: '12' })
+    if (invoiceStatus) query.set('status', invoiceStatus)
+    if (invoicePaymentStatus) query.set('paymentStatus', invoicePaymentStatus)
+    try { setInvoices(await api<any[]>(`/platform/invoices?${query.toString()}`)) } catch { setInvoices([]) }
+  }, [business.id, invoiceStatus, invoicePaymentStatus])
+  useEffect(() => { void loadInvoices() }, [loadInvoices])
+  const runInvoiceAction = async () => {
+    if (!invoiceAction || invoiceReason.trim().length < 10 || invoiceBusy) return
+    setInvoiceBusy(true)
+    const path = invoiceAction.type === 'paid' ? 'mark-paid' : invoiceAction.type
+    const saved = await act(() => api(`/platform/invoices/${invoiceAction.invoice.id}/${path}`, { method: 'POST', body: JSON.stringify({ reason: invoiceReason.trim() }) }),
+      invoiceAction.type === 'paid' ? 'Fatura ödendi olarak işaretlendi.' : invoiceAction.type === 'void' ? 'Fatura iptal edildi.' : 'Ödeme iade edildi.')
+    setInvoiceBusy(false)
+    if (saved) { setInvoiceAction(null); setInvoiceReason(''); await loadInvoices() }
+  }
+  const invoiceStatusLabel = (status: string) => status === 'Paid' ? 'Ödendi' : status === 'Void' ? 'İptal' : status === 'Open' ? 'Açık' : status === 'Draft' ? 'Taslak' : status === 'Uncollectible' ? 'Tahsil edilemedi' : status
   const saveSubscription = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (busy) return
@@ -349,6 +372,37 @@ export function BusinessManageModal({ business, plans, close, act, onSaved }: { 
         </div>
         {statusReason.trim().length > 0 && statusReason.trim().length < 10 && <small className="field-hint">Gerekçe en az 10 karakter olmalı.</small>}
       </div>
+      <section className="business-invoices">
+        <div className="business-invoices-head">
+          <div className="template-form-head"><b>Faturalar</b><small>Son 12 fatura · manuel işlemler denetim kaydına yazılır.</small></div>
+          <div className="business-invoice-filters">
+            <select value={invoiceStatus} onChange={e => setInvoiceStatus(e.target.value)} aria-label="Fatura durumu"><option value="">Tüm fatura durumları</option><option value="Open">Açık</option><option value="Paid">Ödendi</option><option value="Void">İptal</option><option value="Draft">Taslak</option><option value="Uncollectible">Tahsil edilemedi</option></select>
+            <select value={invoicePaymentStatus} onChange={e => setInvoicePaymentStatus(e.target.value)} aria-label="Ödeme durumu"><option value="">Tüm ödeme durumları</option><option value="Pending">Ödeme bekliyor</option><option value="Succeeded">Ödeme başarılı</option><option value="Failed">Ödeme başarısız</option><option value="Refunded">İade edildi</option></select>
+          </div>
+        </div>
+        {invoices.length ? <div className="business-invoice-list">{invoices.map(invoice => <div className={`business-invoice-row invoice-${String(invoice.status).toLowerCase()}`} key={invoice.id}>
+          <div className="business-invoice-copy">
+            <b>{invoice.number}</b>
+            <small>{invoice.planName || invoice.planCode} · {date(invoice.issuedAt)} · son ödeme {dateOnly(invoice.dueAt)}</small>
+            <small>Ödeme: {invoice.paymentStatus || 'kayıt yok'}{invoice.paidAt ? ` · ${date(invoice.paidAt)}` : ''}</small>
+          </div>
+          <span className="business-invoice-amount">{money(invoice.amount)}</span>
+          <span className={`invoice-status ${invoice.status === 'Paid' ? 'paid' : invoice.status === 'Void' ? 'void' : 'open'}`}>{invoiceStatusLabel(invoice.status)}</span>
+          <div className="business-invoice-actions">
+            {invoice.status !== 'Paid' && invoice.status !== 'Void' && <button type="button" className="button button-light button-small" onClick={() => { setInvoiceAction({ invoice, type: 'paid' }); setInvoiceReason('') }}>Ödendi işaretle</button>}
+            {invoice.status !== 'Paid' && invoice.status !== 'Void' && <button type="button" className="button button-light button-small" onClick={() => { setInvoiceAction({ invoice, type: 'void' }); setInvoiceReason('') }}>İptal</button>}
+            {invoice.status === 'Paid' && <button type="button" className="button button-light button-small" onClick={() => { setInvoiceAction({ invoice, type: 'refund' }); setInvoiceReason('') }}>İade</button>}
+          </div>
+        </div>)}</div> : <div className="report-empty-note">Bu işletme için fatura kaydı yok.</div>}
+        {invoiceAction && <div className="business-invoice-confirm">
+          <b>{invoiceAction.type === 'paid' ? 'Faturayı ödendi işaretle' : invoiceAction.type === 'void' ? 'Faturayı iptal et' : 'Ödemeyi iade et'} · {invoiceAction.invoice.number}</b>
+          <label>Gerekçe<input value={invoiceReason} onChange={e => setInvoiceReason(e.target.value)} minLength={10} maxLength={500} placeholder="En az 10 karakter" /></label>
+          <div className="business-invoice-confirm-actions">
+            <button type="button" className="button button-light button-small" onClick={() => setInvoiceAction(null)}>Vazgeç</button>
+            <button type="button" className="button button-primary button-small" disabled={invoiceBusy || invoiceReason.trim().length < 10} onClick={() => void runInvoiceAction()}>{invoiceBusy ? 'İşleniyor…' : 'Onayla'}</button>
+          </div>
+        </div>}
+      </section>
       {formError && <div className="form-error" role="alert">{formError}</div>}
     </div>
   </Modal>
@@ -408,6 +462,13 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
   }, [selected, loadUsers])
 
   const openBusiness = (business: any) => {
+    if (selected?.id === business.id) {
+      setSelected(null)
+      setUsers([])
+      setUserError('')
+      setModal('')
+      return
+    }
     setSelected(business)
     setUsers([])
     setUserError('')
