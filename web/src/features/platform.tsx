@@ -503,6 +503,7 @@ export function AnnouncementManagerModal({ close, act, businesses }: { close: ()
   const [error, setError] = useState('')
   const [level, setLevel] = useState('Info')
   const [tenantId, setTenantId] = useState('')
+  const [duration, setDuration] = useState(0)
   const [pendingDelete, setPendingDelete] = useState('')
   const load = useCallback(async () => {
     setLoading(true); setError('')
@@ -514,16 +515,21 @@ export function AnnouncementManagerModal({ close, act, businesses }: { close: ()
   const create = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
+    const startRaw = String(form.get('startsAt') || '')
+    const startsAt = startRaw ? new Date(startRaw) : new Date()
+    const endRaw = String(form.get('endsAt') || '')
+    const endsAt = duration > 0 ? new Date(startsAt.getTime() + duration * 1000) : (endRaw ? new Date(endRaw) : null)
+    if (endsAt && endsAt <= startsAt) { setError('Bitiş zamanı başlangıçtan sonra olmalı. Kısa bir süre seçin veya bitiş saatini düzeltin.'); return }
     const saved = await act(() => api('/platform/announcements', json({
       title: form.get('title'),
       body: form.get('body'),
       level,
       tenantId: tenantId || null,
-      startsAt: form.get('startsAt') ? new Date(`${form.get('startsAt')}T09:00:00`).toISOString() : null,
-      endsAt: form.get('endsAt') ? new Date(`${form.get('endsAt')}T23:59:59`).toISOString() : null,
+      startsAt: startsAt.toISOString(),
+      endsAt: endsAt ? endsAt.toISOString() : null,
       isActive: true
     })), 'Duyuru yayınlandı.')
-    if (saved) { event.currentTarget.reset(); setLevel('Info'); setTenantId(''); await load() }
+    if (saved) { event.currentTarget.reset(); setLevel('Info'); setTenantId(''); setDuration(0); await load() }
   }
   const toggle = async (row: any) => {
     if (await act(() => api(`/platform/announcements/${row.id}`, {
@@ -545,7 +551,7 @@ export function AnnouncementManagerModal({ close, act, businesses }: { close: ()
           <div className="announcement-admin-copy">
             <b>{row.title}</b>
             <small>{row.body}</small>
-            <small>{row.tenantName || 'Tüm işletmeler'} · {dateOnly(row.startsAt)}{row.endsAt ? ` – ${dateOnly(row.endsAt)}` : ' – süresiz'} · {row.isActive ? 'yayında' : 'kapalı'}</small>
+            <small>{row.tenantName || 'Tüm işletmeler'} · {date(row.startsAt)}{row.endsAt ? ` – ${date(row.endsAt)}` : ' – süresiz'} · {row.isActive ? 'yayında' : 'kapalı'}</small>
           </div>
           <div className="announcement-admin-actions">
             <button type="button" className="button button-light button-small" onClick={() => void toggle(row)}>{row.isActive ? 'Kapat' : 'Yayınla'}</button>
@@ -561,10 +567,18 @@ export function AnnouncementManagerModal({ close, act, businesses }: { close: ()
           <label className="span-two">Duyuru metni<textarea name="body" rows={3} required maxLength={1000} placeholder="12 Aralık 02:00–04:00 arasında kısa kesintiler olabilir." /></label>
           <label>Düzey<select value={level} onChange={e => setLevel(e.target.value)}><option value="Info">Bilgi</option><option value="Warning">Uyarı</option><option value="Critical">Kritik</option></select></label>
           <label>Hedef<select value={tenantId} onChange={e => setTenantId(e.target.value)}><option value="">Tüm işletmeler</option>{businesses.map(business => <option key={business.id} value={business.id}>{business.name}</option>)}</select></label>
-          <label>Başlangıç<input name="startsAt" type="date" /></label>
-          <label>Bitiş<input name="endsAt" type="date" /></label>
+          <label>Başlangıç<input name="startsAt" type="datetime-local" /></label>
+          <label>Bitiş<input name="endsAt" type="datetime-local" disabled={duration > 0} /></label>
+          <div className="span-two announcement-duration">
+            <span className="field-label">Hızlı süre</span>
+            <div className="announcement-duration-chips">
+              <button type="button" className={`preset-chip ${duration === 0 ? 'selected' : ''}`} onClick={() => setDuration(0)}>Süre yok</button>
+              {[['5 sn', 5], ['10 sn', 10], ['15 sn', 15], ['30 sn', 30], ['1 dk', 60], ['5 dk', 300], ['10 dk', 600], ['15 dk', 900], ['30 dk', 1800]].map(([label, seconds]) => <button type="button" key={label} className={`preset-chip ${duration === seconds ? 'selected' : ''}`} onClick={() => setDuration(Number(seconds))}>{label}</button>)}
+            </div>
+            <small className="field-hint">{duration > 0 ? `Bitiş, başlangıç + ${duration < 60 ? `${duration} saniye` : `${duration / 60} dakika`} olarak hesaplanır.` : 'Süre seçmezseniz bitişi kendiniz girin; boş bırakılırsa duyuru süresiz kalır.'}</small>
+          </div>
         </div>
-        <div className="template-form-actions"><small>Tarih boş bırakılırsa duyuru hemen başlar ve süresiz kalır.</small><button className="button button-primary">Duyuruyu yayınla</button></div>
+        <div className="template-form-actions"><small>Başlangıç boş bırakılırsa duyuru hemen başlar. Kısa süreler işletme ekranına bir sonraki yenilemede düşer.</small><button className="button button-primary">Duyuruyu yayınla</button></div>
       </form>
     </div>
   </Modal>

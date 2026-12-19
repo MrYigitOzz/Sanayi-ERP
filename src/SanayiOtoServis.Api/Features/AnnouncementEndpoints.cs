@@ -110,7 +110,7 @@ public static class AnnouncementEndpoints
         if (string.IsNullOrWhiteSpace(request.Body) || request.Body.Trim().Length > 1000) return "Duyuru metni 1–1000 karakter olmalıdır.";
         if (request.Level is not null && !Levels.Contains(request.Level, StringComparer.OrdinalIgnoreCase)) return "Düzey Info, Warning veya Critical olmalı.";
         if (request.TenantId is Guid tenantId && !await db.Businesses.AnyAsync(x => x.Id == tenantId)) return "Hedef işletme bulunamadı.";
-        if (request.EndsAt is DateTimeOffset end && request.StartsAt is DateTimeOffset start && end <= start) return "Bitiş tarihi başlangıçtan sonra olmalı.";
+        if (request.EndsAt is DateTimeOffset end && end <= (request.StartsAt ?? DateTimeOffset.UtcNow)) return "Bitiş zamanı başlangıçtan sonra olmalı.";
         return null;
     }
 

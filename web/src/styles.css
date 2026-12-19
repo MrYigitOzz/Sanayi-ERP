@@ -2127,3 +2127,9 @@ button.maintenance-row:hover{background:#fbfcfd}
 :root[data-theme="dark"] .announcement-admin-row{border-color:#2c3943}
 :root[data-theme="dark"] .announcement-admin-copy b{color:#e0e7eb}
 :root[data-theme="dark"] .announcement-form{border-color:#2d3a44}
+
+/* Announcement duration picker and live countdown. */
+.announcement-duration{display:flex;flex-direction:column;gap:6px}
+.announcement-duration-chips{display:flex;flex-wrap:wrap;gap:5px}
+.announcement-duration-chips .preset-chip{height:29px;padding:0 9px;font-size:9px}
+.announcement-remaining{font-style:normal;font-weight:500;opacity:.8;font-size:9px}
