@@ -1979,3 +1979,21 @@ button.maintenance-row:hover{background:#fbfcfd}
 .row-menu-title small{font-size:8px;color:#98a2ab}
 :root[data-theme="dark"] .row-menu-title{border-color:#2c3943}
 :root[data-theme="dark"] .row-menu-title b{color:#e0e7eb}
+
+/* Platform business lifecycle. */
+.platform-lifecycle-chip{display:inline-flex;align-items:center;padding:4px 8px;border-radius:9px;font-size:8px;font-weight:700;background:#f0f2f5;color:#7f8993}
+.lifecycle-active{background:#eaf7ef;color:#22855b}
+.lifecycle-suspended{background:#fff6e5;color:#b58127}
+.lifecycle-closed{background:#fff0f0;color:#be6565}
+.business-manage-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.business-manage-head>div{display:flex;flex-direction:column;gap:3px}
+.business-manage-head b{font-size:13px;color:#394651}
+.business-manage-head small{font-size:9px;color:#929da7}
+.business-manage-form,.business-lifecycle{border:1px solid #e9edf0;border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:11px;background:#fcfdfd}
+.business-lifecycle label{display:flex;flex-direction:column;gap:5px;font-size:10px;font-weight:600;color:#53616d}
+.business-lifecycle input{height:34px;border:1px solid #e0e6ea;border-radius:7px;padding:0 9px;font-size:11px;color:#394751;background:#fff;outline:none}
+.business-lifecycle-actions{display:flex;gap:7px;flex-wrap:wrap}
+:root[data-theme="dark"] .business-manage-form,:root[data-theme="dark"] .business-lifecycle{background:#1b2630;border-color:#2b3742}
+:root[data-theme="dark"] .business-manage-head b{color:#e0e7eb}
+:root[data-theme="dark"] .business-lifecycle label{color:#b7c3cb}
+:root[data-theme="dark"] .business-lifecycle input{background:#121a21;border-color:#42515d;color:#eef3f6}

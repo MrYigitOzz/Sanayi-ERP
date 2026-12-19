@@ -134,6 +134,7 @@ public static class PlatformEndpoints
                     business.AddressLine,
                     business.Phone,
                     business.CreatedAt,
+                    business.Status,
                     ownerName = owner?.DisplayName,
                     ownerEmail = owner?.Email,
                     userCount = memberships.Count(x => x.TenantId == business.Id),
@@ -234,6 +235,75 @@ public static class PlatformEndpoints
                 password,
                 message = "İşletme oluşturuldu. Bu parolayı işletme sahibine güvenli bir kanaldan iletin; gerektiğinde panelden yeniden görüntüleyebilirsiniz."
             });
+        });
+
+        // Platform-side subscription editing: plan, cycle, period price and trial end.
+        platform.MapPut("/businesses/{businessId:guid}/subscription", async (Guid businessId, PlatformSubscriptionRequest request, AppDbContext db, ClaimsPrincipal actor) =>
+        {
+            var business = await db.Businesses.SingleOrDefaultAsync(x => x.Id == businessId);
+            if (business is null) return Results.NotFound();
+            var subscription = await db.Subscriptions.IgnoreQueryFilters().Where(x => x.TenantId == businessId).OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
+            if (subscription is null) return Results.Conflict(new { message = "Bu işletmenin aboneliği yok." });
+            var plan = SubscriptionPlans.Find(request.PlanCode);
+            if (plan is null) return Results.BadRequest(new { message = "Geçerli bir plan seçin." });
+            var cycle = SubscriptionPlans.NormalizeCycle(request.BillingCycle);
+            if (request.PeriodPrice is < 0) return Results.BadRequest(new { message = "Dönem ücreti negatif olamaz." });
+            if (request.TrialEndsAt is DateTimeOffset trial && (trial < DateTimeOffset.UtcNow.AddDays(-1) || trial > DateTimeOffset.UtcNow.AddYears(2)))
+                return Results.BadRequest(new { message = "Deneme bitişi geçmişte veya 2 yıldan ileri olamaz." });
+            if ((request.Reason?.Trim().Length ?? 0) > 500) return Results.BadRequest(new { message = "Gerekçe en fazla 500 karakter olabilir." });
+            var basePrice = SubscriptionPlans.PriceFor(plan.Code, cycle);
+            var before = $"{subscription.PlanCode} · {subscription.BillingCycle} · liste {subscription.BaseMonthlyPrice:N2} · ücret {subscription.MonthlyPrice:N2} · deneme {subscription.TrialEndsAt:dd.MM.yyyy}";
+            subscription.PlanCode = plan.Code;
+            subscription.BillingCycle = cycle;
+            subscription.BaseMonthlyPrice = basePrice;
+            subscription.MonthlyPrice = request.PeriodPrice ?? basePrice;
+            if (request.TrialEndsAt is DateTimeOffset trialEnd) subscription.TrialEndsAt = trialEnd;
+            subscription.PendingPlanCode = null;
+            subscription.PendingBillingCycle = null;
+            subscription.PendingEffectiveOn = null;
+            subscription.PendingBaseMonthlyPrice = null;
+            subscription.PendingMonthlyPrice = null;
+            if (subscription.Status == SubscriptionStatus.Trial && subscription.TrialEndsAt <= DateTimeOffset.UtcNow)
+                subscription.Status = SubscriptionStatus.Active;
+            db.AuditEvents.Add(new AuditEvent
+            {
+                TenantId = businessId, UserId = UserId(actor), EntityType = "Subscription", EntityId = subscription.Id,
+                FieldName = "PlatformUpdate", BeforeValue = before,
+                AfterValue = $"{subscription.PlanCode} · {subscription.BillingCycle} · liste {subscription.BaseMonthlyPrice:N2} · ücret {subscription.MonthlyPrice:N2} · deneme {subscription.TrialEndsAt:dd.MM.yyyy}",
+                Reason = string.IsNullOrWhiteSpace(request.Reason) ? "Platform sahibi aboneliği güncelledi." : request.Reason.Trim()
+            });
+            await db.SaveChangesAsync();
+            return Results.Ok(new { subscription.Id, subscription.PlanCode, planName = PlanName(subscription.PlanCode), subscription.BillingCycle, subscription.BaseMonthlyPrice, subscription.MonthlyPrice, subscription.TrialEndsAt, status = subscription.Status.ToString() });
+        });
+
+        // Lifecycle: Suspended keeps the app readable, Closed blocks access entirely.
+        platform.MapPost("/businesses/{businessId:guid}/status", async (Guid businessId, PlatformBusinessStatusRequest request, AppDbContext db, ClaimsPrincipal actor) =>
+        {
+            var status = request.Status?.Trim();
+            if (status is not ("Active" or "Suspended" or "Closed"))
+                return Results.BadRequest(new { message = "Durum Active, Suspended veya Closed olmalı." });
+            var reason = request.Reason?.Trim();
+            if (reason is not { Length: >= 10 and <= 500 })
+                return Results.BadRequest(new { message = "İşlem gerekçesi 10–500 karakter olmalıdır." });
+            var business = await db.Businesses.SingleOrDefaultAsync(x => x.Id == businessId);
+            if (business is null) return Results.NotFound();
+            var before = business.Status;
+            business.Status = status;
+            var subscription = await db.Subscriptions.IgnoreQueryFilters().Where(x => x.TenantId == businessId).OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
+            if (subscription is not null)
+            {
+                if (status == "Closed" && subscription.Status != SubscriptionStatus.Cancelled)
+                    subscription.Status = SubscriptionStatus.Cancelled;
+                else if (status == "Active" && subscription.Status == SubscriptionStatus.Cancelled)
+                    subscription.Status = subscription.TrialEndsAt > DateTimeOffset.UtcNow ? SubscriptionStatus.Trial : SubscriptionStatus.Active;
+            }
+            db.AuditEvents.Add(new AuditEvent
+            {
+                TenantId = businessId, UserId = UserId(actor), EntityType = "Business", EntityId = businessId,
+                FieldName = "Status", BeforeValue = before, AfterValue = status, Reason = reason
+            });
+            await db.SaveChangesAsync();
+            return Results.Ok(new { business.Id, business.Status, subscriptionStatus = subscription?.Status.ToString() });
         });
 
         platform.MapGet("/businesses/{businessId:guid}/users", async (Guid businessId, AppDbContext db, PasswordVaultService vault) =>
@@ -498,6 +568,8 @@ public static class PlatformEndpoints
 public sealed record AuditRowDto(Guid Id, Guid? TenantId, string? TenantName, Guid? UserId, string? UserName, string EntityType, Guid EntityId, string FieldName, string? BeforeValue, string? AfterValue, string Reason, DateTimeOffset ChangedAt);
 public sealed record PasswordActionRequest(string? Reason);
 public sealed record ServicePlanRequest(string? Name, decimal MonthlyPrice, decimal YearlyPrice, string? Description, List<string>? Features, int? MaxUsers, bool IsActive);
+public sealed record PlatformSubscriptionRequest(string? PlanCode, string? BillingCycle, decimal? PeriodPrice, DateTimeOffset? TrialEndsAt, string? Reason);
+public sealed record PlatformBusinessStatusRequest(string? Status, string? Reason);
 
 public sealed record PlatformBusinessRequest(
     string? Name,

@@ -270,6 +270,26 @@ app.Use(async (context, next) =>
                 await context.Response.WriteAsJsonAsync(new { message = "İşletme üyeliğiniz kaldırılmış veya devre dışı bırakılmış." }, context.RequestAborted);
                 return;
             }
+
+            // Platform lifecycle: a suspended business stays readable but cannot write;
+            // a closed business cannot use the app at all. Auth endpoints (logout, MFA,
+            // password) stay reachable so the user can always sign out.
+            var businessStatus = await db.Businesses.AsNoTracking().Where(x => x.Id == activeTenant).Select(x => x.Status).SingleOrDefaultAsync(context.RequestAborted);
+            var isAuthPath = context.Request.Path.StartsWithSegments("/api/v1/auth");
+            var isReadRequest = HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method) || HttpMethods.IsOptions(context.Request.Method);
+            if (!isAuthPath && businessStatus == "Closed")
+            {
+                await context.SignOutAsync("app-cookie");
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await context.Response.WriteAsJsonAsync(new { message = "İşletme hesabı kapatıldı. Platform yöneticisiyle iletişime geçin." }, context.RequestAborted);
+                return;
+            }
+            if (!isAuthPath && !isReadRequest && businessStatus == "Suspended")
+            {
+                context.Response.StatusCode = StatusCodes.Status423Locked;
+                await context.Response.WriteAsJsonAsync(new { message = "İşletme hesabı askıya alındı; şu anda yalnızca görüntüleme yapılabilir." }, context.RequestAborted);
+                return;
+            }
         }
     }
     await next();

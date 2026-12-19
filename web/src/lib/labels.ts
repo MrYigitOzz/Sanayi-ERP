@@ -38,7 +38,7 @@ export const appointmentWeekdays = [{ value: 1, label: 'Pazartesi' }, { value: 2
 export const planFeatureLabels: Record<string, string> = {
   workOrders: 'İş emirleri', customers: 'Müşteri ve araçlar', inventory: 'Stok yönetimi', appointments: 'Randevular',
   finance: 'Gelir ve gider', team: 'Ekip yönetimi', portal: 'Araç sahibi portalı', reports: 'Gelişmiş raporlar',
-  multiBranch: 'Çoklu şube', prioritySupport: 'Öncelikli destek',
+  multiBranch: 'Çoklu şube (yakında)', prioritySupport: 'Öncelikli destek (yakında)',
 }
 export const roleLabels: Record<string, string> = { Owner: 'İşletme sahibi', Manager: 'Yönetici', Advisor: 'Servis danışmanı', Technician: 'Teknisyen', Accountant: 'Muhasebe' }
 export const jobTitleLabels: Record<string, string> = { Intern: 'Stajyer', Apprentice: 'Çırak', Journeyman: 'Kalfa', Mechanic: 'Oto mekanik ustası', AutoElectrician: 'Oto elektrik ustası', BodyTechnician: 'Kaporta ustası', Painter: 'Boya ustası', TireTechnician: 'Lastik / ön düzen ustası', DiagnosticTechnician: 'Diagnostik ustası', PartsWarehouse: 'Depo / yedek parça sorumlusu', ServiceAdvisor: 'Servis danışmanı', ServiceManager: 'Servis yöneticisi', Accountant: 'Muhasebe personeli' }

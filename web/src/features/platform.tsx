@@ -12,7 +12,7 @@ export type PlatformPlan = { code: string; name: string; monthlyPrice: number; y
 export const fallbackPlatformPlans: PlatformPlan[] = [
   { code: 'starter', name: 'Başlangıç', monthlyPrice: 1490, yearlyPrice: 14900, description: 'Tek servis, iş emri ve müşteri yönetimi.', features: ['workOrders', 'customers'], maxUsers: 1 },
   { code: 'professional', name: 'Profesyonel', monthlyPrice: 2990, yearlyPrice: 29900, description: 'Ekip, stok, randevu, finans ve araç sahibi portalı.', features: ['workOrders', 'customers', 'inventory', 'appointments', 'finance', 'team', 'portal'], maxUsers: 10 },
-  { code: 'enterprise', name: 'Kurumsal', monthlyPrice: 5990, yearlyPrice: 59900, description: 'Çoklu şube, gelişmiş raporlar ve öncelikli destek.', features: ['workOrders', 'customers', 'inventory', 'appointments', 'finance', 'team', 'portal', 'reports', 'multiBranch', 'prioritySupport'], maxUsers: null },
+  { code: 'enterprise', name: 'Kurumsal', monthlyPrice: 5990, yearlyPrice: 59900, description: 'Gelişmiş raporlar; çoklu şube ve öncelikli destek yakında.', features: ['workOrders', 'customers', 'inventory', 'appointments', 'finance', 'team', 'portal', 'reports', 'multiBranch', 'prioritySupport'], maxUsers: null },
 ]
 
 export function CreateBusinessModal({ close, plans, onCreate }: { close: () => void; plans: PlatformPlan[]; onCreate: (payload: any) => Promise<boolean> }) {
@@ -289,6 +289,71 @@ export function PlanEditorModal({ close, act }: { close: () => void; act: Act })
   </Modal>
 }
 
+export function BusinessManageModal({ business, plans, close, act, onSaved }: { business: any; plans: PlatformPlan[]; close: () => void; act: Act; onSaved: () => Promise<void> | void }) {
+  const subscription = business.subscription
+  const [busy, setBusy] = useState(false)
+  const [statusReason, setStatusReason] = useState('')
+  const [formError, setFormError] = useState('')
+  const saveSubscription = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (busy) return
+    const form = new FormData(event.currentTarget)
+    setFormError(''); setBusy(true)
+    const saved = await act(() => api(`/platform/businesses/${business.id}/subscription`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        planCode: form.get('planCode'),
+        billingCycle: form.get('billingCycle'),
+        periodPrice: String(form.get('periodPrice') || '') === '' ? null : Number(form.get('periodPrice')),
+        trialEndsAt: form.get('trialEndsAt') ? new Date(`${form.get('trialEndsAt')}T12:00:00`).toISOString() : null,
+        reason: form.get('reason')
+      })
+    }), 'Abonelik güncellendi.')
+    setBusy(false)
+    if (saved) { await onSaved(); close() }
+  }
+  const setStatus = async (status: 'Active' | 'Suspended' | 'Closed') => {
+    if (busy || statusReason.trim().length < 10) return
+    setFormError(''); setBusy(true)
+    const saved = await act(() => api(`/platform/businesses/${business.id}/status`, {
+      method: 'POST', body: JSON.stringify({ status, reason: statusReason.trim() })
+    }), status === 'Active' ? 'İşletme yeniden açıldı.' : status === 'Suspended' ? 'İşletme askıya alındı.' : 'İşletme kapatıldı.')
+    setBusy(false)
+    if (saved) { await onSaved(); close() }
+  }
+  const statusLabel = business.status === 'Suspended' ? 'Askıda' : business.status === 'Closed' ? 'Kapalı' : 'Aktif'
+  return <Modal title={`${business.name} · yönetim`} close={close} wide>
+    <div className="modal-form">
+      <div className="business-manage-head">
+        <div><b>{business.name}</b><small>{business.slug} · {business.ownerEmail || 'sahip atanmadı'}</small></div>
+        <span className={`platform-lifecycle-chip lifecycle-${String(business.status || 'Active').toLowerCase()}`}>{statusLabel}</span>
+      </div>
+      {subscription ? <form className="business-manage-form" onSubmit={e => void saveSubscription(e)}>
+        <div className="template-form-head"><b>Plan ve ücret</b><small>Değişiklik anında geçerli olur; mevcut dönem faturası değişmez.</small></div>
+        <div className="form-grid">
+          <label>Plan<select name="planCode" defaultValue={subscription.planCode}>{plans.map(plan => <option key={plan.code} value={plan.code}>{plan.name}</option>)}</select></label>
+          <label>Fatura dönemi<select name="billingCycle" defaultValue={subscription.billingCycle}><option value="Monthly">Aylık</option><option value="Yearly">Yıllık</option></select></label>
+          <label>Dönem ücreti (₺)<input name="periodPrice" type="number" min="0" step="0.01" defaultValue={subscription.periodPrice ?? subscription.monthlyPrice} /><small>Liste fiyatından düşük girerseniz özel indirim uygulanır.</small></label>
+          <label>Deneme bitişi<input name="trialEndsAt" type="date" defaultValue={String(subscription.trialEndsAt || '').slice(0, 10)} /></label>
+          <label className="span-two">Gerekçe<input name="reason" maxLength={500} placeholder="Örn. yıllık pakete geçiş talebi" /></label>
+        </div>
+        <div className="template-form-actions"><small>Mevcut: {subscription.planName} · {money(subscription.periodPrice ?? subscription.monthlyPrice)} / {subscription.billingCycle === 'Yearly' ? 'yıl' : 'ay'} · {subscription.status}</small><button className="button button-primary button-small" disabled={busy}>Aboneliği kaydet</button></div>
+      </form> : <div className="inline-note"><span>i</span>Bu işletmenin abonelik kaydı yok.</div>}
+      <div className="business-lifecycle">
+        <div className="template-form-head"><b>İşletme durumu</b><small>Askıda: yalnızca görüntüleme yapılabilir. Kapalı: uygulamaya erişim olmaz ve abonelik iptal edilir.</small></div>
+        <label>İşlem gerekçesi<input value={statusReason} onChange={e => setStatusReason(e.target.value)} minLength={10} maxLength={500} placeholder="Örn. ödeme gecikmesi nedeniyle geçici askı" /></label>
+        <div className="business-lifecycle-actions">
+          <button type="button" className="button button-light button-small" disabled={busy || business.status === 'Active' || statusReason.trim().length < 10} onClick={() => void setStatus('Active')}>Yeniden aç</button>
+          <button type="button" className="button button-light button-small" disabled={busy || business.status === 'Suspended' || statusReason.trim().length < 10} onClick={() => void setStatus('Suspended')}>Askıya al</button>
+          <button type="button" className="button button-danger-small" disabled={busy || business.status === 'Closed' || statusReason.trim().length < 10} onClick={() => void setStatus('Closed')}>Kapat</button>
+        </div>
+        {statusReason.trim().length > 0 && statusReason.trim().length < 10 && <small className="field-hint">Gerekçe en az 10 karakter olmalı.</small>}
+      </div>
+      {formError && <div className="form-error" role="alert">{formError}</div>}
+    </div>
+  </Modal>
+}
+
 export function PlatformPage({ act, session }: { act: Act; session: Session }) {
   const [businesses, setBusinesses] = useState<any[]>([])
   const [plans, setPlans] = useState<PlatformPlan[]>(fallbackPlatformPlans)
@@ -303,6 +368,7 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null)
   const [busy, setBusy] = useState(false)
   const [auditOpen, setAuditOpen] = useState(false)
+  const [manageBusiness, setManageBusiness] = useState<any>(null)
   const [menu, setMenu] = useState<{ user: any; right: number; top: number; bottom: number; openUp: boolean } | null>(null)
   const openRowMenu = (event: MouseEvent<HTMLButtonElement>, user: any) => {
     const rect = event.currentTarget.getBoundingClientRect()
@@ -405,13 +471,14 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
           {businesses.map(business => <button type="button" key={business.id} className={`platform-business-row${selected?.id === business.id ? ' selected' : ''}`} onClick={() => openBusiness(business)}>
             <span className="platform-business-avatar">{business.name.slice(0, 1).toUpperCase()}</span>
             <span className="platform-business-copy"><b>{business.name}</b><small>{business.ownerName || 'Sahip atanmadı'} · {business.ownerEmail || '—'}</small><small>{business.city}{business.district ? ` / ${business.district}` : ''} · {business.userCount} kullanıcı</small><small>{business.subscription?.planName || 'Plan seçilmedi'} · {money(business.subscription?.periodPrice ?? business.subscription?.monthlyPrice)}/{cycleUnit(business.subscription?.billingCycle)}{business.subscription?.baseMonthlyPrice > business.subscription?.monthlyPrice ? ` · liste ${money(business.subscription.baseMonthlyPrice)}` : ''}</small></span>
-            <span className={`platform-subscription ${String(business.subscription?.status || '').toLowerCase()}`}>{business.subscription?.status === 'Active' ? 'Aktif' : business.subscription?.status === 'Trial' ? 'Deneme' : business.subscription?.status === 'ReadOnly' ? 'Salt okunur' : 'Abonelik yok'}</span>
+            <span className={`platform-subscription ${String(business.subscription?.status || '').toLowerCase()}`}>{business.subscription?.status === 'Active' ? 'Aktif' : business.subscription?.status === 'Trial' ? 'Deneme' : business.subscription?.status === 'ReadOnly' ? 'Salt okunur' : business.subscription?.status === 'Cancelled' ? 'İptal' : 'Abonelik yok'}</span>
+            {business.status && business.status !== 'Active' && <span className={`platform-lifecycle-chip lifecycle-${business.status.toLowerCase()}`}>{business.status === 'Suspended' ? 'Askıda' : 'Kapalı'}</span>}
           </button>)}
         </div> : <Empty title="Henüz işletme yok" body="İlk servis hesabını oluşturarak platformu kullanmaya başlayın." />}
       </section>
       <section className="panel platform-users">
         {!selected ? <Empty title="Bir işletme seçin" body="Kullanıcıları, parola işlemlerini ve destek girişini görmek için soldaki listeden bir işletme seçin." /> : <>
-          <div className="panel-head"><div><h2>{selected.name} <span className="count-pill">{users.length}</span></h2><p>{selected.ownerEmail || 'Sahip e-postası yok'} · {selected.slug}</p></div><button className="button button-primary button-small" onClick={() => { setCredential(null); setModal('user') }}>＋ Kullanıcı ekle</button></div>
+          <div className="panel-head"><div><h2>{selected.name} <span className="count-pill">{users.length}</span></h2><p>{selected.ownerEmail || 'Sahip e-postası yok'} · {selected.slug}</p></div><div className="panel-head-actions"><button className="button button-light button-small" onClick={() => setManageBusiness(selected)}>İşletmeyi yönet</button><button className="button button-primary button-small" onClick={() => { setCredential(null); setModal('user') }}>＋ Kullanıcı ekle</button></div></div>
           <div className="platform-security-note"><span>⌘</span><p>Parola görüntüleme varsayılan olarak kapalıdır; gerektiğinde sıfırlama akışını kullanın. MFA sıfırlama ve destek girişi dahil tüm kritik işlemler denetim kaydına yazılır. Destek girişi işletme sahibinin hesabına erişir; işiniz bitince çıkış yapın.</p></div>
           {userError && <div className="form-error" role="alert">{userError}</div>}
           {usersLoading ? <div className="platform-loading">Kullanıcılar yükleniyor…</div> : users.length ? <div className="table-scroll"><table className="responsive-table platform-users-table"><thead><tr><th>KULLANICI</th><th>YETKİ</th><th>MESLEK</th><th>PAROLA</th><th>İŞLEM</th></tr></thead><tbody>{users.map(user => <tr key={user.userId}>
@@ -457,6 +524,7 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
       {credential.password ? <><label>Geçici parola</label><code className="credential-password">{credential.password}</code><div className="credential-actions"><CopyButton value={credential.password} label="Parolayı kopyala" copiedLabel="Parola kopyalandı ✓" className="button button-primary" /><button type="button" className="button button-light" onClick={() => setModal('')}>Tamam</button></div></> : <><p>{credential.message}</p><div className="modal-actions"><button type="button" className="button button-light" onClick={() => setModal('')}>Kapat</button></div></>}
       <p className="credential-note">{credential.message}</p>
     </div></Modal>}
+    {manageBusiness && <BusinessManageModal business={manageBusiness} plans={plans} close={() => setManageBusiness(null)} act={act} onSaved={async () => { await loadBusinesses() }} />}
     {modal === 'plans' && <PlanEditorModal close={() => setModal('')} act={act} />}
     {menu && createPortal(<>
       <button type="button" className="row-menu-backdrop row-menu-backdrop-fixed" aria-label="Menüyü kapat" onClick={() => setMenu(null)} />

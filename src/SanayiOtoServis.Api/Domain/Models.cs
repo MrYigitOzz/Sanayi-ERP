@@ -37,6 +37,8 @@ public sealed class Business
     public bool AppointmentReminderEmail { get; set; } = true;
     public bool AppointmentReminderSms { get; set; } = true;
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    /// <summary>Platform lifecycle: Active, Suspended (read-only) or Closed (no access).</summary>
+    public string Status { get; set; } = "Active";
 }
 
 public sealed class UserAccount
