@@ -2026,3 +2026,27 @@ button.maintenance-row:hover{background:#fbfcfd}
 .business-invoice-filters{display:flex;gap:6px;flex-wrap:wrap}
 .business-invoice-filters select{height:30px;border:1px solid #e2e7eb;border-radius:7px;padding:0 8px;font-size:9px;color:#394751;background:#fff}
 :root[data-theme="dark"] .business-invoice-filters select{background:#121a21;border-color:#42515d;color:#eef3f6}
+
+/* Platform business filters and simplified management modal. */
+.business-filters{display:flex;flex-direction:column;gap:7px;padding:0 19px 12px}
+.business-filter-search{display:flex;align-items:center;gap:7px;height:34px;border:1px solid #e2e7eb;border-radius:8px;padding:0 10px;background:#fff;color:#8b96a1}
+.business-filter-search input{flex:1;border:0;outline:none;background:transparent;font-size:10px;color:#394751;min-width:0}
+.business-filter-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.business-filter-grid select{height:32px;border:1px solid #e2e7eb;border-radius:7px;padding:0 7px;font-size:9px;color:#394751;background:#fff;min-width:0}
+.business-manage{display:flex;flex-direction:column;gap:13px}
+.business-manage-chips{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.business-manage-tabs{align-self:flex-start;margin:0}
+.business-manage-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.business-manage-summary>div{display:flex;flex-direction:column;gap:2px;padding:9px 10px;border:1px solid #e9edf0;border-radius:8px;background:#fafcfc;min-width:0}
+.business-manage-summary small{font-size:8px;color:#8b96a0}
+.business-manage-summary b{font-size:11px;color:#394651;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.business-manage-actions{display:flex;justify-content:flex-end}
+@media(max-width:590px){.business-manage-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.business-filter-grid{grid-template-columns:1fr}}
+:root[data-theme="dark"] .business-filter-search,:root[data-theme="dark"] .business-filter-grid select{background:#121a21;border-color:#394752;color:#e1e8ec}
+:root[data-theme="dark"] .business-filter-search input{color:#e1e8ec}
+:root[data-theme="dark"] .business-manage-summary>div{background:#18232c;border-color:#2c3943}
+:root[data-theme="dark"] .business-manage-summary b{color:#dce6ec}
+
+/* Invoice filters share one row inside the billing tab. */
+.business-invoice-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;width:100%}
+.business-invoice-filters select{width:100%;min-width:0}

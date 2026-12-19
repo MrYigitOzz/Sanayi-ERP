@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { ClipboardList, CreditCard, Users } from 'lucide-react'
+import { ClipboardList, CreditCard, Search, Users } from 'lucide-react'
 import { API, api, json } from '../lib/api'
 import { cycleUnit, date, dateOnly, money } from '../lib/format'
 import { jobTitleLabels, planFeatureLabels, roleLabels } from '../lib/labels'
@@ -291,6 +291,7 @@ export function PlanEditorModal({ close, act }: { close: () => void; act: Act })
 
 export function BusinessManageModal({ business, plans, close, act, onSaved }: { business: any; plans: PlatformPlan[]; close: () => void; act: Act; onSaved: () => Promise<void> | void }) {
   const subscription = business.subscription
+  const [tab, setTab] = useState<'subscription' | 'lifecycle' | 'invoices'>('subscription')
   const [busy, setBusy] = useState(false)
   const [statusReason, setStatusReason] = useState('')
   const [formError, setFormError] = useState('')
@@ -307,16 +308,6 @@ export function BusinessManageModal({ business, plans, close, act, onSaved }: { 
     try { setInvoices(await api<any[]>(`/platform/invoices?${query.toString()}`)) } catch { setInvoices([]) }
   }, [business.id, invoiceStatus, invoicePaymentStatus])
   useEffect(() => { void loadInvoices() }, [loadInvoices])
-  const runInvoiceAction = async () => {
-    if (!invoiceAction || invoiceReason.trim().length < 10 || invoiceBusy) return
-    setInvoiceBusy(true)
-    const path = invoiceAction.type === 'paid' ? 'mark-paid' : invoiceAction.type
-    const saved = await act(() => api(`/platform/invoices/${invoiceAction.invoice.id}/${path}`, { method: 'POST', body: JSON.stringify({ reason: invoiceReason.trim() }) }),
-      invoiceAction.type === 'paid' ? 'Fatura ödendi olarak işaretlendi.' : invoiceAction.type === 'void' ? 'Fatura iptal edildi.' : 'Ödeme iade edildi.')
-    setInvoiceBusy(false)
-    if (saved) { setInvoiceAction(null); setInvoiceReason(''); await loadInvoices() }
-  }
-  const invoiceStatusLabel = (status: string) => status === 'Paid' ? 'Ödendi' : status === 'Void' ? 'İptal' : status === 'Open' ? 'Açık' : status === 'Draft' ? 'Taslak' : status === 'Uncollectible' ? 'Tahsil edilemedi' : status
   const saveSubscription = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (busy) return
@@ -344,41 +335,72 @@ export function BusinessManageModal({ business, plans, close, act, onSaved }: { 
     setBusy(false)
     if (saved) { await onSaved(); close() }
   }
+  const runInvoiceAction = async () => {
+    if (!invoiceAction || invoiceReason.trim().length < 10 || invoiceBusy) return
+    setInvoiceBusy(true)
+    const path = invoiceAction.type === 'paid' ? 'mark-paid' : invoiceAction.type
+    const saved = await act(() => api(`/platform/invoices/${invoiceAction.invoice.id}/${path}`, {
+      method: 'POST', body: JSON.stringify({ reason: invoiceReason.trim() })
+    }), invoiceAction.type === 'paid' ? 'Fatura ödendi olarak işaretlendi.' : invoiceAction.type === 'void' ? 'Fatura iptal edildi.' : 'Ödeme iade edildi.')
+    setInvoiceBusy(false)
+    if (saved) { setInvoiceAction(null); setInvoiceReason(''); await loadInvoices() }
+  }
   const statusLabel = business.status === 'Suspended' ? 'Askıda' : business.status === 'Closed' ? 'Kapalı' : 'Aktif'
+  const invoiceStatusLabel = (status: string) => status === 'Paid' ? 'Ödendi' : status === 'Void' ? 'İptal' : status === 'Open' ? 'Açık' : status === 'Draft' ? 'Taslak' : status === 'Uncollectible' ? 'Tahsil edilemedi' : status
   return <Modal title={`${business.name} · yönetim`} close={close} wide>
-    <div className="modal-form">
+    <div className="modal-form business-manage">
       <div className="business-manage-head">
         <div><b>{business.name}</b><small>{business.slug} · {business.ownerEmail || 'sahip atanmadı'}</small></div>
-        <span className={`platform-lifecycle-chip lifecycle-${String(business.status || 'Active').toLowerCase()}`}>{statusLabel}</span>
-      </div>
-      {subscription ? <form className="business-manage-form" onSubmit={e => void saveSubscription(e)}>
-        <div className="template-form-head"><b>Plan ve ücret</b><small>Değişiklik anında geçerli olur; mevcut dönem faturası değişmez.</small></div>
-        <div className="form-grid">
-          <label>Plan<select name="planCode" defaultValue={subscription.planCode}>{plans.map(plan => <option key={plan.code} value={plan.code}>{plan.name}</option>)}</select></label>
-          <label>Fatura dönemi<select name="billingCycle" defaultValue={subscription.billingCycle}><option value="Monthly">Aylık</option><option value="Yearly">Yıllık</option></select></label>
-          <label>Dönem ücreti (₺)<input name="periodPrice" type="number" min="0" step="0.01" defaultValue={subscription.periodPrice ?? subscription.monthlyPrice} /><small>Liste fiyatından düşük girerseniz özel indirim uygulanır.</small></label>
-          <label>Deneme bitişi<input name="trialEndsAt" type="date" defaultValue={String(subscription.trialEndsAt || '').slice(0, 10)} /></label>
-          <label className="span-two">Gerekçe<input name="reason" maxLength={500} placeholder="Örn. yıllık pakete geçiş talebi" /></label>
+        <div className="business-manage-chips">
+          <span className={`platform-lifecycle-chip lifecycle-${String(business.status || 'Active').toLowerCase()}`}>{statusLabel}</span>
+          {subscription && <span className="plan-limit-chip">{subscription.planName || subscription.planCode}</span>}
+          {subscription && <span className="plan-limit-chip">{money(subscription.periodPrice ?? subscription.monthlyPrice)} / {subscription.billingCycle === 'Yearly' ? 'yıl' : 'ay'}</span>}
         </div>
-        <div className="template-form-actions"><small>Mevcut: {subscription.planName} · {money(subscription.periodPrice ?? subscription.monthlyPrice)} / {subscription.billingCycle === 'Yearly' ? 'yıl' : 'ay'} · {subscription.status}</small><button className="button button-primary button-small" disabled={busy}>Aboneliği kaydet</button></div>
-      </form> : <div className="inline-note"><span>i</span>Bu işletmenin abonelik kaydı yok.</div>}
-      <div className="business-lifecycle">
-        <div className="template-form-head"><b>İşletme durumu</b><small>Askıda: yalnızca görüntüleme yapılabilir. Kapalı: uygulamaya erişim olmaz ve abonelik iptal edilir.</small></div>
+      </div>
+      <div className="segmented business-manage-tabs" role="tablist" aria-label="İşletme yönetimi bölümleri">
+        <button type="button" role="tab" aria-selected={tab === 'subscription'} className={tab === 'subscription' ? 'selected' : ''} onClick={() => setTab('subscription')}>Abonelik</button>
+        <button type="button" role="tab" aria-selected={tab === 'lifecycle'} className={tab === 'lifecycle' ? 'selected' : ''} onClick={() => setTab('lifecycle')}>Durum</button>
+        <button type="button" role="tab" aria-selected={tab === 'invoices'} className={tab === 'invoices' ? 'selected' : ''} onClick={() => setTab('invoices')}>Faturalar</button>
+      </div>
+
+      {tab === 'subscription' && (subscription ? <>
+        <div className="business-manage-summary">
+          <div><small>Plan</small><b>{subscription.planName || subscription.planCode}</b></div>
+          <div><small>Dönem ücreti</small><b>{money(subscription.periodPrice ?? subscription.monthlyPrice)}</b></div>
+          <div><small>Abonelik</small><b>{subscription.status}</b></div>
+          <div><small>Deneme bitişi</small><b>{dateOnly(subscription.trialEndsAt)}</b></div>
+        </div>
+        <form className="business-manage-form" onSubmit={e => void saveSubscription(e)}>
+          <div className="form-grid">
+            <label>Plan<select name="planCode" defaultValue={subscription.planCode}>{plans.map(plan => <option key={plan.code} value={plan.code}>{plan.name}</option>)}</select></label>
+            <label>Fatura dönemi<select name="billingCycle" defaultValue={subscription.billingCycle}><option value="Monthly">Aylık</option><option value="Yearly">Yıllık</option></select></label>
+            <label>Dönem ücreti (₺)<input name="periodPrice" type="number" min="0" step="0.01" defaultValue={subscription.periodPrice ?? subscription.monthlyPrice} /><small>Liste fiyatından düşük girerseniz özel indirim uygulanır.</small></label>
+            <label>Deneme bitişi<input name="trialEndsAt" type="date" defaultValue={String(subscription.trialEndsAt || '').slice(0, 10)} /></label>
+            <label className="span-two">Gerekçe<input name="reason" maxLength={500} placeholder="Örn. yıllık pakete geçiş talebi" /></label>
+          </div>
+          <div className="business-manage-actions"><button className="button button-primary" disabled={busy}>{busy ? 'Kaydediliyor…' : 'Aboneliği kaydet'}</button></div>
+        </form>
+      </> : <div className="inline-note"><span>i</span>Bu işletmenin abonelik kaydı yok.</div>)}
+
+      {tab === 'lifecycle' && <div className="business-lifecycle">
+        <div className="inline-note"><span>i</span>Askıda: işletme yalnızca görüntüleme yapabilir. Kapalı: uygulamaya erişim olmaz ve abonelik iptal edilir.</div>
+        <div className="business-manage-summary">
+          <div><small>Mevcut durum</small><b>{statusLabel}</b></div>
+          <div><small>Abonelik</small><b>{subscription?.status || 'yok'}</b></div>
+        </div>
         <label>İşlem gerekçesi<input value={statusReason} onChange={e => setStatusReason(e.target.value)} minLength={10} maxLength={500} placeholder="Örn. ödeme gecikmesi nedeniyle geçici askı" /></label>
         <div className="business-lifecycle-actions">
-          <button type="button" className="button button-light button-small" disabled={busy || business.status === 'Active' || statusReason.trim().length < 10} onClick={() => void setStatus('Active')}>Yeniden aç</button>
-          <button type="button" className="button button-light button-small" disabled={busy || business.status === 'Suspended' || statusReason.trim().length < 10} onClick={() => void setStatus('Suspended')}>Askıya al</button>
+          <button type="button" className="button button-light" disabled={busy || business.status === 'Active' || statusReason.trim().length < 10} onClick={() => void setStatus('Active')}>Yeniden aç</button>
+          <button type="button" className="button button-light" disabled={busy || business.status === 'Suspended' || statusReason.trim().length < 10} onClick={() => void setStatus('Suspended')}>Askıya al</button>
           <button type="button" className="button button-danger-small" disabled={busy || business.status === 'Closed' || statusReason.trim().length < 10} onClick={() => void setStatus('Closed')}>Kapat</button>
         </div>
         {statusReason.trim().length > 0 && statusReason.trim().length < 10 && <small className="field-hint">Gerekçe en az 10 karakter olmalı.</small>}
-      </div>
-      <section className="business-invoices">
-        <div className="business-invoices-head">
-          <div className="template-form-head"><b>Faturalar</b><small>Son 12 fatura · manuel işlemler denetim kaydına yazılır.</small></div>
-          <div className="business-invoice-filters">
-            <select value={invoiceStatus} onChange={e => setInvoiceStatus(e.target.value)} aria-label="Fatura durumu"><option value="">Tüm fatura durumları</option><option value="Open">Açık</option><option value="Paid">Ödendi</option><option value="Void">İptal</option><option value="Draft">Taslak</option><option value="Uncollectible">Tahsil edilemedi</option></select>
-            <select value={invoicePaymentStatus} onChange={e => setInvoicePaymentStatus(e.target.value)} aria-label="Ödeme durumu"><option value="">Tüm ödeme durumları</option><option value="Pending">Ödeme bekliyor</option><option value="Succeeded">Ödeme başarılı</option><option value="Failed">Ödeme başarısız</option><option value="Refunded">İade edildi</option></select>
-          </div>
+      </div>}
+
+      {tab === 'invoices' && <section className="business-invoices">
+        <div className="business-invoice-filters">
+          <select value={invoiceStatus} onChange={e => setInvoiceStatus(e.target.value)} aria-label="Fatura durumu"><option value="">Tüm fatura durumları</option><option value="Open">Açık</option><option value="Paid">Ödendi</option><option value="Void">İptal</option><option value="Draft">Taslak</option><option value="Uncollectible">Tahsil edilemedi</option></select>
+          <select value={invoicePaymentStatus} onChange={e => setInvoicePaymentStatus(e.target.value)} aria-label="Ödeme durumu"><option value="">Tüm ödeme durumları</option><option value="Pending">Ödeme bekliyor</option><option value="Succeeded">Ödeme başarılı</option><option value="Failed">Ödeme başarısız</option><option value="Refunded">İade edildi</option></select>
         </div>
         {invoices.length ? <div className="business-invoice-list">{invoices.map(invoice => <div className={`business-invoice-row invoice-${String(invoice.status).toLowerCase()}`} key={invoice.id}>
           <div className="business-invoice-copy">
@@ -393,7 +415,7 @@ export function BusinessManageModal({ business, plans, close, act, onSaved }: { 
             {invoice.status !== 'Paid' && invoice.status !== 'Void' && <button type="button" className="button button-light button-small" onClick={() => { setInvoiceAction({ invoice, type: 'void' }); setInvoiceReason('') }}>İptal</button>}
             {invoice.status === 'Paid' && <button type="button" className="button button-light button-small" onClick={() => { setInvoiceAction({ invoice, type: 'refund' }); setInvoiceReason('') }}>İade</button>}
           </div>
-        </div>)}</div> : <div className="report-empty-note">Bu işletme için fatura kaydı yok.</div>}
+        </div>)}</div> : <div className="report-empty-note">Bu filtrelerle fatura bulunamadı.</div>}
         {invoiceAction && <div className="business-invoice-confirm">
           <b>{invoiceAction.type === 'paid' ? 'Faturayı ödendi işaretle' : invoiceAction.type === 'void' ? 'Faturayı iptal et' : 'Ödemeyi iade et'} · {invoiceAction.invoice.number}</b>
           <label>Gerekçe<input value={invoiceReason} onChange={e => setInvoiceReason(e.target.value)} minLength={10} maxLength={500} placeholder="En az 10 karakter" /></label>
@@ -402,7 +424,7 @@ export function BusinessManageModal({ business, plans, close, act, onSaved }: { 
             <button type="button" className="button button-primary button-small" disabled={invoiceBusy || invoiceReason.trim().length < 10} onClick={() => void runInvoiceAction()}>{invoiceBusy ? 'İşleniyor…' : 'Onayla'}</button>
           </div>
         </div>}
-      </section>
+      </section>}
       {formError && <div className="form-error" role="alert">{formError}</div>}
     </div>
   </Modal>
@@ -423,6 +445,11 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
   const [busy, setBusy] = useState(false)
   const [auditOpen, setAuditOpen] = useState(false)
   const [manageBusiness, setManageBusiness] = useState<any>(null)
+  const [businessQuery, setBusinessQuery] = useState('')
+  const [filterPlan, setFilterPlan] = useState('')
+  const [filterSubscription, setFilterSubscription] = useState('')
+  const [filterPayment, setFilterPayment] = useState('')
+  const [filterUsers, setFilterUsers] = useState('')
   const [menu, setMenu] = useState<{ user: any; right: number; top: number; bottom: number; openUp: boolean } | null>(null)
   const openRowMenu = (event: MouseEvent<HTMLButtonElement>, user: any) => {
     const rect = event.currentTarget.getBoundingClientRect()
@@ -516,6 +543,24 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
 
   const activeUsers = businesses.reduce((sum, business) => sum + Number(business.userCount || 0), 0)
   const trialCount = businesses.filter(business => business.subscription?.status === 'Trial').length
+  const filteredBusinesses = businesses.filter(business => {
+    if (businessQuery.trim()) {
+      const value = businessQuery.trim().toLowerCase()
+      const haystack = `${business.name} ${business.slug} ${business.ownerName || ''} ${business.ownerEmail || ''}`.toLowerCase()
+      if (!haystack.includes(value)) return false
+    }
+    if (filterPlan && business.subscription?.planCode !== filterPlan) return false
+    if (filterSubscription && business.subscription?.status !== filterSubscription) return false
+    if (filterPayment && (business.lastPaymentStatus || 'none') !== filterPayment) return false
+    const users = Number(business.userCount || 0)
+    if (filterUsers === '1' && users !== 1) return false
+    if (filterUsers === '2-5' && (users < 2 || users > 5)) return false
+    if (filterUsers === '6-10' && (users < 6 || users > 10)) return false
+    if (filterUsers === '10+' && users <= 10) return false
+    return true
+  })
+  const hasBusinessFilters = Boolean(businessQuery || filterPlan || filterSubscription || filterPayment || filterUsers)
+  const clearBusinessFilters = () => { setBusinessQuery(''); setFilterPlan(''); setFilterSubscription(''); setFilterPayment(''); setFilterUsers('') }
 
   return <>
     <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="İşletme ve hesap yönetimi" description="Yeni işletmeleri siz açarsınız; geçici parolaları güvenli kanaldan iletebilir, gerektiğinde yeniden görüntüleyebilirsiniz." action={<div className="heading-actions"><button className="button button-light" onClick={() => setModal('plans')}><CreditCard size={17} /> Planlar</button><button className="button button-light" onClick={() => setAuditOpen(open => !open)}><ClipboardList size={17} /> Denetim kaydı</button><button className="button button-light" onClick={() => void loadBusinesses()} disabled={loading}>↻ Yenile</button><button className="button button-primary" onClick={() => { setCredential(null); setModal('business') }}>＋ İşletme oluştur</button></div>} />
@@ -527,15 +572,25 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
     </div>
     <div className="platform-grid">
       <section className="panel platform-businesses">
-        <div className="panel-head"><div><h2>İşletmeler <span className="count-pill">{businesses.length}</span></h2><p>Servis hesapları ve sahipleri</p></div></div>
-        {loading ? <div className="platform-loading">İşletmeler yükleniyor…</div> : businesses.length ? <div className="platform-business-list">
-          {businesses.map(business => <button type="button" key={business.id} className={`platform-business-row${selected?.id === business.id ? ' selected' : ''}`} onClick={() => openBusiness(business)}>
+        <div className="panel-head"><div><h2>İşletmeler <span className="count-pill">{hasBusinessFilters ? `${filteredBusinesses.length}/${businesses.length}` : businesses.length}</span></h2><p>Servis hesapları ve sahipleri</p></div></div>
+        <div className="business-filters">
+          <div className="business-filter-search"><Search size={14} /><input value={businessQuery} onChange={e => setBusinessQuery(e.target.value)} placeholder="İşletme, sahip veya e-posta ara" aria-label="İşletme ara" /></div>
+          <div className="business-filter-grid">
+            <select value={filterPlan} onChange={e => setFilterPlan(e.target.value)} aria-label="Plana göre filtrele"><option value="">Tüm planlar</option>{plans.map(plan => <option key={plan.code} value={plan.code}>{plan.name}</option>)}</select>
+            <select value={filterSubscription} onChange={e => setFilterSubscription(e.target.value)} aria-label="Aboneliğe göre filtrele"><option value="">Tüm abonelikler</option><option value="Active">Aktif</option><option value="Trial">Deneme</option><option value="ReadOnly">Salt okunur</option><option value="PastDue">Ödeme gecikmiş</option><option value="Cancelled">İptal</option></select>
+            <select value={filterPayment} onChange={e => setFilterPayment(e.target.value)} aria-label="Ödemeye göre filtrele"><option value="">Tüm ödemeler</option><option value="none">Ödeme kaydı yok</option><option value="Pending">Ödeme bekliyor</option><option value="Succeeded">Ödeme başarılı</option><option value="Failed">Ödeme başarısız</option><option value="Refunded">İade edildi</option></select>
+            <select value={filterUsers} onChange={e => setFilterUsers(e.target.value)} aria-label="Kullanıcı sayısına göre filtrele"><option value="">Tüm kullanıcı sayıları</option><option value="1">1 kullanıcı</option><option value="2-5">2–5 kullanıcı</option><option value="6-10">6–10 kullanıcı</option><option value="10+">10+ kullanıcı</option></select>
+          </div>
+          {hasBusinessFilters && <button type="button" className="text-button" onClick={clearBusinessFilters}>Filtreleri temizle</button>}
+        </div>
+        {loading ? <div className="platform-loading">İşletmeler yükleniyor…</div> : !businesses.length ? <Empty title="Henüz işletme yok" body="İlk servis hesabını oluşturarak platformu kullanmaya başlayın." /> : !filteredBusinesses.length ? <div className="report-empty-note">Filtrelerle eşleşen işletme yok.</div> : <div className="platform-business-list">
+          {filteredBusinesses.map(business => <button type="button" key={business.id} className={`platform-business-row${selected?.id === business.id ? ' selected' : ''}`} onClick={() => openBusiness(business)}>
             <span className="platform-business-avatar">{business.name.slice(0, 1).toUpperCase()}</span>
             <span className="platform-business-copy"><b>{business.name}</b><small>{business.ownerName || 'Sahip atanmadı'} · {business.ownerEmail || '—'}</small><small>{business.city}{business.district ? ` / ${business.district}` : ''} · {business.userCount} kullanıcı</small><small>{business.subscription?.planName || 'Plan seçilmedi'} · {money(business.subscription?.periodPrice ?? business.subscription?.monthlyPrice)}/{cycleUnit(business.subscription?.billingCycle)}{business.subscription?.baseMonthlyPrice > business.subscription?.monthlyPrice ? ` · liste ${money(business.subscription.baseMonthlyPrice)}` : ''}</small></span>
             <span className={`platform-subscription ${String(business.subscription?.status || '').toLowerCase()}`}>{business.subscription?.status === 'Active' ? 'Aktif' : business.subscription?.status === 'Trial' ? 'Deneme' : business.subscription?.status === 'ReadOnly' ? 'Salt okunur' : business.subscription?.status === 'Cancelled' ? 'İptal' : 'Abonelik yok'}</span>
             {business.status && business.status !== 'Active' && <span className={`platform-lifecycle-chip lifecycle-${business.status.toLowerCase()}`}>{business.status === 'Suspended' ? 'Askıda' : 'Kapalı'}</span>}
           </button>)}
-        </div> : <Empty title="Henüz işletme yok" body="İlk servis hesabını oluşturarak platformu kullanmaya başlayın." />}
+        </div>}
       </section>
       <section className="panel platform-users">
         {!selected ? <Empty title="Bir işletme seçin" body="Kullanıcıları, parola işlemlerini ve destek girişini görmek için soldaki listeden bir işletme seçin." /> : <>

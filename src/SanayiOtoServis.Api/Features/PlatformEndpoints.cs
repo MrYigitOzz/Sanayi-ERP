@@ -118,12 +118,19 @@ public static class PlatformEndpoints
             var users = await db.Users.AsNoTracking().Where(x => userIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id);
             var subscriptions = await db.Subscriptions.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => businessIds.Contains(x.TenantId)).OrderByDescending(x => x.CreatedAt).ToListAsync();
+            var invoices = await db.Invoices.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => businessIds.Contains(x.TenantId)).OrderByDescending(x => x.IssuedAt).ToListAsync();
+            var invoiceIds = invoices.Select(x => x.Id).ToList();
+            var payments = await db.Payments.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => invoiceIds.Contains(x.InvoiceId)).ToListAsync();
 
             return Results.Ok(businesses.Select(business =>
             {
                 var owners = memberships.Where(x => x.TenantId == business.Id && x.Role == "Owner").ToList();
                 var owner = owners.Select(x => users.GetValueOrDefault(x.UserId)).FirstOrDefault(x => x is not null);
                 var subscription = subscriptions.FirstOrDefault(x => x.TenantId == business.Id);
+                var lastInvoice = invoices.FirstOrDefault(x => x.TenantId == business.Id);
+                var lastPayment = lastInvoice is null ? null : payments.FirstOrDefault(x => x.InvoiceId == lastInvoice.Id);
                 return new
                 {
                     business.Id,
@@ -135,6 +142,9 @@ public static class PlatformEndpoints
                     business.Phone,
                     business.CreatedAt,
                     business.Status,
+                    lastInvoiceStatus = lastInvoice?.Status.ToString(),
+                    lastPaymentStatus = lastPayment?.Status.ToString(),
+                    lastInvoiceDueAt = lastInvoice?.DueAt,
                     ownerName = owner?.DisplayName,
                     ownerEmail = owner?.Email,
                     userCount = memberships.Count(x => x.TenantId == business.Id),
