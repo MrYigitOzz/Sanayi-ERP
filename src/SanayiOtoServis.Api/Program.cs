@@ -430,6 +430,7 @@ await using (var scope = app.Services.CreateAsyncScope())
     await db.Database.MigrateAsync();
     await PlatformOwnerSeeder.SeedAsync(scope.ServiceProvider, app.Configuration, app.Logger);
     await E2eSeed.SeedAsync(scope.ServiceProvider, app.Environment, app.Configuration, app.Logger);
+    await PlanCatalog.SeedAndLoadAsync(db);
 }
 
 app.Run();

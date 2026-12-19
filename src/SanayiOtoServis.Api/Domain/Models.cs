@@ -440,6 +440,27 @@ public enum SubscriptionStatus { Trial, Active, PastDue, ReadOnly, Cancelled }
 public enum InvoiceStatus { Draft, Open, Paid, Void, Uncollectible }
 public enum PaymentStatus { Pending, Succeeded, Failed, Refunded }
 
+/// <summary>
+/// Editable subscription plan catalog. Seeded from the built-in defaults on first run and
+/// loaded into <see cref="Features.SubscriptionPlans"/> at startup so gating and billing use
+/// the same snapshot.
+/// </summary>
+public sealed class ServicePlan
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public decimal MonthlyPrice { get; set; }
+    public decimal YearlyPrice { get; set; }
+    public string Currency { get; set; } = "TRY";
+    public string Description { get; set; } = "";
+    public string FeaturesCsv { get; set; } = "";
+    public int? MaxUsers { get; set; }
+    public int SortOrder { get; set; }
+    public bool IsActive { get; set; } = true;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
 public sealed class Subscription : TenantEntity
 {
     public string PlanCode { get; set; } = "starter";

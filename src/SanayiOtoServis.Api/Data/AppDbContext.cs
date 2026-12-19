@@ -42,6 +42,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
     public DbSet<CashEntry> CashEntries => Set<CashEntry>();
     public DbSet<CashDayClosing> CashDayClosings => Set<CashDayClosing>();
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
+    public DbSet<ServicePlan> ServicePlans => Set<ServicePlan>();
     public DbSet<BillingPeriod> BillingPeriods => Set<BillingPeriod>();
     public DbSet<Invoice> Invoices => Set<Invoice>();
     public DbSet<Payment> Payments => Set<Payment>();
@@ -140,6 +141,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, TenantS
         b.Entity<WorkOrderActivity>().Property(x => x.Quantity).HasPrecision(14, 3);
         b.Entity<Subscription>().Property(x => x.BaseMonthlyPrice).HasPrecision(14, 2);
         b.Entity<Subscription>().Property(x => x.MonthlyPrice).HasPrecision(14, 2);
+        b.Entity<ServicePlan>().HasIndex(x => x.Code).IsUnique();
+        b.Entity<ServicePlan>().Property(x => x.MonthlyPrice).HasPrecision(14, 2);
+        b.Entity<ServicePlan>().Property(x => x.YearlyPrice).HasPrecision(14, 2);
         b.Entity<Subscription>().Property(x => x.PendingBaseMonthlyPrice).HasPrecision(14, 2);
         b.Entity<Subscription>().Property(x => x.PendingMonthlyPrice).HasPrecision(14, 2);
         b.Entity<BillingPeriod>().Property(x => x.Amount).HasPrecision(14, 2);

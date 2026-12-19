@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { ClipboardList, Users } from 'lucide-react'
-import { api, json } from '../lib/api'
+import { useCallback, useEffect, useState, type FormEvent, type MouseEvent } from 'react'
+import { createPortal } from 'react-dom'
+import { ClipboardList, CreditCard, Users } from 'lucide-react'
+import { API, api, json } from '../lib/api'
 import { cycleUnit, date, dateOnly, money } from '../lib/format'
 import { jobTitleLabels, planFeatureLabels, roleLabels } from '../lib/labels'
 import type { Act, ConfirmRequest } from '../lib/feedback'
@@ -71,6 +72,10 @@ export function CreateBusinessModal({ close, plans, onCreate }: { close: () => v
       <div><span>Uygulanacak {billingCycle === 'Yearly' ? 'yıllık' : 'aylık'} ücret</span><b>{hasPrice ? `${money(price)} / ${unit}` : '—'}</b></div>
       {discount > 0 && <div className="plan-discount"><span>Özel indirim</span><b>−{money(discount)} / {unit}</b></div>}
     </div>
+    {selectedPlan && <div className="plan-preview">
+      <div className="plan-preview-head"><b>{selectedPlan.name} kapsamı</b><span className="plan-limit-chip">{selectedPlan.maxUsers ? `En fazla ${selectedPlan.maxUsers} kullanıcı` : 'Sınırsız kullanıcı'}</span></div>
+      <div className="plan-preview-features">{(selectedPlan.features || []).map(feature => <span key={feature}>✓ {planFeatureLabels[feature] || feature}</span>)}</div>
+    </div>}
     <div className="form-grid"><label>{billingCycle === 'Yearly' ? 'Yıllık' : 'Aylık'} uygulanacak ücret (₺)<input name="monthlyPrice" type="number" min="0" max={listPrice} step="0.01" value={periodPrice} onChange={e => setPeriodPrice(e.target.value)} /><small>Liste fiyatı {money(listPrice)} / {unit}. İndirim için daha düşük bir tutar girin.</small></label><label>Deneme süresi (gün)<input name="trialDays" type="number" min="0" max="365" defaultValue="30" /></label></div>
     <div className="inline-note"><span>i</span> {billingCycle === 'Yearly' ? 'Yıllık planda tek fatura 12 aylık dönemi kapsar; yenileme yıldönümünde yapılır.' : 'Aylık planda fatura her ayın 5’inde yenilenir.'} Özel indirim planın liste fiyatı üzerinden hesaplanır.</div>
     <div className="form-section-title section-gap"><span>03</span><div><b>İşletme sahibi</b><small>Parola otomatik üretilir ve şifreli kasada saklanır</small></div></div>
@@ -149,25 +154,74 @@ export function ChangePlanModal({ billing, close, onSubmit }: { billing: any; cl
   </div></Modal>
 }
 
+type AuditFilters = { tenantId: string; entityType: string; actor: string; from: string; to: string }
+const emptyAuditFilters: AuditFilters = { tenantId: '', entityType: '', actor: '', from: '', to: '' }
+
 export function AuditLogPanel({ businesses, initialTenantId, onClose }: { businesses: any[]; initialTenantId?: string; onClose: () => void }) {
-  const [tenantId, setTenantId] = useState(initialTenantId || '')
+  const [draft, setDraft] = useState<AuditFilters>({ ...emptyAuditFilters, tenantId: initialTenantId || '' })
+  const [filters, setFilters] = useState<AuditFilters>(draft)
+  const [entityTypes, setEntityTypes] = useState<string[]>([])
   const [events, setEvents] = useState<any[]>([])
+  const [total, setTotal] = useState(0)
+  const [offset, setOffset] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [exportBusy, setExportBusy] = useState(false)
+  const limit = 50
+  useEffect(() => { void api<string[]>('/platform/audit/entity-types').then(setEntityTypes).catch(() => undefined) }, [])
+  const params = useCallback((skip: number) => {
+    const query = new URLSearchParams({ limit: String(limit), offset: String(skip) })
+    if (filters.tenantId) query.set('tenantId', filters.tenantId)
+    if (filters.entityType.trim()) query.set('entityType', filters.entityType.trim())
+    if (filters.actor.trim()) query.set('actor', filters.actor.trim())
+    if (filters.from) query.set('from', filters.from)
+    if (filters.to) query.set('to', filters.to)
+    return query
+  }, [filters])
   const load = useCallback(async () => {
     setLoading(true); setError('')
     try {
-      const query = new URLSearchParams({ limit: '200' })
-      if (tenantId) query.set('tenantId', tenantId)
-      setEvents(await api<any[]>(`/platform/audit?${query.toString()}`))
+      const result: any = await api(`/platform/audit?${params(offset).toString()}`)
+      setEvents(result.items || [])
+      setTotal(Number(result.total) || 0)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Denetim kayıtları yüklenemedi.')
-      setEvents([])
+      setEvents([]); setTotal(0)
     } finally { setLoading(false) }
-  }, [tenantId])
+  }, [params, offset])
   useEffect(() => { void load() }, [load])
+  const apply = () => { setOffset(0); setFilters(draft) }
+  const clear = () => { const empty = { ...emptyAuditFilters }; setDraft(empty); setFilters(empty); setOffset(0) }
+  const exportCsv = async () => {
+    setExportBusy(true); setError('')
+    try {
+      const response = await fetch(`${API}/platform/audit/export?${params(0).toString()}`, { credentials: 'include', cache: 'no-store' })
+      if (!response.ok) throw new Error('Denetim kaydı indirilemedi.')
+      const url = URL.createObjectURL(await response.blob())
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `denetim-kaydi-${new Date().toISOString().slice(0, 10)}.csv`
+      document.body.appendChild(link); link.click(); link.remove()
+      URL.revokeObjectURL(url)
+    } catch (e) { setError(e instanceof Error ? e.message : 'Denetim kaydı indirilemedi.') }
+    finally { setExportBusy(false) }
+  }
+  const page = Math.floor(offset / limit) + 1
+  const pageCount = Math.max(1, Math.ceil(total / limit))
   return <section className="panel audit-panel">
-    <div className="panel-head"><div><h2>Denetim kaydı <span className="count-pill">{events.length}</span></h2><p>PostgreSQL AuditEvents tablosundaki son kritik işlemler</p></div><div className="panel-head-actions"><label className="audit-filter">İşletme<select value={tenantId} onChange={e => setTenantId(e.target.value)} aria-label="İşletmeye göre filtrele"><option value="">Tüm işletmeler</option>{businesses.map(business => <option key={business.id} value={business.id}>{business.name}</option>)}</select></label><button type="button" className="button button-light button-small" onClick={() => void load()} disabled={loading}>↻ Yenile</button><button type="button" className="button button-light button-small" onClick={onClose}>Kapat</button></div></div>
+    <div className="panel-head"><div><h2>Denetim kaydı <span className="count-pill">{total}</span></h2><p>Sayfa {page} / {pageCount} · en yeni kayıt önce</p></div><div className="panel-head-actions">
+      <button type="button" className="button button-light button-small" onClick={() => void exportCsv()} disabled={exportBusy}>{exportBusy ? 'Hazırlanıyor…' : '↓ CSV indir'}</button>
+      <button type="button" className="button button-light button-small" onClick={() => void load()} disabled={loading}>↻ Yenile</button>
+      <button type="button" className="button button-light button-small" onClick={onClose}>Kapat</button>
+    </div></div>
+    <div className="audit-filters">
+      <label>İşletme<select value={draft.tenantId} onChange={e => setDraft(current => ({ ...current, tenantId: e.target.value }))}><option value="">Tüm işletmeler</option>{businesses.map(business => <option key={business.id} value={business.id}>{business.name}</option>)}</select></label>
+      <label>Kayıt türü<input list="audit-entity-types" value={draft.entityType} onChange={e => setDraft(current => ({ ...current, entityType: e.target.value }))} placeholder="Örn. WorkOrder" /><datalist id="audit-entity-types">{entityTypes.map(value => <option key={value} value={value} />)}</datalist></label>
+      <label>Kullanıcı<input value={draft.actor} onChange={e => setDraft(current => ({ ...current, actor: e.target.value }))} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); apply() } }} placeholder="Ad veya e-posta" /></label>
+      <label>Başlangıç<input type="date" value={draft.from} max={draft.to || undefined} onChange={e => setDraft(current => ({ ...current, from: e.target.value }))} /></label>
+      <label>Bitiş<input type="date" value={draft.to} min={draft.from || undefined} onChange={e => setDraft(current => ({ ...current, to: e.target.value }))} /></label>
+      <div className="audit-filter-actions"><button type="button" className="button button-primary button-small" onClick={apply}>Filtrele</button><button type="button" className="button button-light button-small" onClick={clear}>Temizle</button></div>
+    </div>
     <div className="audit-note"><span>i</span> Parola görüntüleme, destek girişi, plan değişikliği, iş emri durumu, iş emri bilgi ve kalem değişiklikleri ve müşteri/araç düzenlemeleri burada izlenir. Kayıtlar yalnızca platform sahibi tarafından görülebilir.</div>
     {error && <div className="form-error" role="alert">{error}</div>}
     {loading ? <div className="platform-loading">Denetim kayıtları yükleniyor…</div> : events.length ? <div className="table-scroll"><table className="responsive-table audit-table"><thead><tr><th>ZAMAN</th><th>İŞLETME</th><th>KULLANICI</th><th>KAYIT</th><th>ALAN</th><th>DEĞİŞİM</th><th>AÇIKLAMA</th></tr></thead><tbody>{events.map(event => <tr key={event.id}>
@@ -178,8 +232,61 @@ export function AuditLogPanel({ businesses, initialTenantId, onClose }: { busine
       <td data-label="Alan">{event.fieldName || '—'}</td>
       <td data-label="Değişim"><div className="audit-change">{event.beforeValue && <small>{event.beforeValue}</small>}{event.beforeValue && <span>→</span>}<b>{event.afterValue || '—'}</b></div></td>
       <td data-label="Açıklama"><span className="audit-reason" title={event.reason || ''}>{event.reason || '—'}</span></td>
-    </tr>)}</tbody></table></div> : <Empty title="Denetim kaydı bulunamadı" body="Seçili işletme için henüz kritik bir işlem kaydedilmedi." />}
+    </tr>)}</tbody></table></div> : <Empty title="Denetim kaydı bulunamadı" body="Seçili filtreler için henüz kritik bir işlem kaydedilmedi." />}
+    <div className="audit-pager">
+      <button type="button" className="button button-light button-small" disabled={offset === 0 || loading} onClick={() => setOffset(Math.max(0, offset - limit))}>← Önceki</button>
+      <span>{total === 0 ? '0 kayıt' : `${offset + 1}–${Math.min(offset + limit, total)} / ${total}`}</span>
+      <button type="button" className="button button-light button-small" disabled={offset + limit >= total || loading} onClick={() => setOffset(offset + limit)}>Sonraki →</button>
+    </div>
   </section>
+}
+
+export function PlanEditorModal({ close, act }: { close: () => void; act: Act }) {
+  const [rows, setRows] = useState<any[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const load = useCallback(async () => {
+    setLoading(true); setError('')
+    try { setRows(await api<any[]>('/platform/plans/catalog')) }
+    catch (e) { setError(e instanceof Error ? e.message : 'Planlar yüklenemedi.') }
+    finally { setLoading(false) }
+  }, [])
+  useEffect(() => { void load() }, [load])
+  const save = async (event: FormEvent<HTMLFormElement>, row: any) => {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const features = Array.from(event.currentTarget.querySelectorAll<HTMLInputElement>('input[name="features"]:checked')).map(input => input.value)
+    const saved = await act(() => api(`/platform/plans/${row.code}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        name: form.get('name'),
+        monthlyPrice: Number(form.get('monthlyPrice')),
+        yearlyPrice: Number(form.get('yearlyPrice')),
+        description: form.get('description'),
+        features,
+        maxUsers: form.get('maxUsers') ? Number(form.get('maxUsers')) : null,
+        isActive: form.get('isActive') === 'on'
+      })
+    }), `${row.name} planı güncellendi.`)
+    if (saved) await load()
+  }
+  return <Modal title="Plan kataloğu" close={close} wide>
+    <div className="modal-form">
+      <div className="plan-editor-intro"><b>Abonelik planları</b><small>Fiyat ve kapsam değişiklikleri yeni aboneliklere ve plan değişikliklerine yansır; mevcut dönem faturaları etkilenmez. Kapatılan planlar yeni seçimlerde görünmez.</small></div>
+      {loading ? <div className="empty">Planlar yükleniyor…</div> : error ? <div className="form-error" role="alert">{error}</div> : rows.map(row => <form className="plan-editor-card" key={row.code} onSubmit={e => void save(e, row)}>
+        <div className="plan-editor-head"><b>{row.code}</b><span className="plan-limit-chip">{row.subscriptionCount} abonelik</span><label className="checkbox-row"><input name="isActive" type="checkbox" defaultChecked={row.isActive} /> Aktif</label></div>
+        <div className="form-grid">
+          <label>Ad<input name="name" defaultValue={row.name} required maxLength={80} /></label>
+          <label>Kullanıcı limiti<input name="maxUsers" type="number" min="1" max="10000" defaultValue={row.maxUsers ?? ''} placeholder="Sınırsız" /></label>
+          <label>Aylık fiyat (₺)<input name="monthlyPrice" type="number" min="0" step="0.01" defaultValue={row.monthlyPrice} required /></label>
+          <label>Yıllık fiyat (₺)<input name="yearlyPrice" type="number" min="0" step="0.01" defaultValue={row.yearlyPrice} required /></label>
+          <label className="span-two">Açıklama<input name="description" defaultValue={row.description} maxLength={300} /></label>
+        </div>
+        <div className="plan-editor-features">{Object.entries(planFeatureLabels).map(([feature, label]) => <label className="checkbox-row" key={feature}><input name="features" type="checkbox" value={feature} defaultChecked={(row.features || []).includes(feature)} /> {label}</label>)}</div>
+        <div className="template-form-actions"><small>Kaydetme işlemi denetim kaydına yazılır.</small><button className="button button-primary button-small">Planı kaydet</button></div>
+      </form>)}
+    </div>
+  </Modal>
 }
 
 export function PlatformPage({ act, session }: { act: Act; session: Session }) {
@@ -196,6 +303,16 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null)
   const [busy, setBusy] = useState(false)
   const [auditOpen, setAuditOpen] = useState(false)
+  const [menu, setMenu] = useState<{ user: any; right: number; top: number; bottom: number; openUp: boolean } | null>(null)
+  const openRowMenu = (event: MouseEvent<HTMLButtonElement>, user: any) => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    const openUp = rect.bottom + 240 > window.innerHeight
+    setMenu(current => current?.user.userId === user.userId ? null : {
+      user, right: Math.max(12, window.innerWidth - rect.right), top: rect.bottom + 6,
+      bottom: window.innerHeight - rect.top + 6, openUp
+    })
+  }
+  const [reasonPrompt, setReasonPrompt] = useState<{ title: string; body: string; confirmLabel: string; run: (reason: string) => Promise<void> } | null>(null)
 
   const loadBusinesses = useCallback(async () => {
     setLoading(true); setLoadError('')
@@ -236,10 +353,10 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
     setModal('credential')
   }
 
-  const revealPassword = async (user: any) => {
+  const revealPassword = async (user: any, reason: string) => {
     setBusy(true); setUserError('')
     try {
-      const result = await api<any>(`/platform/users/${user.userId}/password/reveal`, { method: 'POST' })
+      const result = await api<any>(`/platform/users/${user.userId}/password/reveal`, { method: 'POST', body: JSON.stringify({ reason }) })
       showCredential('Hesap parolası', user, result.password, 'Parola görüntülendi. Bu işlem denetim kaydına yazıldı.')
     } catch (e) { setUserError(e instanceof Error ? e.message : 'Parola görüntülenemedi.') }
     finally { setBusy(false) }
@@ -264,9 +381,9 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
     finally { setBusy(false) }
   }
 
-  const supportLogin = async (user: any) => {
+  const supportLogin = async (user: any, reason: string) => {
     if (!selected) return
-    const ok = await act(() => api('/platform/users/' + user.userId + '/support-login', json({ tenantId: selected.id })))
+    const ok = await act(() => api('/platform/users/' + user.userId + '/support-login', json({ tenantId: selected.id, reason })))
     if (ok) window.location.assign('/')
   }
 
@@ -274,7 +391,7 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
   const trialCount = businesses.filter(business => business.subscription?.status === 'Trial').length
 
   return <>
-    <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="İşletme ve hesap yönetimi" description="Yeni işletmeleri siz açarsınız; geçici parolaları güvenli kanaldan iletebilir, gerektiğinde yeniden görüntüleyebilirsiniz." action={<div className="heading-actions"><button className="button button-light" onClick={() => setAuditOpen(open => !open)}><ClipboardList size={17} /> Denetim kaydı</button><button className="button button-light" onClick={() => void loadBusinesses()} disabled={loading}>↻ Yenile</button><button className="button button-primary" onClick={() => { setCredential(null); setModal('business') }}>＋ İşletme oluştur</button></div>} />
+    <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="İşletme ve hesap yönetimi" description="Yeni işletmeleri siz açarsınız; geçici parolaları güvenli kanaldan iletebilir, gerektiğinde yeniden görüntüleyebilirsiniz." action={<div className="heading-actions"><button className="button button-light" onClick={() => setModal('plans')}><CreditCard size={17} /> Planlar</button><button className="button button-light" onClick={() => setAuditOpen(open => !open)}><ClipboardList size={17} /> Denetim kaydı</button><button className="button button-light" onClick={() => void loadBusinesses()} disabled={loading}>↻ Yenile</button><button className="button button-primary" onClick={() => { setCredential(null); setModal('business') }}>＋ İşletme oluştur</button></div>} />
     {loadError && <div className="form-error" role="alert">{loadError}</div>}
     <div className="stats-grid stats-three">
       <StatCard label="İşletme" value={businesses.length} delta="Platforma bağlı servisler" icon="⌂" tone="blue" />
@@ -302,11 +419,9 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
             <td data-label="Yetki"><span className={`role-chip role-${String(user.role).toLowerCase()}`}>{roleLabels[user.role] || user.role}</span></td>
             <td data-label="Meslek">{user.jobTitle ? jobTitleLabels[user.jobTitle] || user.jobTitle : '—'}</td>
             <td data-label="Güvenlik"><div className="security-flags"><span className={`stock-state ${user.mfaEnabled ? 'stock-ok' : 'stock-low'}`}><i />{user.mfaEnabled ? 'MFA açık' : 'MFA kapalı'}</span>{user.lockedUntil && new Date(user.lockedUntil).getTime() > Date.now() && <span className="stock-state stock-low"><i />Kilitli</span>}{user.hasStoredPassword ? <span className="stock-state stock-ok"><i />Parola kasada</span> : <span className="stock-state stock-low"><i />Parola yok</span>}</div></td>
-            <td data-label="İşlem"><div className="platform-row-actions">
-              {user.passwordRevealEnabled === true && <button type="button" className="button button-light button-small" disabled={busy || !user.hasStoredPassword} onClick={() => void revealPassword(user)}>Parolayı göster</button>}
-              <button type="button" className="button button-light button-small" disabled={busy} onClick={() => setConfirmRequest({ title: 'Parola sıfırlansın mı?', body: `${user.displayName} için yeni bir geçici parola üretilecek ve açık oturumları kapatılacak. Yeni parolayı güvenli bir kanaldan iletin.`, confirmLabel: 'Parolayı sıfırla', run: () => resetPassword(user) })}>Sıfırla</button>
-              {(user.mfaEnabled || user.lockedUntil) && <button type="button" className="button button-light button-small" disabled={busy} onClick={() => setConfirmRequest({ title: 'MFA sıfırlansın mı?', body: `${user.displayName} için authenticator kaydı ve varsa hesap kilidi kaldırılacak. Kullanıcı bir sonraki girişinde MFA’yı yeniden kuracak.`, confirmLabel: 'MFA’yı sıfırla', run: () => resetMfa(user) })}>MFA sıfırla</button>}
-              {!user.isPlatformOwner && <button type="button" className="button button-primary button-small" disabled={busy || !user.isActive} onClick={() => setConfirmRequest({ title: 'Destek girişi yapılsın mı?', body: `${selected.name} işletmesine ${user.displayName} hesabıyla destek girişi yapılacak. Bu işlem denetim kaydına yazılır; işiniz bitince çıkış yapın.`, confirmLabel: 'Destek girişi yap', run: () => supportLogin(user) })}>Destek girişi</button>}
+            <td data-label="İşlem"><div className="row-menu-wrap">
+              <button type="button" className="row-more" aria-label={`${user.displayName} işlemleri`} aria-expanded={menu?.user.userId === user.userId} onClick={event => openRowMenu(event, user)}>⋯</button>
+              
             </div></td>
           </tr>)}</tbody></table></div> : <Empty title="Bu işletmede kullanıcı yok" body="İşletme sahibi veya ekip üyesi ekleyin." />}
         </>}
@@ -342,6 +457,30 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
       {credential.password ? <><label>Geçici parola</label><code className="credential-password">{credential.password}</code><div className="credential-actions"><CopyButton value={credential.password} label="Parolayı kopyala" copiedLabel="Parola kopyalandı ✓" className="button button-primary" /><button type="button" className="button button-light" onClick={() => setModal('')}>Tamam</button></div></> : <><p>{credential.message}</p><div className="modal-actions"><button type="button" className="button button-light" onClick={() => setModal('')}>Kapat</button></div></>}
       <p className="credential-note">{credential.message}</p>
     </div></Modal>}
+    {modal === 'plans' && <PlanEditorModal close={() => setModal('')} act={act} />}
+    {menu && createPortal(<>
+      <button type="button" className="row-menu-backdrop row-menu-backdrop-fixed" aria-label="Menüyü kapat" onClick={() => setMenu(null)} />
+      <div className="row-menu row-menu-fixed" role="menu" style={{ right: menu.right, ...(menu.openUp ? { bottom: menu.bottom } : { top: menu.top }) }}>
+        <div className="row-menu-title"><b>{menu.user.displayName}</b><small>{menu.user.email}</small></div>
+        {menu.user.passwordRevealEnabled === true && <button type="button" role="menuitem" disabled={busy || !menu.user.hasStoredPassword} onClick={() => { const user = menu.user; setMenu(null); setReasonPrompt({ title: 'Parola görüntülensin mi?', body: `${user.displayName} hesabının parolası görüntülenecek. Bu işlem denetim kaydına yazılır.`, confirmLabel: 'Parolayı göster', run: reason => revealPassword(user, reason) }) }}>Parolayı göster</button>}
+        <button type="button" role="menuitem" disabled={busy} onClick={() => { const user = menu.user; setMenu(null); setConfirmRequest({ title: 'Parola sıfırlansın mı?', body: `${user.displayName} için yeni bir geçici parola üretilecek ve açık oturumları kapatılacak. Yeni parolayı güvenli bir kanaldan iletin.`, confirmLabel: 'Parolayı sıfırla', run: () => resetPassword(user) }) }}>Parolayı sıfırla</button>
+        {(menu.user.mfaEnabled || menu.user.lockedUntil) && <button type="button" role="menuitem" disabled={busy} onClick={() => { const user = menu.user; setMenu(null); setConfirmRequest({ title: 'MFA sıfırlansın mı?', body: `${user.displayName} için authenticator kaydı ve varsa hesap kilidi kaldırılacak. Kullanıcı bir sonraki girişinde MFA’yı yeniden kuracak.`, confirmLabel: 'MFA’yı sıfırla', run: () => resetMfa(user) }) }}>MFA’yı sıfırla</button>}
+        {!menu.user.isPlatformOwner && <button type="button" role="menuitem" className="danger" disabled={busy || !menu.user.isActive} onClick={() => { const user = menu.user; setMenu(null); setReasonPrompt({ title: 'Destek girişi yapılsın mı?', body: `${selected?.name} işletmesine ${user.displayName} hesabıyla destek girişi yapılacak. İşiniz bitince çıkış yapın.`, confirmLabel: 'Destek girişi yap', run: reason => supportLogin(user, reason) }) }}>Destek girişi</button>}
+      </div>
+    </>, document.body)}
+    {reasonPrompt && <Modal title={reasonPrompt.title} close={() => setReasonPrompt(null)}><form className="modal-form" onSubmit={async event => {
+      event.preventDefault()
+      const reason = String(new FormData(event.currentTarget).get('reason') || '').trim()
+      if (reason.length < 10) return
+      const prompt = reasonPrompt
+      setReasonPrompt(null)
+      await prompt.run(reason)
+    }}>
+      <p className="reason-prompt-body">{reasonPrompt.body}</p>
+      <label>İşlem gerekçesi<textarea name="reason" rows={3} required minLength={10} maxLength={500} placeholder="Örn. Müşteri destek talebi #1234 için hesap kontrolü." /></label>
+      <div className="inline-note"><span>i</span> Gerekçe denetim kaydına yazılır ve sonradan değiştirilemez.</div>
+      <div className="modal-actions"><button type="button" className="button button-light" onClick={() => setReasonPrompt(null)}>Vazgeç</button><button className="button button-primary">{reasonPrompt.confirmLabel}</button></div>
+    </form></Modal>}
     {confirmRequest && <ConfirmModal request={confirmRequest} close={() => setConfirmRequest(null)} />}
   </>
 }

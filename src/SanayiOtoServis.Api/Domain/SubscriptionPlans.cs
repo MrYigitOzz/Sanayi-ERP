@@ -29,16 +29,35 @@ public static class SubscriptionPlans
     public const string MultiBranch = "multiBranch";
     public const string PrioritySupport = "prioritySupport";
 
+    public static readonly string[] KnownFeatures = [WorkOrders, Customers, Inventory, Appointments, Finance, Team, Portal, Reports, MultiBranch, PrioritySupport];
+
     private static readonly string[] StarterFeatures = [WorkOrders, Customers];
     private static readonly string[] ProfessionalFeatures = [.. StarterFeatures, Inventory, Appointments, Finance, Team, Portal];
     private static readonly string[] EnterpriseFeatures = [.. ProfessionalFeatures, Reports, MultiBranch, PrioritySupport];
 
-    public static readonly SubscriptionPlan[] All =
+    public static readonly SubscriptionPlan[] BuiltIn =
     [
         new("starter", "Başlangıç", 1490m, 14900m, "TRY", "Tek servis, iş emri ve müşteri yönetimi", StarterFeatures, 1),
         new("professional", "Profesyonel", 2990m, 29900m, "TRY", "Ekip, stok, randevu, finans ve araç sahibi portalı", ProfessionalFeatures, 10),
         new("enterprise", "Kurumsal", 5990m, 59900m, "TRY", "Çoklu şube, gelişmiş raporlar ve öncelikli destek", EnterpriseFeatures, null)
     ];
+
+    private static SubscriptionPlan[]? _catalog;
+
+    /// <summary>
+    /// Active catalog. The platform console replaces this snapshot from the database at
+    /// startup (and after an edit); tests and early startup fall back to the built-in list.
+    /// The app runs as a single API instance, so a process-wide snapshot is enough.
+    /// </summary>
+    public static IReadOnlyList<SubscriptionPlan> All => _catalog ?? BuiltIn;
+
+    public static void UseCatalog(IEnumerable<SubscriptionPlan> plans)
+    {
+        var list = plans.ToArray();
+        _catalog = list.Length == 0 ? null : list;
+    }
+
+    public static void UseDefaults() => _catalog = null;
 
     public static SubscriptionPlan? Find(string? code) =>
         All.FirstOrDefault(x => string.Equals(x.Code, code, StringComparison.OrdinalIgnoreCase));
@@ -51,8 +70,9 @@ public static class SubscriptionPlans
 
     public static int RankOf(string? code)
     {
-        var index = Array.FindIndex(All, x => string.Equals(x.Code, code, StringComparison.OrdinalIgnoreCase));
-        return index < 0 ? 0 : index;
+        for (var index = 0; index < All.Count; index++)
+            if (string.Equals(All[index].Code, code, StringComparison.OrdinalIgnoreCase)) return index;
+        return 0;
     }
 
     public static bool HasFeature(string? code, string feature) =>

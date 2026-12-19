@@ -20,34 +20,92 @@ public static class PlatformEndpoints
 
         platform.MapGet("/plans", () => Results.Ok(SubscriptionPlans.All));
 
+        platform.MapGet("/plans/catalog", async (AppDbContext db) =>
+        {
+            var rows = await db.ServicePlans.AsNoTracking().OrderBy(x => x.SortOrder).ThenBy(x => x.Code).ToListAsync();
+            var counts = await db.Subscriptions.IgnoreQueryFilters()
+                .Where(x => x.Status != SubscriptionStatus.Cancelled)
+                .GroupBy(x => x.PlanCode).Select(group => new { PlanCode = group.Key, Count = group.Count() })
+                .ToDictionaryAsync(x => x.PlanCode, x => x.Count);
+            return Results.Ok(rows.Select(x => new
+            {
+                x.Code, x.Name, x.MonthlyPrice, x.YearlyPrice, x.Currency, x.Description,
+                features = x.FeaturesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+                x.MaxUsers, x.SortOrder, x.IsActive, x.UpdatedAt, subscriptionCount = counts.GetValueOrDefault(x.Code)
+            }));
+        });
+
+        platform.MapPut("/plans/{code}", async (string code, ServicePlanRequest request, AppDbContext db, ClaimsPrincipal actor) =>
+        {
+            var plan = await db.ServicePlans.SingleOrDefaultAsync(x => x.Code == code);
+            if (plan is null) return Results.NotFound();
+            var name = request.Name?.Trim();
+            if (string.IsNullOrWhiteSpace(name) || name.Length > 80) return Results.BadRequest(new { message = "Plan adı 1–80 karakter olmalıdır." });
+            if (request.MonthlyPrice < 0 || request.YearlyPrice < 0) return Results.BadRequest(new { message = "Fiyatlar negatif olamaz." });
+            if (request.MaxUsers is < 1 or > 10_000) return Results.BadRequest(new { message = "Kullanıcı limiti 1–10.000 arasında olmalı veya boş bırakılmalı." });
+            if ((request.Description?.Trim().Length ?? 0) > 300) return Results.BadRequest(new { message = "Açıklama en fazla 300 karakter olabilir." });
+            var features = (request.Features ?? []).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (features.Any(x => !SubscriptionPlans.KnownFeatures.Contains(x, StringComparer.OrdinalIgnoreCase)))
+                return Results.BadRequest(new { message = "Bilinmeyen bir plan özelliği gönderildi." });
+            if (!request.IsActive && code == "starter")
+                return Results.Conflict(new { message = "Başlangıç planı kapatılamaz." });
+            if (!request.IsActive && await db.Subscriptions.IgnoreQueryFilters().AnyAsync(x => x.PlanCode == code && x.Status != SubscriptionStatus.Cancelled))
+                return Results.Conflict(new { message = "Bu plana bağlı abonelikler var; plan kapatılamaz." });
+
+            var before = $"{plan.Name} · {plan.MonthlyPrice:N2}/{plan.YearlyPrice:N2} · {plan.FeaturesCsv}";
+            plan.Name = name;
+            plan.MonthlyPrice = request.MonthlyPrice;
+            plan.YearlyPrice = request.YearlyPrice;
+            plan.Description = request.Description?.Trim() ?? "";
+            plan.FeaturesCsv = string.Join(',', features);
+            plan.MaxUsers = request.MaxUsers;
+            plan.IsActive = request.IsActive;
+            plan.UpdatedAt = DateTimeOffset.UtcNow;
+            db.AuditEvents.Add(new AuditEvent
+            {
+                UserId = UserId(actor),
+                EntityType = "ServicePlan",
+                EntityId = plan.Id,
+                FieldName = "Updated",
+                BeforeValue = before,
+                AfterValue = $"{plan.Name} · {plan.MonthlyPrice:N2}/{plan.YearlyPrice:N2} · {plan.FeaturesCsv}",
+                Reason = "Platform sahibi plan kataloğunu güncelledi."
+            });
+            await db.SaveChangesAsync();
+            await PlanCatalog.RefreshAsync(db);
+            return Results.Ok(new { plan.Code, plan.Name, plan.MonthlyPrice, plan.YearlyPrice, plan.Description, features, plan.MaxUsers, plan.IsActive, plan.UpdatedAt });
+        });
+
         // Audit records live in the AuditEvents table. Platform owners can inspect them here
         // without needing direct database access; tenant filtering keeps the list readable.
-        platform.MapGet("/audit", async (Guid? tenantId, string? entityType, int? limit, AppDbContext db) =>
+        platform.MapGet("/audit", async (Guid? tenantId, string? entityType, string? actor, DateOnly? from, DateOnly? to, int? offset, int? limit, AppDbContext db) =>
         {
-            var take = Math.Clamp(limit ?? 120, 1, 250);
-            var query = db.AuditEvents.AsNoTracking().AsQueryable();
-            if (tenantId is Guid businessId) query = query.Where(x => x.TenantId == businessId);
-            if (!string.IsNullOrWhiteSpace(entityType)) query = query.Where(x => x.EntityType == entityType);
-            var events = await query.OrderByDescending(x => x.ChangedAt).Take(take).ToListAsync();
-            var businessIds = events.Where(x => x.TenantId.HasValue).Select(x => x.TenantId!.Value).Distinct().ToList();
-            var businesses = await db.Businesses.AsNoTracking().Where(x => businessIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name);
-            var userIds = events.Where(x => x.UserId.HasValue).Select(x => x.UserId!.Value).Distinct().ToList();
-            var users = await db.Users.AsNoTracking().Where(x => userIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.DisplayName);
-            return Results.Ok(events.Select(e => new
-            {
-                e.Id,
-                e.TenantId,
-                tenantName = e.TenantId is Guid tenant ? businesses.GetValueOrDefault(tenant) : null,
-                e.UserId,
-                userName = e.UserId is Guid user ? users.GetValueOrDefault(user) : null,
-                e.EntityType,
-                e.EntityId,
-                e.FieldName,
-                e.BeforeValue,
-                e.AfterValue,
-                e.Reason,
-                e.ChangedAt
-            }));
+            var take = Math.Clamp(limit ?? 50, 1, 250);
+            var skip = Math.Max(0, offset ?? 0);
+            var query = BuildAuditQuery(db, tenantId, entityType, actor, from, to);
+            var total = await query.CountAsync();
+            var events = await query.OrderByDescending(x => x.ChangedAt).Skip(skip).Take(take).ToListAsync();
+            return Results.Ok(new { items = await MapAuditRowsAsync(db, events), total, offset = skip, limit = take });
+        });
+
+        platform.MapGet("/audit/entity-types", async (AppDbContext db) =>
+            Results.Ok(await db.AuditEvents.AsNoTracking().Select(x => x.EntityType).Distinct().OrderBy(x => x).Take(100).ToListAsync()));
+
+        platform.MapGet("/audit/export", async (Guid? tenantId, string? entityType, string? actor, DateOnly? from, DateOnly? to, AppDbContext db) =>
+        {
+            var events = await BuildAuditQuery(db, tenantId, entityType, actor, from, to)
+                .OrderByDescending(x => x.ChangedAt).Take(50_000).ToListAsync();
+            var rows = await MapAuditRowsAsync(db, events);
+            var csv = new System.Text.StringBuilder();
+            csv.AppendLine("Zaman;İşletme;Kullanıcı;Kayıt;Alan;Önce;Sonra;Açıklama");
+            foreach (var row in rows)
+                csv.AppendLine(string.Join(';', new[]
+                {
+                    row.ChangedAt.ToString("dd.MM.yyyy HH:mm"), row.TenantName, row.UserName, row.EntityType,
+                    row.FieldName, row.BeforeValue, row.AfterValue, row.Reason
+                }.Select(CsvValue)));
+            var bytes = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true).GetBytes(csv.ToString());
+            return Results.File(bytes, "text/csv; charset=utf-8", $"denetim-kaydi-{DateTime.UtcNow:yyyyMMdd-HHmm}.csv");
         });
 
         platform.MapGet("/businesses", async (AppDbContext db) =>
@@ -279,8 +337,11 @@ public static class PlatformEndpoints
             });
         });
 
-        platform.MapPost("/users/{userId:guid}/password/reveal", async (Guid userId, AppDbContext db, PasswordVaultService vault, ClaimsPrincipal actor) =>
+        platform.MapPost("/users/{userId:guid}/password/reveal", async (Guid userId, PasswordActionRequest request, AppDbContext db, PasswordVaultService vault, ClaimsPrincipal actor) =>
         {
+            var reason = request.Reason?.Trim();
+            if (reason is not { Length: >= 10 and <= 500 })
+                return Results.BadRequest(new { message = "İşlem gerekçesi 10–500 karakter olmalıdır." });
             if (!vault.Enabled)
                 return Results.Json(new
                 {
@@ -300,7 +361,7 @@ public static class PlatformEndpoints
                 EntityType = "User",
                 EntityId = userId,
                 FieldName = "PasswordRevealed",
-                Reason = "Platform sahibi tarafından hesap parolası görüntülendi."
+                Reason = reason
             });
             await db.SaveChangesAsync();
             return Results.Ok(new { password, updatedAt = secret.UpdatedAt, message = "Parola görüntülendi. Bu işlem denetim kaydına yazıldı." });
@@ -357,6 +418,9 @@ public static class PlatformEndpoints
 
         platform.MapPost("/users/{userId:guid}/support-login", async (Guid userId, SupportLoginRequest request, AppDbContext db, HttpContext http, ClaimsPrincipal actor) =>
         {
+            var reason = request.Reason?.Trim();
+            if (reason is not { Length: >= 10 and <= 500 })
+                return Results.BadRequest(new { message = "Destek girişi için 10–500 karakterlik bir gerekçe girin." });
             var user = await db.Users.SingleOrDefaultAsync(x => x.Id == userId);
             if (user is null) return Results.NotFound();
             if (user.IsPlatformOwner) return Results.BadRequest(new { message = "Platform yöneticisi hesabıyla destek girişi yapılamaz." });
@@ -372,7 +436,7 @@ public static class PlatformEndpoints
                 EntityId = userId,
                 FieldName = "SupportLogin",
                 AfterValue = user.Email,
-                Reason = "Platform sahibi destek amacıyla işletme hesabına giriş yaptı."
+                Reason = $"Platform sahibi destek amacıyla işletme hesabına giriş yaptı. Gerekçe: {reason}"
             });
             await db.SaveChangesAsync();
             // Preserve the operator's own principal so logout can return to the platform panel
@@ -385,7 +449,55 @@ public static class PlatformEndpoints
 
     private static Guid UserId(ClaimsPrincipal user) => Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
     private static string? PlanName(string? code) => SubscriptionPlans.NameOf(code);
+
+    private static IQueryable<AuditEvent> BuildAuditQuery(AppDbContext db, Guid? tenantId, string? entityType, string? actor, DateOnly? from, DateOnly? to)
+    {
+        var query = db.AuditEvents.AsNoTracking().AsQueryable();
+        if (tenantId is Guid businessId) query = query.Where(x => x.TenantId == businessId);
+        if (!string.IsNullOrWhiteSpace(entityType)) query = query.Where(x => x.EntityType == entityType.Trim());
+        if (!string.IsNullOrWhiteSpace(actor))
+        {
+            var value = actor.Trim().ToLower();
+            var userIds = db.Users.Where(user => user.Email.ToLower().Contains(value)
+                || user.FirstName.ToLower().Contains(value) || user.LastName.ToLower().Contains(value)).Select(user => user.Id);
+            query = query.Where(x => x.UserId != null && userIds.Contains(x.UserId.Value));
+        }
+        if (from is DateOnly start) { var startAt = LocalStart(start); query = query.Where(x => x.ChangedAt >= startAt); }
+        if (to is DateOnly end) { var endAt = LocalStart(end.AddDays(1)); query = query.Where(x => x.ChangedAt < endAt); }
+        return query;
+    }
+
+    private static async Task<List<AuditRowDto>> MapAuditRowsAsync(AppDbContext db, List<AuditEvent> events)
+    {
+        var businessIds = events.Where(x => x.TenantId.HasValue).Select(x => x.TenantId!.Value).Distinct().ToList();
+        var businesses = await db.Businesses.AsNoTracking().Where(x => businessIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name);
+        var userIds = events.Where(x => x.UserId.HasValue).Select(x => x.UserId!.Value).Distinct().ToList();
+        var users = await db.Users.AsNoTracking().Where(x => userIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.DisplayName);
+        return events.Select(e => new AuditRowDto(e.Id, e.TenantId,
+            e.TenantId is Guid tenant ? businesses.GetValueOrDefault(tenant) : null,
+            e.UserId, e.UserId is Guid user ? users.GetValueOrDefault(user) : null,
+            e.EntityType, e.EntityId, e.FieldName, e.BeforeValue, e.AfterValue, e.Reason, e.ChangedAt)).ToList();
+    }
+
+    private static string CsvValue(string? value)
+    {
+        var text = value ?? "";
+        return text.Contains(';') || text.Contains('"') || text.Contains('\n') || text.Contains('\r')
+            ? $"\"{text.Replace("\"", "\"\"")}\""
+            : text;
+    }
+
+    private static DateTimeOffset LocalStart(DateOnly date)
+    {
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Istanbul");
+        var local = date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
+        return new DateTimeOffset(local, zone.GetUtcOffset(local)).ToUniversalTime();
+    }
 }
+
+public sealed record AuditRowDto(Guid Id, Guid? TenantId, string? TenantName, Guid? UserId, string? UserName, string EntityType, Guid EntityId, string FieldName, string? BeforeValue, string? AfterValue, string Reason, DateTimeOffset ChangedAt);
+public sealed record PasswordActionRequest(string? Reason);
+public sealed record ServicePlanRequest(string? Name, decimal MonthlyPrice, decimal YearlyPrice, string? Description, List<string>? Features, int? MaxUsers, bool IsActive);
 
 public sealed record PlatformBusinessRequest(
     string? Name,
@@ -404,4 +516,4 @@ public sealed record PlatformBusinessRequest(
     int? TrialDays = null);
 
 public sealed record PlatformUserRequest(string? FirstName, string? LastName, string? Email, string? Role, string? JobTitle);
-public sealed record SupportLoginRequest(Guid TenantId);
+public sealed record SupportLoginRequest(Guid TenantId, string? Reason = null);
