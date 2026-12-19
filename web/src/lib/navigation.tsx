@@ -1,4 +1,4 @@
-import { Bell, CalendarDays, CarFront, ChartColumn, Check, ClipboardList, CreditCard, Gauge, LifeBuoy, Package, Settings, Upload, Users, Wallet } from 'lucide-react'
+import { Activity, Bell, CalendarDays, CarFront, ChartColumn, Check, ClipboardList, CreditCard, Gauge, LifeBuoy, Megaphone, Package, Settings, Upload, Users, Wallet, Wrench } from 'lucide-react'
 import type { NavItem, Session } from './types'
 import { planAllows } from './format'
 
@@ -25,6 +25,12 @@ export const portalNav: NavItem[] = [
 ]
 export const platformNav: NavItem[] = [
   { key: 'platform', label: 'İşletme yönetimi', icon: <Users />, group: 'PLATFORM' },
+  { key: 'platform-support', label: 'Destek talepleri', icon: <LifeBuoy /> },
+  { key: 'platform-announcements', label: 'Duyurular', icon: <Megaphone /> },
+  { key: 'platform-plans', label: 'Planlar', icon: <CreditCard /> },
+  { key: 'platform-health', label: 'Sistem sağlığı', icon: <Activity /> },
+  { key: 'platform-audit', label: 'Denetim kaydı', icon: <ClipboardList /> },
+  { key: 'platform-maintenance', label: 'Bakım modu', icon: <Wrench /> },
   { key: 'settings', label: 'Hesap & ayarlar', icon: <Settings /> },
 ]
 

@@ -7,9 +7,9 @@ import type { Act, ConfirmRequest } from '../lib/feedback'
 import { ConfirmModal, Empty, LoadAlert, Modal, PageHeading, StatusBadge } from '../components/ui'
 import { SlotPicker, useAvailability } from '../components/forms'
 
-export function PortalAppointmentModal({ vehicles, shops, close, act, onSaved }: { vehicles: any[]; shops: any[]; close: () => void; act: Act; onSaved: () => void }) {
-  const [vehicleId, setVehicleId] = useState('')
-  const [shopSlug, setShopSlug] = useState('')
+export function PortalAppointmentModal({ vehicles, shops, close, act, onSaved, initialVehicleId = '', initialShopSlug = '' }: { vehicles: any[]; shops: any[]; close: () => void; act: Act; onSaved: () => void; initialVehicleId?: string; initialShopSlug?: string }) {
+  const [vehicleId, setVehicleId] = useState(initialVehicleId)
+  const [shopSlug, setShopSlug] = useState(initialShopSlug)
   const [dateValue, setDateValue] = useState(localDateInput())
   const [startsAt, setStartsAt] = useState('')
   const [availabilityVersion, setAvailabilityVersion] = useState(0)
@@ -50,7 +50,7 @@ export function SharedHistoryDetails({ entry }: { entry: any }) {
 }
 
 export function PortalPage({ view, refreshKey, act }: { view: string; refreshKey: number; act: Act }) {
-  const [vehicles, setVehicles] = useState<any[]>([]); const [history, setHistory] = useState<any[]>([]); const [grants, setGrants] = useState<any[]>([]); const [shops, setShops] = useState<any[]>([]); const [workOrders, setWorkOrders] = useState<any[]>([]); const [appointments, setAppointments] = useState<any[]>([]); const [modal, setModal] = useState(''); const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null)
+  const [vehicles, setVehicles] = useState<any[]>([]); const [history, setHistory] = useState<any[]>([]); const [grants, setGrants] = useState<any[]>([]); const [shops, setShops] = useState<any[]>([]); const [workOrders, setWorkOrders] = useState<any[]>([]); const [appointments, setAppointments] = useState<any[]>([]); const [maintenance, setMaintenance] = useState<any[]>([]); const [maintenanceVehicleId, setMaintenanceVehicleId] = useState(''); const [maintenanceShopSlug, setMaintenanceShopSlug] = useState(''); const [modal, setModal] = useState(''); const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null)
   const [loadError, setLoadError] = useState(''); const [loadingData, setLoadingData] = useState(false)
   const [editingVehicle, setEditingVehicle] = useState<any>(null)
   const [nicknameDraft, setNicknameDraft] = useState('')
@@ -69,9 +69,10 @@ export function PortalPage({ view, refreshKey, act }: { view: string; refreshKey
       else failures.push(label)
     }
     try {
-      const results = await Promise.allSettled([api('/portal/vehicles'), api('/portal/history'), api('/portal/history-grants'), api('/portal/shops'), api('/portal/work-orders'), api('/portal/appointments')])
+      const results = await Promise.allSettled([api('/portal/vehicles'), api('/portal/history'), api('/portal/history-grants'), api('/portal/shops'), api('/portal/work-orders'), api('/portal/appointments'), api('/portal/maintenance')])
       record(results[0], 'araçlar', setVehicles); record(results[1], 'servis geçmişi', setHistory); record(results[2], 'erişim izinleri', setGrants)
       record(results[3], 'servis listesi', setShops); record(results[4], 'iş emirleri', setWorkOrders); record(results[5], 'randevular', setAppointments)
+      record(results[6], 'yaklaşan bakımlar', setMaintenance)
     } catch (error) {
       failures.push(error instanceof Error ? error.message : 'Portal bilgileri yüklenemedi.')
     } finally {
@@ -115,9 +116,17 @@ export function PortalPage({ view, refreshKey, act }: { view: string; refreshKey
     {!vehicles.length && <div className="panel"><Empty title="Hesabınıza bağlı araç yok" body="Servisinizden size bir portal daveti göndermesini isteyin." /></div>}
   </>
   return <>
-    <PageHeading eyebrow="ARAÇ SAHİBİ PORTALI" title="Araçlarım" description="Araçlarınızın güncel servis durumunu ve bekleyen onayları takip edin." action={<button className="button button-primary" onClick={() => setModal('portal-appointment')}>＋ Randevu iste</button>} />
+    <PageHeading eyebrow="ARAÇ SAHİBİ PORTALI" title="Araçlarım" description="Araçlarınızın güncel servis durumunu ve bekleyen onayları takip edin." action={<button className="button button-primary" onClick={() => { setMaintenanceVehicleId(''); setMaintenanceShopSlug(''); setModal('portal-appointment') }}>＋ Randevu iste</button>} />
     <LoadAlert message={loadError} busy={loadingData} retry={() => void load()} />
     <div className="portal-hero"><div><span className="eyebrow">SERVİS SÜRECİ HER AN GÖRÜNÜR</span><h2>Araçlarınız emin ellerde.</h2><p>Servis durumunu takip edin, gereken işleri onaylayın ve bakım geçmişinizi koruyun.</p></div><div className="hero-car">▰</div></div>
+    {maintenance.length > 0 && <section className="panel portal-maintenance">
+      <div className="panel-head"><div><h2>Yaklaşan bakım <span className="count-pill">{maintenance.length}</span></h2><p>Servis kayıtlarınıza göre önerilen sonraki bakımlar</p></div></div>
+      <div className="portal-maintenance-list">{maintenance.map(item => <div className={`portal-maintenance-row status-${String(item.status).toLowerCase()}`} key={item.activityId}>
+        <span className="portal-maintenance-badge">{item.status === 'Due' ? 'Zamanı geldi' : item.status === 'DueSoon' ? 'Yaklaşıyor' : 'Planlı'}</span>
+        <div className="portal-maintenance-copy"><b>{item.plate} · {item.summary}</b><small>{item.shop} · {[item.dueAt ? date(item.dueAt) : '', item.dueAtMileage ? `${item.dueAtMileage.toLocaleString('tr-TR')} km` : '', item.latestMileage != null ? `son ${item.latestMileage.toLocaleString('tr-TR')} km` : ''].filter(Boolean).join(' · ')}</small></div>
+        <button type="button" className="button button-light button-small" onClick={() => { setMaintenanceVehicleId(item.vehicleId); setMaintenanceShopSlug(item.shopSlug); setModal('portal-appointment') }}>Randevu iste</button>
+      </div>)}</div>
+    </section>}
     {activeOrders.length ? <div className="portal-order-grid">{activeOrders.map(o => <PortalOrderCard key={o.id} order={o} act={act} reload={load} />)}</div> : <div className="panel"><Empty title="Aktif servis işi yok" body="Aracınız servise alındığında güncel durum burada görünür." /></div>}
     {deliveredOrders.length > 0 && <section className="portal-delivered-section">
       <div className="portal-section-head"><div><span className="subtle-label">TESLİM EDİLENLER</span><h2>Geçmişe taşınan işler</h2><p>Teslim edilen iş emirleri 90 gün boyunca burada kalır.</p></div><button type="button" className="text-button" onClick={() => { window.location.hash = 'portal-history' }}>Servis geçmişi <span>→</span></button></div>
@@ -125,7 +134,7 @@ export function PortalPage({ view, refreshKey, act }: { view: string; refreshKey
     </section>}
     <div className="panel table-panel vehicle-list-panel"><div className="panel-head"><div><h2>Randevularım <span className="count-pill">{appointments.length}</span></h2><p>Servislerden istediğiniz araç kabulleri</p></div></div>{appointments.length ? <div className="table-scroll"><table><thead><tr><th>SERVİS</th><th>ARAÇ</th><th>TARİH & SAAT</th><th>NEDEN</th><th>DURUM</th><th>İŞLEM</th></tr></thead><tbody>{appointments.map(a => <tr key={a.id}><td><b>{a.shop}</b></td><td className="mono">{a.plate}</td><td>{date(a.startsAt)}</td><td>{a.reason}</td><td><span className={`stock-state ${a.status === 'Scheduled' ? 'stock-ok' : 'stock-low'}`}><i />{a.status === 'Scheduled' ? 'Onaylandı' : a.status}</span></td><td><div className="row-actions">{a.status === 'Scheduled' && !a.workOrderId && <><button type="button" className="button button-light button-small" onClick={() => { setRescheduleTarget(a); setRescheduleDate(localDateInput(new Date(a.startsAt))); setRescheduleStartsAt('') }}>Ertele</button><button type="button" className="button button-danger-small" onClick={() => setConfirmRequest({ title: 'Randevu iptal edilsin mi?', body: `${a.shop} · ${a.plate} için ${date(a.startsAt)} randevunuz iptal edilecek.`, confirmLabel: 'Randevuyu iptal et', run: async () => { if (await act(() => api(`/portal/appointments/${a.id}/cancel`, { method: 'POST' }), 'Randevu iptal edildi.')) await load() } })}>İptal</button></>}{a.workOrderId && <span className="muted">İş emrinde</span>}</div></td></tr>)}</tbody></table></div> : <Empty title="Henüz randevu yok" body="Bir servise randevu isteyin; durumunu burada takip edebilirsiniz." />}</div>
     <div className="panel table-panel vehicle-list-panel"><div className="panel-head"><div><h2>Kayıtlı araçlar</h2><p>Araç sahibi hesabınıza bağlı araçlar</p></div></div>{vehicles.length ? <div className="table-scroll"><table><thead><tr><th>ARAÇ</th><th>PLAKA</th><th>TAKMA AD</th><th>ŞASİ NO</th><th>HESABA EKLENME</th><th></th></tr></thead><tbody>{vehicles.map(v => <tr key={v.id}><td><b>{v.make} {v.model} {v.modelYear}</b></td><td className="mono">{v.plate}</td><td>{v.nickname || '—'}</td><td>{v.vin || '—'}</td><td>{date(v.validFrom)}</td><td><button type="button" className="button button-light button-small" onClick={() => { setEditingVehicle(v); setNicknameDraft(v.nickname || '') }}>Takma ad</button></td></tr>)}</tbody></table></div> : <Empty title="Hesabınıza bağlı araç yok" body="Servisinizden size bir portal daveti göndermesini isteyin." />}</div>
-    {modal === 'portal-appointment' && <PortalAppointmentModal vehicles={vehicles} shops={shops} close={() => setModal('')} act={act} onSaved={() => void load()} />}
+    {modal === 'portal-appointment' && <PortalAppointmentModal vehicles={vehicles} shops={shops} close={() => setModal('')} act={act} onSaved={() => void load()} initialVehicleId={maintenanceVehicleId} initialShopSlug={maintenanceShopSlug} />}
     {editingVehicle && <Modal title="Araç takma adı" close={() => setEditingVehicle(null)}><form className="modal-form" onSubmit={e => void saveNickname(e)}><div className="part-summary"><b>{editingVehicle.plate}</b><span>Takma ad yalnızca sizin portalınızda görünür.</span></div><label>Takma ad<input value={nicknameDraft} onChange={e => setNicknameDraft(e.target.value)} maxLength={60} placeholder="Örn. Şirket aracı, Kırmızı Clio" /></label><div className="modal-actions"><button type="button" className="button button-light" onClick={() => setEditingVehicle(null)}>Vazgeç</button><button className="button button-primary">Kaydet</button></div></form></Modal>}
     {rescheduleTarget && <Modal title="Randevuyu ertele" close={() => setRescheduleTarget(null)}><form className="modal-form" onSubmit={e => void reschedule(e)}>
       <div className="part-summary"><b>{rescheduleTarget.shop} · {rescheduleTarget.plate}</b><span>Mevcut randevu: {date(rescheduleTarget.startsAt)}</span></div>

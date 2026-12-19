@@ -189,10 +189,10 @@ export default function App() {
           <div><b>Sistem bakımda</b><p>{session.maintenanceMessage || 'Kısa süre içinde tekrar deneyin.'}{session.platformOwner ? ' Platform yöneticisi olarak yazma işlemleri sizin için açık.' : ' Şu anda yalnızca görüntüleme yapılabilir.'}</p></div>
         </div>}
         {announcements.filter(item => !dismissedAnnouncements.includes(item.id)).map(item => <AnnouncementBanner key={item.id} item={item} onDismiss={() => dismissAnnouncement(item.id)} />)}
-        {session.supportSession && <div className="support-session-bar" role="status"><span className="support-session-icon">⌘</span><div><b>Destek oturumu açık</b><small>{session.displayName} hesabıyla işlem yapıyorsunuz. Çıkış yaptığınızda önceki hesabınıza döneceksiniz.</small></div><button type="button" className="button button-light button-small" onClick={() => void logout()}>Destek oturumunu kapat</button></div>}
+        {session.supportSession && <div className="support-session-bar" role="status"><span className="support-session-icon">⌘</span><div><b>Destek oturumu açık</b><small>{session.displayName} hesabıyla işlem yapıyorsunuz{session.supportReason ? ` · Gerekçe: ${session.supportReason}` : ''}. Çıkış yaptığınızda önceki hesabınıza döneceksiniz.</small></div><button type="button" className="button button-light button-small" onClick={() => void logout()}>Destek oturumunu kapat</button></div>}
         {session.role === 'PlatformOwner' ? (safeView === 'settings'
           ? <SettingsPage isPortal={false} session={session} onProfileSaved={displayName => setSession(old => old ? { ...old, displayName } : old)} />
-          : <PlatformPage act={act} session={session} />)
+          : <PlatformPage act={act} session={session} view={safeView} />)
           : safeView === 'settings' ? <SettingsPage isPortal={session.role === 'Portal'} session={session} onProfileSaved={displayName => setSession(old => old ? { ...old, displayName } : old)} /> : session.role === 'Portal'
           ? <PortalPage view={safeView} refreshKey={refreshKey} act={act} />
           : <ShopPage view={safeView} refreshKey={refreshKey} act={act} session={session} onSession={setSession} />}

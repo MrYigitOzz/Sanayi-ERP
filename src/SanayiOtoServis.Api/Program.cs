@@ -470,6 +470,7 @@ api.MapGet("/me", async (HttpContext context, AppDbContext db, TenantScope tenan
         membershipRole = context.User.FindFirstValue("membership_role"),
         platformOwner = context.User.HasClaim("platform_owner", "true"),
         supportSession = context.User.HasClaim(x => x.Type == "support_actor_id"),
+        supportReason = context.User.FindFirstValue("support_reason"),
         planCode,
         planName = SubscriptionPlans.NameOf(planCode),
         billingCycle = subscription?.BillingCycle,

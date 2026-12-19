@@ -49,7 +49,7 @@ export function SupportPage({ act }: { act: Act }) {
   </>
 }
 
-export function SupportTicketsModal({ close, act }: { close: () => void; act: Act }) {
+export function SupportTicketsPage({ act }: { act: Act }) {
   const [rows, setRows] = useState<any[]>([])
   const [statusFilter, setStatusFilter] = useState('')
   const [loading, setLoading] = useState(true)
@@ -77,7 +77,9 @@ export function SupportTicketsModal({ close, act }: { close: () => void; act: Ac
     setBusy(false)
     if (saved) { setActiveId(''); setResponse(''); await load() }
   }
-  return <Modal title="Destek talepleri" close={close} wide>
+  return <>
+    <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="Destek talepleri" description="İşletmelerden gelen talepleri yanıtlayın ve durumlarını güncelleyin." />
+    <section className="panel">
     <div className="modal-form">
       <div className="support-toolbar">
         <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} aria-label="Duruma göre filtrele"><option value="">Tüm durumlar</option><option value="Open">Açık</option><option value="InProgress">İşlemde</option><option value="Resolved">Çözüldü</option></select>
@@ -97,5 +99,6 @@ export function SupportTicketsModal({ close, act }: { close: () => void; act: Ac
         </form>}
       </article>)}</div> : <Empty title="Destek talebi yok" body="Bu filtrede talep bulunmuyor." />}
     </div>
-  </Modal>
+  </section>
+  </>
 }

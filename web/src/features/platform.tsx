@@ -7,7 +7,7 @@ import { jobTitleLabels, planFeatureLabels, roleLabels } from '../lib/labels'
 import type { Act, ConfirmRequest } from '../lib/feedback'
 import type { Session } from '../lib/types'
 import { ConfirmModal, CopyButton, Empty, LoadAlert, Modal, PageHeading, StatCard } from '../components/ui'
-import { SupportTicketsModal } from './support'
+import { SupportTicketsPage } from './support'
 
 export type PlatformPlan = { code: string; name: string; monthlyPrice: number; yearlyPrice: number; description: string; features?: string[]; maxUsers?: number | null }
 /** One derived state per business so the badge, the filter and the counter always agree. */
@@ -172,10 +172,10 @@ export function ChangePlanModal({ billing, close, onSubmit }: { billing: any; cl
   </div></Modal>
 }
 
-type AuditFilters = { tenantId: string; entityType: string; actor: string; from: string; to: string }
-const emptyAuditFilters: AuditFilters = { tenantId: '', entityType: '', actor: '', from: '', to: '' }
+type AuditFilters = { tenantId: string; entityType: string; actor: string; reason: string; from: string; to: string }
+const emptyAuditFilters: AuditFilters = { tenantId: '', entityType: '', actor: '', reason: '', from: '', to: '' }
 
-export function AuditLogPanel({ businesses, initialTenantId, onClose }: { businesses: any[]; initialTenantId?: string; onClose: () => void }) {
+export function AuditLogPanel({ businesses, initialTenantId, onClose }: { businesses: any[]; initialTenantId?: string; onClose?: () => void }) {
   const [draft, setDraft] = useState<AuditFilters>({ ...emptyAuditFilters, tenantId: initialTenantId || '' })
   const [filters, setFilters] = useState<AuditFilters>(draft)
   const [entityTypes, setEntityTypes] = useState<string[]>([])
@@ -192,6 +192,7 @@ export function AuditLogPanel({ businesses, initialTenantId, onClose }: { busine
     if (filters.tenantId) query.set('tenantId', filters.tenantId)
     if (filters.entityType.trim()) query.set('entityType', filters.entityType.trim())
     if (filters.actor.trim()) query.set('actor', filters.actor.trim())
+    if (filters.reason.trim()) query.set('reason', filters.reason.trim())
     if (filters.from) query.set('from', filters.from)
     if (filters.to) query.set('to', filters.to)
     return query
@@ -230,12 +231,13 @@ export function AuditLogPanel({ businesses, initialTenantId, onClose }: { busine
     <div className="panel-head"><div><h2>Denetim kaydı <span className="count-pill">{total}</span></h2><p>Sayfa {page} / {pageCount} · en yeni kayıt önce</p></div><div className="panel-head-actions">
       <button type="button" className="button button-light button-small" onClick={() => void exportCsv()} disabled={exportBusy}>{exportBusy ? 'Hazırlanıyor…' : '↓ CSV indir'}</button>
       <button type="button" className="button button-light button-small" onClick={() => void load()} disabled={loading}>↻ Yenile</button>
-      <button type="button" className="button button-light button-small" onClick={onClose}>Kapat</button>
+      {onClose && <button type="button" className="button button-light button-small" onClick={onClose}>Kapat</button>}
     </div></div>
     <div className="audit-filters">
       <label>İşletme<select value={draft.tenantId} onChange={e => setDraft(current => ({ ...current, tenantId: e.target.value }))}><option value="">Tüm işletmeler</option>{businesses.map(business => <option key={business.id} value={business.id}>{business.name}</option>)}</select></label>
       <label>Kayıt türü<input list="audit-entity-types" value={draft.entityType} onChange={e => setDraft(current => ({ ...current, entityType: e.target.value }))} placeholder="Örn. WorkOrder" /><datalist id="audit-entity-types">{entityTypes.map(value => <option key={value} value={value} />)}</datalist></label>
       <label>Kullanıcı<input value={draft.actor} onChange={e => setDraft(current => ({ ...current, actor: e.target.value }))} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); apply() } }} placeholder="Ad veya e-posta" /></label>
+      <label>Gerekçe<input value={draft.reason} onChange={e => setDraft(current => ({ ...current, reason: e.target.value }))} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); apply() } }} placeholder="Gerekçe metninde ara" /></label>
       <label>Başlangıç<input type="date" value={draft.from} max={draft.to || undefined} onChange={e => setDraft(current => ({ ...current, from: e.target.value }))} /></label>
       <label>Bitiş<input type="date" value={draft.to} min={draft.from || undefined} onChange={e => setDraft(current => ({ ...current, to: e.target.value }))} /></label>
       <div className="audit-filter-actions"><button type="button" className="button button-primary button-small" onClick={apply}>Filtrele</button><button type="button" className="button button-light button-small" onClick={clear}>Temizle</button></div>
@@ -259,10 +261,11 @@ export function AuditLogPanel({ businesses, initialTenantId, onClose }: { busine
   </section>
 }
 
-export function PlanEditorModal({ close, act }: { close: () => void; act: Act }) {
+export function PlansPage({ act }: { act: Act }) {
   const [rows, setRows] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [newOpen, setNewOpen] = useState(false)
   const load = useCallback(async () => {
     setLoading(true); setError('')
     try { setRows(await api<any[]>('/platform/plans/catalog')) }
@@ -277,6 +280,7 @@ export function PlanEditorModal({ close, act }: { close: () => void; act: Act })
     const saved = await act(() => api(`/platform/plans/${row.code}`, {
       method: 'PUT',
       body: JSON.stringify({
+        code: form.get('code'),
         name: form.get('name'),
         monthlyPrice: Number(form.get('monthlyPrice')),
         yearlyPrice: Number(form.get('yearlyPrice')),
@@ -288,12 +292,45 @@ export function PlanEditorModal({ close, act }: { close: () => void; act: Act })
     }), `${row.name} planı güncellendi.`)
     if (saved) await load()
   }
-  return <Modal title="Plan kataloğu" close={close} wide>
+  const create = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const features = Array.from(event.currentTarget.querySelectorAll<HTMLInputElement>('input[name="newFeatures"]:checked')).map(input => input.value)
+    const saved = await act(() => api('/platform/plans', json({
+      code: form.get('code'),
+      name: form.get('name'),
+      monthlyPrice: Number(form.get('monthlyPrice')),
+      yearlyPrice: Number(form.get('yearlyPrice')),
+      description: form.get('description'),
+      features,
+      maxUsers: form.get('maxUsers') ? Number(form.get('maxUsers')) : null,
+      isActive: true
+    })), 'Yeni plan eklendi.')
+    if (saved) { setNewOpen(false); await load() }
+  }
+  return <>
+    <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="Planlar" description="Abonelik planlarını, fiyatları ve özellik kapsamını yönetin." />
+    <section className="panel">
     <div className="modal-form">
-      <div className="plan-editor-intro"><b>Abonelik planları</b><small>Fiyat ve kapsam değişiklikleri yeni aboneliklere ve plan değişikliklerine yansır; mevcut dönem faturaları etkilenmez. Kapatılan planlar yeni seçimlerde görünmez.</small></div>
+      <div className="plan-editor-intro"><b>Abonelik planları</b><small>Fiyat ve kapsam değişiklikleri yeni aboneliklere ve plan değişikliklerine yansır; mevcut dönem faturaları etkilenmez. Kapatılan planlar yeni seçimlerde görünmez. Plan kodunu değiştirirseniz mevcut abonelik ve faturalar yeni koda taşınır.</small></div>
+      <div className="plan-editor-toolbar"><button type="button" className="button button-light button-small" onClick={() => setNewOpen(open => !open)}>{newOpen ? 'Yeni plan formunu kapat' : '＋ Yeni plan'}</button></div>
+      {newOpen && <form className="plan-editor-card" onSubmit={e => void create(e)}>
+        <div className="plan-editor-head"><b>Yeni plan</b></div>
+        <div className="form-grid">
+          <label>Plan kodu<input name="code" required maxLength={40} pattern="[a-z0-9-]+" placeholder="örn. premium" /></label>
+          <label>Ad<input name="name" required maxLength={80} placeholder="Premium" /></label>
+          <label>Aylık fiyat (₺)<input name="monthlyPrice" type="number" min="0" step="0.01" defaultValue="0" required /></label>
+          <label>Yıllık fiyat (₺)<input name="yearlyPrice" type="number" min="0" step="0.01" defaultValue="0" required /></label>
+          <label>Kullanıcı limiti<input name="maxUsers" type="number" min="1" max="10000" placeholder="Sınırsız" /></label>
+          <label>Açıklama<input name="description" maxLength={300} /></label>
+        </div>
+        <div className="plan-editor-features">{Object.entries(planFeatureLabels).map(([feature, label]) => <label className="checkbox-row" key={feature}><input name="newFeatures" type="checkbox" value={feature} /> {label}</label>)}</div>
+        <div className="template-form-actions"><small>Yeni plan aktif olarak eklenir ve hemen seçilebilir.</small><button className="button button-primary button-small">Planı oluştur</button></div>
+      </form>}
       {loading ? <div className="empty">Planlar yükleniyor…</div> : error ? <div className="form-error" role="alert">{error}</div> : rows.map(row => <form className="plan-editor-card" key={row.code} onSubmit={e => void save(e, row)}>
         <div className="plan-editor-head"><b>{row.code}</b><span className="plan-limit-chip">{row.subscriptionCount} abonelik</span><label className="checkbox-row"><input name="isActive" type="checkbox" defaultChecked={row.isActive} /> Aktif</label></div>
         <div className="form-grid">
+          <label>Plan kodu<input name="code" defaultValue={row.code} required maxLength={40} pattern="[a-z0-9-]+" /><small>Abonelik ve faturalar bu kodla ilişkilendirilir.</small></label>
           <label>Ad<input name="name" defaultValue={row.name} required maxLength={80} /></label>
           <label>Kullanıcı limiti<input name="maxUsers" type="number" min="1" max="10000" defaultValue={row.maxUsers ?? ''} placeholder="Sınırsız" /></label>
           <label>Aylık fiyat (₺)<input name="monthlyPrice" type="number" min="0" step="0.01" defaultValue={row.monthlyPrice} required /></label>
@@ -304,7 +341,8 @@ export function PlanEditorModal({ close, act }: { close: () => void; act: Act })
         <div className="template-form-actions"><small>Kaydetme işlemi denetim kaydına yazılır.</small><button className="button button-primary button-small">Planı kaydet</button></div>
       </form>)}
     </div>
-  </Modal>
+  </section>
+  </>
 }
 
 export function BusinessManageModal({ business, plans, close, act, onSaved }: { business: any; plans: PlatformPlan[]; close: () => void; act: Act; onSaved: () => Promise<void> | void }) {
@@ -482,7 +520,7 @@ export function BusinessManageModal({ business, plans, close, act, onSaved }: { 
   </Modal>
 }
 
-export function HealthPanelModal({ close }: { close: () => void }) {
+export function HealthPage() {
   const [data, setData] = useState<any>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -505,7 +543,9 @@ export function HealthPanelModal({ close }: { close: () => void }) {
   if (data?.tls?.configured && data.tls.critical) issues.push('TLS süresi')
   if (data?.requests?.lastHour?.errors5xx > 0) issues.push('5xx hataları')
   const tone = (ok?: boolean) => ok === false ? 'bad' : 'ok'
-  return <Modal title="Sistem sağlığı" close={close} wide>
+  return <>
+    <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="Sistem sağlığı" description="Servis, altyapı ve kuyruk durumunu izleyin." />
+    <section className="panel">
     <div className="modal-form health-panel">
       {error && <div className="form-error" role="alert">{error}</div>}
       {!data ? <div className="empty">{loading ? 'Sağlık verisi yükleniyor…' : 'Sağlık verisi alınamadı.'}</div> : <>
@@ -528,7 +568,8 @@ export function HealthPanelModal({ close }: { close: () => void }) {
         <div className="inline-note"><span>i</span> Veriler 30 saniyede bir yenilenir. İstek sayaçları süreç içindedir ve API yeniden başladığında sıfırlanır; disk, yedek ve TLS değerleri ilgili ortam değişkenleri tanımlıysa okunur.</div>
       </>}
     </div>
-  </Modal>
+  </section>
+  </>
 }
 
 const formatBytes = (value?: number) => {
@@ -549,7 +590,7 @@ const formatUptime = (seconds?: number) => {
   return `${minutes} dk`
 }
 
-export function AnnouncementManagerModal({ close, act, businesses }: { close: () => void; act: Act; businesses: any[] }) {
+export function AnnouncementsPage({ act, businesses }: { act: Act; businesses: any[] }) {
   const [rows, setRows] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -593,7 +634,9 @@ export function AnnouncementManagerModal({ close, act, businesses }: { close: ()
     if (await act(() => api(`/platform/announcements/${row.id}`, { method: 'DELETE' }), 'Duyuru silindi.')) { setPendingDelete(''); await load() }
   }
   const levelLabel = (value: string) => value === 'Critical' ? 'Kritik' : value === 'Warning' ? 'Uyarı' : 'Bilgi'
-  return <Modal title="Duyurular" close={close} wide>
+  return <>
+    <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="Duyurular" description="İşletme paneline kısa süreli veya kalıcı duyurular yayınlayın." />
+    <section className="panel">
     <div className="modal-form">
       <div className="template-form-head"><b>Yayınlanan duyurular</b><small>İşletme panelinde üstte görünür. Kapatılan duyurular yeni oturumlarda da gizlenir.</small></div>
       {loading ? <div className="empty">Duyurular yükleniyor…</div>
@@ -633,10 +676,11 @@ export function AnnouncementManagerModal({ close, act, businesses }: { close: ()
         <div className="template-form-actions"><small>Başlangıç boş bırakılırsa duyuru hemen başlar. Kısa süreler işletme ekranına bir sonraki yenilemede düşer.</small><button className="button button-primary">Duyuruyu yayınla</button></div>
       </form>
     </div>
-  </Modal>
+  </section>
+  </>
 }
 
-export function MaintenanceModal({ close, act }: { close: () => void; act: Act }) {
+export function MaintenancePage({ act }: { act: Act }) {
   const [data, setData] = useState<any>(null)
   const [enabled, setEnabled] = useState(false)
   const [message, setMessage] = useState('')
@@ -655,7 +699,9 @@ export function MaintenanceModal({ close, act }: { close: () => void; act: Act }
     setBusy(false)
     if (saved) close()
   }
-  return <Modal title="Bakım modu" close={close}>
+  return <>
+    <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="Bakım modu" description="Platform genelinde yazma işlemlerini geçici olarak durdurun." />
+    <section className="panel">
     <form className="modal-form" onSubmit={e => void save(e)}>
       <div className="inline-note"><span>i</span>Açıkken tüm işletme ve araç sahibi hesaplarında yazma işlemleri durdurulur; okuma, çıkış ve ödeme webhook'u açık kalır. Platform yöneticileri muaftır.</div>
       <label className="checkbox-row maintenance-toggle"><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} /> Bakım modunu aç</label>
@@ -663,10 +709,11 @@ export function MaintenanceModal({ close, act }: { close: () => void; act: Act }
       {data && <small className="field-hint">Şu anki durum: {data.enabled ? 'açık' : 'kapalı'}{data.message ? ` · ${data.message}` : ''}</small>}
       <div className="modal-actions"><button type="button" className="button button-light" onClick={close}>Vazgeç</button><button className="button button-primary" disabled={busy}>{busy ? 'Kaydediliyor…' : enabled ? 'Bakım modunu aç' : 'Bakım modunu kapat'}</button></div>
     </form>
-  </Modal>
+  </section>
+  </>
 }
 
-export function PlatformPage({ act, session }: { act: Act; session: Session }) {
+export function PlatformPage({ act, session, view }: { act: Act; session: Session; view: string }) {
   const [businesses, setBusinesses] = useState<any[]>([])
   const [plans, setPlans] = useState<PlatformPlan[]>(fallbackPlatformPlans)
   const [selected, setSelected] = useState<any>(null)
@@ -679,7 +726,6 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
   const [credential, setCredential] = useState<any>(null)
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null)
   const [busy, setBusy] = useState(false)
-  const [auditOpen, setAuditOpen] = useState(false)
   const [manageBusiness, setManageBusiness] = useState<any>(null)
   const [businessQuery, setBusinessQuery] = useState('')
   const [filterPlan, setFilterPlan] = useState('')
@@ -798,8 +844,18 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
   const hasBusinessFilters = Boolean(businessQuery || filterPlan || filterSubscription || filterPayment || filterUsers)
   const clearBusinessFilters = () => { setBusinessQuery(''); setFilterPlan(''); setFilterSubscription(''); setFilterPayment(''); setFilterUsers('') }
 
+  if (view === 'platform-support') return <SupportTicketsPage act={act} />
+  if (view === 'platform-announcements') return <AnnouncementsPage act={act} businesses={businesses} />
+  if (view === 'platform-plans') return <PlansPage act={act} />
+  if (view === 'platform-health') return <HealthPage />
+  if (view === 'platform-maintenance') return <MaintenancePage act={act} />
+  if (view === 'platform-audit') return <>
+    <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="Denetim kaydı" description="Kritik işlemleri işletme, kullanıcı, tür ve gerekçeye göre inceleyin." />
+    <AuditLogPanel businesses={businesses} />
+  </>
+
   return <>
-    <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="İşletme ve hesap yönetimi" description="Yeni işletmeleri siz açarsınız; geçici parolaları güvenli kanaldan iletebilir, gerektiğinde yeniden görüntüleyebilirsiniz." action={<div className="heading-actions"><button className="button button-light" onClick={() => setModal('support')}><LifeBuoy size={17} /> Destek talepleri</button><button className="button button-light" onClick={() => setModal('maintenance')}><Wrench size={17} /> Bakım modu</button><button className="button button-light" onClick={() => setModal('announcements')}><Megaphone size={17} /> Duyurular</button><button className="button button-light" onClick={() => setModal('health')}><Activity size={17} /> Sistem sağlığı</button><button className="button button-light" onClick={() => setModal('plans')}><CreditCard size={17} /> Planlar</button><button className="button button-light" onClick={() => setAuditOpen(open => !open)}><ClipboardList size={17} /> Denetim kaydı</button><button className="button button-light" onClick={() => void loadBusinesses()} disabled={loading}>↻ Yenile</button><button className="button button-primary" onClick={() => { setCredential(null); setModal('business') }}>＋ İşletme oluştur</button></div>} />
+    <PageHeading eyebrow="PLATFORM YÖNETİMİ" title="İşletme ve hesap yönetimi" description="Yeni işletmeleri siz açarsınız; geçici parolaları güvenli kanaldan iletebilir, gerektiğinde yeniden görüntüleyebilirsiniz." action={<div className="heading-actions"><button className="button button-light" onClick={() => void loadBusinesses()} disabled={loading}>↻ Yenile</button><button className="button button-primary" onClick={() => { setCredential(null); setModal('business') }}>＋ İşletme oluştur</button></div>} />
     {loadError && <div className="form-error" role="alert">{loadError}</div>}
     <div className="stats-grid stats-three">
       <StatCard label="İşletme" value={businesses.length} delta="Platforma bağlı servisler" icon="⌂" tone="blue" />
@@ -846,7 +902,6 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
         </>}
       </section>
     </div>
-    {auditOpen && <AuditLogPanel businesses={businesses} initialTenantId={selected?.id} onClose={() => setAuditOpen(false)} />}
     {modal === 'business' && <CreateBusinessModal close={() => setModal('')} plans={plans} onCreate={async payload => {
       let result: any
       const saved = await act(async () => { result = await api('/platform/businesses', json(payload)) }, 'İşletme ve sahip hesabı oluşturuldu.')
@@ -877,11 +932,6 @@ export function PlatformPage({ act, session }: { act: Act; session: Session }) {
       <p className="credential-note">{credential.message}</p>
     </div></Modal>}
     {manageBusiness && <BusinessManageModal business={manageBusiness} plans={plans} close={() => setManageBusiness(null)} act={act} onSaved={async () => { await loadBusinesses() }} />}
-    {modal === 'plans' && <PlanEditorModal close={() => setModal('')} act={act} />}
-    {modal === 'health' && <HealthPanelModal close={() => setModal('')} />}
-    {modal === 'announcements' && <AnnouncementManagerModal close={() => setModal('')} act={act} businesses={businesses} />}
-    {modal === 'maintenance' && <MaintenanceModal close={() => setModal('')} act={act} />}
-    {modal === 'support' && <SupportTicketsModal close={() => setModal('')} act={act} />}
     {menu && createPortal(<>
       <button type="button" className="row-menu-backdrop row-menu-backdrop-fixed" aria-label="Menüyü kapat" onClick={() => setMenu(null)} />
       <div className="row-menu row-menu-fixed" role="menu" style={{ right: menu.right, ...(menu.openUp ? { bottom: menu.bottom } : { top: menu.top }) }}>

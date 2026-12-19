@@ -343,7 +343,7 @@ public static class AuthEndpoints
             || (firstName.Length == 0 && lastName.Length == 0);
     }
 
-    public static async Task SignIn(HttpContext http, UserAccount user, string role, Guid? tenantId, string membershipRole = "", bool platformOwner = false, Guid? supportActorId = null, bool clearSupportReturn = true)
+    public static async Task SignIn(HttpContext http, UserAccount user, string role, Guid? tenantId, string membershipRole = "", bool platformOwner = false, Guid? supportActorId = null, bool clearSupportReturn = true, string? supportReason = null)
     {
         var claims = new List<Claim>
         {
@@ -357,6 +357,7 @@ public static class AuthEndpoints
         if (!string.IsNullOrWhiteSpace(membershipRole)) claims.Add(new Claim("membership_role", membershipRole));
         if (platformOwner) claims.Add(new Claim("platform_owner", "true"));
         if (supportActorId is Guid supportActor) claims.Add(new Claim("support_actor_id", supportActor.ToString()));
+        if (!string.IsNullOrWhiteSpace(supportReason)) claims.Add(new Claim("support_reason", supportReason.Length > 200 ? supportReason[..200] : supportReason));
         if (clearSupportReturn) await http.SignOutAsync("support-return");
         var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "app-cookie"));
         await http.SignInAsync("app-cookie", principal, SessionPolicy.PropertiesFor(principal));

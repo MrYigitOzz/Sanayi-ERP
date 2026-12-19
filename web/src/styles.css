@@ -2208,3 +2208,22 @@ button.maintenance-row:hover{background:#fbfcfd}
 :root[data-theme="dark"] .support-response{background:#1c3029;border-color:#315442}
 :root[data-theme="dark"] .support-response p{color:#c7d8ce}
 :root[data-theme="dark"] .support-toolbar select{background:#121a21;border-color:#394752;color:#e1e8ec}
+
+/* Portal upcoming maintenance. */
+.portal-maintenance{margin-bottom:16px}
+.portal-maintenance-list{display:flex;flex-direction:column;padding:0 19px 14px}
+.portal-maintenance-row{display:flex;align-items:center;gap:11px;padding:10px 0;border-top:1px solid #f1f3f5;flex-wrap:wrap}
+.portal-maintenance-row:first-child{border-top:0}
+.portal-maintenance-badge{flex:none;padding:4px 8px;border-radius:9px;font-size:8px;font-weight:700;background:#eef2ff;color:#5573cb}
+.status-duesoon .portal-maintenance-badge{background:#fff6e5;color:#b58127}
+.status-due .portal-maintenance-badge{background:#fff0f0;color:#be6565}
+.portal-maintenance-copy{flex:1;min-width:200px;display:flex;flex-direction:column;gap:3px}
+.portal-maintenance-copy b{font-size:11px;color:#394651}
+.portal-maintenance-copy small{font-size:9px;color:#929da7}
+.portal-maintenance-row .button{margin-left:auto}
+:root[data-theme="dark"] .portal-maintenance-copy b{color:#e0e7eb}
+:root[data-theme="dark"] .portal-maintenance-row{border-color:#2c3943}
+
+/* Audit reasons are shown in full instead of an ellipsis. */
+.audit-reason{display:inline-block;max-width:360px;white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+.plan-editor-toolbar{display:flex;justify-content:flex-end}

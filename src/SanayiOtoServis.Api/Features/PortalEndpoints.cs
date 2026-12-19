@@ -314,6 +314,58 @@ public static class PortalEndpoints
             return Results.Ok(new { appointment.Id, appointment.StartsAt, appointment.Status });
         });
 
+        portal.MapGet("/maintenance", async (ClaimsPrincipal user, AppDbContext db) =>
+        {
+            var userId = UserId(user);
+            var owned = db.VehicleOwnerships.Where(x => x.UserId == userId && x.ValidTo == null).Select(x => x.VehicleId);
+            var now = DateTimeOffset.UtcNow;
+            var rows = await (from activity in db.WorkOrderActivities.IgnoreQueryFilters().AsNoTracking()
+                              join order in db.WorkOrders.IgnoreQueryFilters().AsNoTracking() on activity.WorkOrderId equals order.Id
+                              join vehicle in db.Vehicles.AsNoTracking() on order.VehicleId equals vehicle.Id
+                              join business in db.Businesses.AsNoTracking() on activity.TenantId equals business.Id
+                              where owned.Contains(order.VehicleId)
+                                    && activity.Type == "FollowUp"
+                                    && (activity.DueAt != null || activity.DueAtMileage != null)
+                                    && activity.ShareWithOwner
+                                    && order.Status != WorkOrderStatus.Cancelled
+                              orderby activity.CreatedAt descending
+                              select new { Activity = activity, Order = order, Vehicle = vehicle, Business = business }).Take(500).ToListAsync();
+            if (rows.Count == 0) return Results.Ok(Array.Empty<object>());
+
+            // A newer follow-up for the same vehicle supersedes older ones.
+            var latestPerVehicle = rows.GroupBy(x => x.Vehicle.Id).Select(group => group.First()).ToList();
+            var vehicleIds = latestPerVehicle.Select(x => x.Vehicle.Id).Distinct().ToList();
+            var readings = await db.VehicleMileageReadings.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => vehicleIds.Contains(x.VehicleId))
+                .GroupBy(x => x.VehicleId)
+                .Select(group => new { VehicleId = group.Key, Mileage = group.Max(x => x.Mileage) })
+                .ToDictionaryAsync(x => x.VehicleId, x => x.Mileage);
+            var items = latestPerVehicle.Select(row =>
+            {
+                var latest = MaintenanceReminderRules.LatestMileage(readings, row.Vehicle.Id, row.Order.Mileage);
+                var status = MaintenanceReminderRules.StatusOf(row.Activity.DueAt, row.Activity.DueAtMileage, latest, now,
+                    row.Business.MaintenanceReminderLeadDays, row.Business.MaintenanceReminderLeadKm);
+                return new
+                {
+                    activityId = row.Activity.Id,
+                    vehicleId = row.Vehicle.Id,
+                    plate = row.Vehicle.Plate,
+                    shop = row.Business.Name,
+                    shopSlug = row.Business.Slug,
+                    summary = row.Activity.Summary,
+                    dueAt = row.Activity.DueAt,
+                    dueAtMileage = row.Activity.DueAtMileage,
+                    latestMileage = latest,
+                    status,
+                    createdAt = row.Activity.CreatedAt
+                };
+            }).OrderBy(x => x.status == "Due" ? 0 : x.status == "DueSoon" ? 1 : 2)
+              .ThenBy(x => x.dueAt ?? DateTimeOffset.MaxValue)
+              .ThenBy(x => x.dueAtMileage ?? int.MaxValue)
+              .ToList();
+            return Results.Ok(items);
+        });
+
         portal.MapPost("/work-orders/{id:guid}/approval", async (Guid id, WorkOrderApprovalRequest request, ClaimsPrincipal user, AppDbContext db) =>
         {
             var userId = UserId(user);
