@@ -420,6 +420,16 @@ export function BusinessManageModal({ business, plans, close, act, onSaved }: { 
     setBusy(false)
     if (saved) { await onSaved(); close() }
   }
+  const activateSubscription = async (event: MouseEvent<HTMLButtonElement>) => {
+    const form = event.currentTarget.form
+    const reason = form ? String(new FormData(form).get('reason') || '').trim() : ''
+    if (reason.length < 10) { setFormError('Elle aktifleştirmek için en az 10 karakterlik bir gerekçe yazın.'); return }
+    if (busy) return
+    setFormError(''); setBusy(true)
+    const saved = await act(() => api(`/platform/businesses/${business.id}/subscription/activate`, { method: 'POST', body: JSON.stringify({ reason }) }), 'Abonelik elle aktifleştirildi.')
+    setBusy(false)
+    if (saved) { await onSaved(); close() }
+  }
   const setStatus = async (status: 'Active' | 'Suspended' | 'Closed') => {
     if (busy || statusReason.trim().length < 10) return
     setFormError(''); setBusy(true)
@@ -473,6 +483,7 @@ export function BusinessManageModal({ business, plans, close, act, onSaved }: { 
           <div><small>Abonelik</small><b>{subscriptionState(business).label}</b></div>
           <div><small>Deneme bitişi</small><b>{date(subscription.trialEndsAt)}</b></div>
         </div>
+        {subscriptionState(business).key === 'trial-ended' && <div className="inline-note"><span>i</span>Deneme süresi doldu. Faturalama işçisi ilk faturayı oluşturunca abonelik “Ödeme gecikmiş” olur; ödeme alındıysa Faturalar sekmesinden faturayı ödendi işaretleyebilir veya deneme bitişini ileri bir tarihe alabilirsiniz.</div>}
         <form className="business-manage-form" onSubmit={e => void saveSubscription(e)}>
           <div className="form-grid">
             <label>Plan<select name="planCode" defaultValue={subscription.planCode}>{plans.map(plan => <option key={plan.code} value={plan.code}>{plan.name}</option>)}</select></label>
@@ -481,7 +492,7 @@ export function BusinessManageModal({ business, plans, close, act, onSaved }: { 
             <label>Deneme bitişi<input name="trialEndsAt" type="date" defaultValue={String(subscription.trialEndsAt || '').slice(0, 10)} /><small>Bugünü seçerseniz deneme gün sonuna kadar sürer (23:59). Geçmiş bir tarih girerseniz deneme biter ve deneme durumundaki abonelik “Aktif”e döner.</small></label>
             <label className="span-two">Gerekçe<input name="reason" maxLength={500} placeholder="Örn. yıllık pakete geçiş talebi" /></label>
           </div>
-          <div className="business-manage-actions"><button className="button button-primary" disabled={busy}>{busy ? 'Kaydediliyor…' : 'Aboneliği kaydet'}</button></div>
+          <div className="business-manage-actions">{subscription.status !== 'Active' && <button type="button" className="button button-light" disabled={busy} onClick={e => void activateSubscription(e)}>Elle aktifleştir</button>}<button className="button button-primary" disabled={busy}>{busy ? 'Kaydediliyor…' : 'Aboneliği kaydet'}</button></div>
         </form>
       </> : <div className="inline-note"><span>i</span>Bu işletmenin abonelik kaydı yok.</div>)}
 
@@ -968,7 +979,7 @@ export function PlatformPage({ act, session, view }: { act: Act; session: Sessio
           {filteredBusinesses.map(business => <button type="button" key={business.id} className={`platform-business-row${selected?.id === business.id ? ' selected' : ''}`} onClick={() => openBusiness(business)}>
             <span className="platform-business-avatar">{business.name.slice(0, 1).toUpperCase()}</span>
             <span className="platform-business-copy"><b>{business.name}</b><small>{business.ownerName || 'Sahip atanmadı'} · {business.ownerEmail || '—'}</small><small>{business.city}{business.district ? ` / ${business.district}` : ''} · {business.userCount} kullanıcı</small><small>{business.subscription?.planName || 'Plan seçilmedi'} · {money(business.subscription?.periodPrice ?? business.subscription?.monthlyPrice)}/{cycleUnit(business.subscription?.billingCycle)}{business.subscription?.baseMonthlyPrice > business.subscription?.monthlyPrice ? ` · liste ${money(business.subscription.baseMonthlyPrice)}` : ''}</small></span>
-            <span className={`platform-subscription ${subscriptionState(business).tone}`}>{subscriptionState(business).label}</span>
+            <span className={`platform-subscription ${subscriptionState(business).tone}`} title={subscriptionState(business).key === 'trial-ended' ? 'Deneme süresi doldu; faturalama işçisi ilk faturayı oluşturunca “Ödeme gecikmiş” durumuna geçer.' : undefined}>{subscriptionState(business).label}</span>
             {business.status && business.status !== 'Active' && <span className={`platform-lifecycle-chip lifecycle-${business.status.toLowerCase()}`}>{business.status === 'Suspended' ? 'Askıda' : 'Kapalı'}</span>}
           </button>)}
         </div>}

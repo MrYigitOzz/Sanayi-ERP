@@ -6,6 +6,7 @@ import { printDeliveryReceipt } from './features/deliveryReceipt'
 import { printCashDayReport } from './features/cashDayReport'
 import GlobalSearch from './features/GlobalSearch'
 import { printIntakeReceipt, printPaymentReceipt, printQuote } from './features/serviceDocuments'
+import { PaymentRequiredPage } from './features/paymentRequired'
 import { API, api, csrfHeaders, downloadJsonFile, json, setActiveBranch } from './lib/api'
 import { cycleUnit, date, dateOnly, grantActive, greetingForNow, inDaysInput, isPackageUnit, localDateInput, money, partDisplayName, partMeta, partOptionLabel, planAllows, qty } from './lib/format'
 import { activityTypeLabels, appointmentWeekdays, changeFieldLabels, diagnosisOutcomeLabels, documentCategoryLabels, jobTitleLabels, planFeatureLabels, roleLabels, statusLabels, workOrderFlow, workOrderNext, workOrderStepHints } from './lib/labels'
@@ -38,6 +39,7 @@ export default function App() {
   const [dashboardSummary, setDashboardSummary] = useState<any>(null)
   const [modalDepth, setModalDepth] = useState(0)
   const [invitePromptDismissed, setInvitePromptDismissed] = useState(false)
+  const [paymentDismissed, setPaymentDismissed] = useState(false)
   const [activeBranch, setActiveBranchState] = useState(() => { try { return localStorage.getItem('servis360-branch') || '' } catch { return '' } })
   const [announcements, setAnnouncements] = useState<any[]>([])
   const [dismissedAnnouncements, setDismissedAnnouncements] = useState<string[]>(() => {
@@ -99,7 +101,11 @@ export default function App() {
   useEffect(() => {
     if (!session || typeof EventSource === 'undefined') return
     const source = new EventSource(`${API}/events/stream`, { withCredentials: true })
-    const onChange = () => refresh()
+    const onChange = () => {
+      refresh()
+      // Plan/payment changes arrive as events; keep the session (and the payment gate) fresh.
+      void api<Session>('/me').then(me => setSession(me)).catch(() => undefined)
+    }
     source.addEventListener('change', onChange)
     return () => { source.removeEventListener('change', onChange); source.close() }
   }, [session, refresh])
@@ -183,7 +189,7 @@ export default function App() {
       <div className="brand"><div className="brand-mark">S</div><div><strong>servis<span>360</span></strong><small>{session.role === 'Portal' ? 'ARAÇ SAHİBİ PORTALI' : session.role === 'PlatformOwner' ? 'PLATFORM YÖNETİMİ' : 'SERVİS YÖNETİMİ'}</small></div><button className="mobile-close" aria-label="Menüyü kapat" onClick={() => setNavOpen(false)}><X /></button></div>
       <div className="side-caption">MENÜ</div>
       <nav aria-label="Ana menü">{nav.map((item, i) => <div key={item.key}>
-        {item.group && <div className={`nav-group ${i ? 'nav-group-spaced' : ''}`}>{item.group}</div>}
+        {item.group && (i === 0 || nav[i - 1].group !== item.group) && <div className={`nav-group ${i ? 'nav-group-spaced' : ''}`}>{item.group}</div>}
         <button className={`nav-item ${safeView === item.key ? 'active' : ''}`} aria-current={safeView === item.key ? 'page' : undefined} title={item.label} onClick={() => { setView(item.key); window.location.hash = item.key; clearFeedback(); setNavOpen(false) }}><span className="nav-icon">{item.icon}</span>{item.label}{item.key === 'orders' && dashboardSummary?.openOrders > 0 && <span className="nav-count">{dashboardSummary.openOrders}</span>}</button>
       </div>)}</nav>
       <div className="sidebar-bottom">{session.role === 'Shop' ? <button type="button" className="support-card support-card-live" onClick={() => { setView('support'); window.location.hash = 'support' }}><span className="support-icon">?</span><div><b>Yardıma mı ihtiyacınız var?</b><small>Destek talebi oluşturun.</small></div><span className="chevron">›</span></button> : <div className="support-card support-card-soon" aria-disabled="true" title="Yardım merkezi yakında kullanıma açılacak"><span className="coming-soon-ribbon">Yakında</span><span className="support-icon">?</span><div><b>Yardıma mı ihtiyacınız var?</b><small>Yardım merkezi yakında.</small></div><span className="chevron">›</span></div>}<div className="profile-row"><button className="avatar profile-avatar-button" onClick={() => { setView('settings'); setNavOpen(false) }} aria-label="Hesap ayarları">{session.displayName.slice(0, 1).toUpperCase()}</button><button className="profile-copy profile-open" onClick={() => { setView('settings'); setNavOpen(false) }}><b>{session.displayName}</b><small>{session.role === 'Portal' ? 'Araç sahibi' : session.role === 'PlatformOwner' ? 'Platform sahibi' : roleLabels[session.membershipRole || ''] || session.membershipRole || 'Servis kullanıcısı'}</small></button><button className="icon-button" title="Oturumu kapat" onClick={logout}><LogOut size={18} /></button></div></div>
@@ -197,7 +203,9 @@ export default function App() {
         </div>}
         {announcements.filter(item => !dismissedAnnouncements.includes(item.id)).map(item => <AnnouncementBanner key={item.id} item={item} onDismiss={() => dismissAnnouncement(item.id)} />)}
         {session.supportSession && <div className="support-session-bar" role="status"><span className="support-session-icon">⌘</span><div><b>Destek oturumu açık</b><small>{session.displayName} hesabıyla işlem yapıyorsunuz{session.supportReason ? ` · Gerekçe: ${session.supportReason}` : ''}. Çıkış yaptığınızda önceki hesabınıza döneceksiniz.</small></div><button type="button" className="button button-light button-small" onClick={() => void logout()}>Destek oturumunu kapat</button></div>}
-        {session.role === 'PlatformOwner' ? (safeView === 'settings'
+        {session.role === 'Shop' && session.paymentRequired && !paymentDismissed
+          ? <PaymentRequiredPage session={session} onContinue={() => setPaymentDismissed(true)} />
+          : session.role === 'PlatformOwner' ? (safeView === 'settings'
           ? <SettingsPage isPortal={false} session={session} onProfileSaved={displayName => setSession(old => old ? { ...old, displayName } : old)} />
           : <PlatformPage act={act} session={session} view={safeView} />)
           : safeView === 'settings' ? <SettingsPage isPortal={session.role === 'Portal'} session={session} onProfileSaved={displayName => setSession(old => old ? { ...old, displayName } : old)} /> : session.role === 'Portal'

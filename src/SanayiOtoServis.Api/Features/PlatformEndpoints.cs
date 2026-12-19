@@ -470,6 +470,28 @@ public static class PlatformEndpoints
             return Results.Ok(new { invoice.Id, status = invoice.Status.ToString(), paymentStatus = payment.Status.ToString() });
         });
 
+        // Manual activation is an explicit platform override used when no payment provider is
+        // connected; it is audited like any other billing change.
+        platform.MapPost("/businesses/{businessId:guid}/subscription/activate", async (Guid businessId, PlatformActionRequest request, AppDbContext db, ClaimsPrincipal actor, RealtimeStream stream) =>
+        {
+            var reason = request.Reason?.Trim();
+            if (reason is not { Length: >= 10 and <= 500 }) return Results.BadRequest(new { message = "İşlem gerekçesi 10–500 karakter olmalıdır." });
+            var subscription = await db.Subscriptions.IgnoreQueryFilters().Where(x => x.TenantId == businessId).OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
+            if (subscription is null) return Results.NotFound();
+            if (subscription.Status == SubscriptionStatus.Active) return Results.Conflict(new { message = "Abonelik zaten aktif." });
+            if (subscription.Status == SubscriptionStatus.Cancelled) return Results.Conflict(new { message = "İptal edilmiş abonelik aktifleştirilemez; önce işletmeyi yeniden açın." });
+            var before = subscription.Status.ToString();
+            subscription.Status = SubscriptionStatus.Active;
+            db.AuditEvents.Add(new AuditEvent
+            {
+                TenantId = businessId, UserId = UserId(actor), EntityType = "Subscription", EntityId = subscription.Id,
+                FieldName = "ManualActivation", BeforeValue = before, AfterValue = "Active", Reason = reason
+            });
+            await db.SaveChangesAsync();
+            stream.Publish(new RealtimeEvent("subscription", TenantId: businessId, Platform: true));
+            return Results.Ok(new { subscription.Id, status = subscription.Status.ToString() });
+        });
+
         platform.MapGet("/businesses/{businessId:guid}/users", async (Guid businessId, AppDbContext db, PasswordVaultService vault) =>
         {
             if (!await db.Businesses.AnyAsync(x => x.Id == businessId)) return Results.NotFound();

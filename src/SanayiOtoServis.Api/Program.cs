@@ -448,6 +448,11 @@ api.MapGet("/me", async (HttpContext context, AppDbContext db, TenantScope tenan
     if (role == "Shop" && Guid.TryParse(context.User.FindFirstValue("tenant_id"), out _))
         subscription = await db.Subscriptions.AsNoTracking().OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
     var planCode = role == "Shop" ? subscription?.PlanCode ?? SubscriptionPlans.All[0].Code : null;
+    var now = DateTimeOffset.UtcNow;
+    var paymentRequired = role == "Shop" && subscription is not null && subscription.MonthlyPrice > 0
+        && subscription.Status != SubscriptionStatus.Cancelled
+        && (subscription.Status is SubscriptionStatus.PastDue or SubscriptionStatus.ReadOnly
+            || (subscription.Status == SubscriptionStatus.Trial && subscription.TrialEndsAt <= now));
     var planFeatures = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     if (planCode is not null) foreach (var feature in SubscriptionPlans.FeaturesFor(planCode)) planFeatures.Add(feature);
     if (role == "Shop")
@@ -482,7 +487,11 @@ api.MapGet("/me", async (HttpContext context, AppDbContext db, TenantScope tenan
         maintenanceActive = maintenance.IsActiveAt(DateTimeOffset.UtcNow),
         maintenanceMessage = maintenance.Message,
         maintenanceStartsAt = maintenance.StartsAt,
-        maintenanceEndsAt = maintenance.EndsAt
+        maintenanceEndsAt = maintenance.EndsAt,
+        subscriptionStatus = subscription?.Status.ToString(),
+        trialEndsAt = subscription?.TrialEndsAt,
+        paymentRequired,
+        readOnly = subscription?.Status == SubscriptionStatus.ReadOnly
     });
 }).RequireAuthorization();
 api.MapAuthEndpoints();
