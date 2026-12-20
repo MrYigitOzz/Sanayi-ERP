@@ -58,7 +58,7 @@ Playwright testleri giriş/MFA, toplu veri aktarımı, plaka ile iş emri açma,
 
 ## Demo hesapları (yerel geliştirme)
 
-`ASPNETCORE_ENVIRONMENT=Development` iken API açılışta üç demo işletmeyi ve bir demo platform yöneticisini otomatik oluşturur (`DEMO_SEED=0` ile kapatılır; Production ortamında yalnızca açıkça `DEMO_SEED=1` verilirse çalışır). Demo abonelikleri ilgili pakette **%100 indirimli (ücret 0)** ve aktiftir; bu yüzden fatura oluşmaz. Parolalar her API açılışında aşağıdaki değerlere döner.
+`ASPNETCORE_ENVIRONMENT=Development` iken API açılışta üç demo işletmeyi ve bir demo platform yöneticisini otomatik oluşturur (`DEMO_SEED=0` ile kapatılır; Production ortamında yalnızca açıkça `DEMO_SEED=1` verilirse çalışır). Demo abonelikleri ilgili pakette **%100 indirimli (ücret 0)** ve aktiftir; bu yüzden fatura oluşmaz. Parolalar her API açılışında aşağıdaki değerlere döner. Yerelde HTTP üzerinden çalıştırırken `ASPNETCORE_ENVIRONMENT=Development` kullanın; Production modunda oturum çerezi `Secure`/`__Host-` olduğu için HTTPS gerekir.
 
 | Paket | İşletme | Kısa ad | E-posta | Parola |
 | --- | --- | --- | --- | --- |
